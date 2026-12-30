@@ -14,6 +14,12 @@ export function speed(kms) {
   if (c < 1e5) return `${fmt(c)} c`;
   return `${fmt(kms / LY)} años luz/s`;
 }
+const ARTICLE = [[/^(Tierra|Luna|Nebulosa|Vía Láctea|Gran Nube|Pequeña Nube|Barra|Enana)\b/, 'la'], [/^(Sol|Cúmulo|Doble Cúmulo|Brazo|Grupo|Saco|Resto|Pozo|Árbol)\b/, 'el'], [/^(Pléyades|Híades)/, 'las']];
+/** Nombre con artículo cuando hace falta: con('a', 'Sol') → 'al Sol' */
+export function con(prep, name) {
+  const art = ARTICLE.find(([re]) => re.test(name))?.[1];
+  return art === 'el' && /^(a|de)$/.test(prep) ? `${prep}l ${name}` : [prep, art, name].filter(Boolean).join(' ');
+}
 export function days(d) {
   return d < 2 ? `${fmt(d * 24)} h` : d < 800 ? `${fmt(d)} días` : `${fmt(d / 365.25)} años`;
 }

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Orbit } from './orbits.js';
 import { UPos, AU } from './upos.js';
+import { influenceOf } from './gravity.js';
 import { rng, clamp, starPhysics, tempColor, raDecToWorld } from './util.js';
 import { SPHERE_HI, SPHERE_LO, planetMaterial, atmosphereMaterial, starMaterial, makeGlow, makeRing } from './bodies.js';
 
@@ -17,10 +18,11 @@ const SPIN = {
   neptune: [299.36, 43.46, 249.978, 541.1397757], pluto: [132.993, -6.163, 302.695, 56.3625225],
 };
 
-const gray = (map, tint, gain = 1.6) => ({ type: 'rock', map, tint, gray: true, gain });
+// fill: brillo típico del mapa, para las zonas que nadie fotografió · blank: vienen en blanco y no en negro
+const gray = (map, tint, gain = 1.6, fill, blank) => ({ type: 'rock', map, tint, gray: true, gain, fill, blank });
 const LOOKS = {
   mercury: gray('mercury.jpg', '#c9bcae', 1.5),
-  venus: { type: 'gas', smooth: true, tint: '#e9d9b0', colors: ['#d9bf88', '#efe2bf', '#f7efd8'], atmo: { color: '#f3e2b4', strength: 0.55, height: 0.02 } },
+  venus: { ground: { type: 'rock', seed: 3.1, colors: ['#4a3020', '#7d5433', '#a8794a'] }, clouds: { alt: 58, color: '#c98a42', view: 14 }, type: 'gas', smooth: true, tint: '#e9d9b0', colors: ['#d9bf88', '#efe2bf', '#f7efd8'], atmo: { color: '#f3e2b4', strength: 0.55, height: 0.02 } },
   earth: { type: 'ocean', map: 'earth.jpg', gain: 1.25, atmo: { color: '#5b9dff', strength: 0.75, height: 0.022 } },
   moon: { type: 'rock', map: 'moon.jpg', height: 'moon_height.jpg', gain: 1.15 },
   mars: { type: 'rock', map: 'mars.jpg', gain: 1.5, atmo: { color: '#d9a27c', strength: 0.18, height: 0.018 } },
@@ -29,11 +31,17 @@ const LOOKS = {
   uranus: { type: 'gas', tint: '#a7dde2', smooth: true, colors: ['#93cfd8', '#aee3e8', '#c2edf0'], atmo: { color: '#b9f0f5', strength: 0.35, height: 0.018 } },
   neptune: { type: 'gas', tint: '#6f9be0', smooth: true, colors: ['#5c8bd6', '#7fb0ea', '#a4cbf2'], atmo: { color: '#8dbcff', strength: 0.35, height: 0.018 } },
   io: { type: 'rock', map: 'io.jpg', gain: 1.4 },
-  europa: gray('europa.jpg', '#e8dcc4', 1.9), ganymede: gray('ganymede.jpg', '#cbbfae', 2.6),
-  callisto: gray('callisto.jpg', '#b5a48f', 2.6), titan: { type: 'gas', smooth: true, tint: '#dfa44c', colors: ['#d1943c', '#e0a850', '#eab766'], atmo: { color: '#e8a95a', strength: 0.7, height: 0.06 } },
+  europa: gray('europa.jpg', '#e8dcc4', 1.9, 0.32), ganymede: gray('ganymede.jpg', '#cbbfae', 2.6, 0.075),
+  callisto: gray('callisto.jpg', '#b5a48f', 2.6, 0.045), titan: { ground: { type: 'rock', seed: 8.4, colors: ['#33241a', '#6b4a2c', '#96693c'] }, clouds: { alt: 90, color: '#b87428', view: 11 }, type: 'gas', smooth: true, tint: '#dfa44c', colors: ['#d1943c', '#e0a850', '#eab766'], atmo: { color: '#e8a95a', strength: 0.7, height: 0.06 } },
   mimas: gray('mimas.jpg', '#d6d6d6'), enceladus: gray('enceladus.jpg', '#f4fafc', 2.4), tethys: gray('tethys.jpg', '#e6e6e2'),
   dione: gray('dione.jpg', '#dcdcd8'), rhea: gray('rhea.jpg', '#d8d5ce'), iapetus: gray('iapetus.jpg', '#cbbb9f'),
-  triton: gray('triton.jpg', '#e8d3c8', 1.5), pluto: gray('pluto.jpg', '#e6d0b6', 1.6), charon: gray('charon.jpg', '#c0b6ae', 1.6),
+  triton: gray('triton.jpg', '#e8d3c8', 1.5, 0.3, true), pluto: gray('pluto.jpg', '#e6d0b6', 1.6, 0.27, true), charon: gray('charon.jpg', '#c0b6ae', 1.6, 0.3, true),
+  // Sin mapa: tres colores (oscuro, medio, claro) según lo observado
+  phobos: { type: 'rock', colors: ['#4a3f38', '#6e6158', '#8f8073'] }, deimos: { type: 'rock', colors: ['#6f6253', '#94836f', '#b5a48d'] },
+  ceres: { type: 'rock', colors: ['#44413e', '#67635f', '#d8dcdc'] }, miranda: { type: 'rock', colors: ['#6d6f72', '#a3a4a5', '#dcdedf'] }, ariel: { type: 'rock', colors: ['#7d7670', '#b9b1a8', '#ece8e2'] },
+  umbriel: { type: 'rock', colors: ['#38373a', '#5a5859', '#c9c9c9'] }, titania: { type: 'rock', colors: ['#6a5a50', '#a39285', '#d9cfc4'] }, oberon: { type: 'rock', colors: ['#2f2320', '#82705f', '#cabfb3'] },
+  proteus: { type: 'rock', colors: ['#38342f', '#59534c', '#7a7269'] }, haumea: { type: 'rock', colors: ['#8a4b3c', '#cfd2d4', '#f4f7f9'] }, makemake: { type: 'rock', colors: ['#7a3f28', '#c08d6b', '#ecd9c6'] },
+  eris: { type: 'rock', colors: ['#a8a196', '#dedcd6', '#fbfbfa'] }, sedna: { type: 'rock', colors: ['#54190f', '#a04a31', '#cf8b6d'] },
 };
 const RINGS = {
   saturn: { inner: 1.28, outer: 2.349, kind: 0, color: '#e2d2ae' },
@@ -41,6 +49,24 @@ const RINGS = {
 };
 
 const shade = (hex, k) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
+
+const hsl = (h, s, l) => '#' + new THREE.Color().setHSL(h - Math.floor(h), clamp(s, 0, 1), clamp(l, 0, 1)).getHexString();
+/** Tres colores propios de cada mundo: el tipo y la temperatura fijan el rango, y la semilla el punto exacto. */
+function palette(kind, seed, T, base) {
+  const r = rng(Math.floor(seed * 1e5) + 3), v = (a, b) => a + (b - a) * r();
+  if (kind === 'gas') { const k = v(-0.035, 0.035), sat = v(0.7, 1.25), lum = v(-0.05, 0.05); return base.map((c, i) => { const o = new THREE.Color(c).getHSL({}); return hsl(o.h + k + (i - 1) * v(-0.02, 0.02), o.s * sat, Math.min(o.l + lum, 0.97)); }); }
+  if (kind === 'lava') { const h = v(-0.02, 0.09), l = v(0.055, 0.11); return [hsl(h, v(0.05, 0.3), l), hsl(h + 0.02, v(0.05, 0.3), l * v(1.6, 2.3)), hsl(h + 0.03, 0.3, l * 3)]; }
+  if (kind === 'vivo') { // la vegetación no tiene por qué ser verde
+    const u = r(), h = u < 0.62 ? v(0.17, 0.36) : u < 0.8 ? v(0.05, 0.13) : u < 0.9 ? v(0.42, 0.52) : v(0.88, 1);
+    return [hsl(v(0.53, 0.62), v(0.55, 0.8), v(0.15, 0.23)), hsl(h, v(0.28, 0.5), v(0.19, 0.29)), hsl(v(0.05, 0.13), v(0.25, 0.5), v(0.5, 0.66))];
+  }
+  if (kind === 'hielo') { // cuanto más frío, más compuestos orgánicos rojizos
+    const red = clamp((130 - T) / 90, 0, 1) * r(), h = r() < 0.55 + red * 0.3 ? v(0.03, 0.1) : v(0.5, 0.62), l = v(0.5, 0.72) - red * 0.12;
+    return [hsl(r() < 0.6 ? v(0.01, 0.08) : v(0.5, 0.6), v(0.12, 0.42), l * v(0.38, 0.6)), hsl(h, v(0.05, 0.2) + red * 0.25, l), hsl(h + v(-0.03, 0.03), v(0.05, 0.25), v(0.8, 0.9))];
+  }
+  const u = r(), h = u < 0.72 ? v(0.015, 0.115) : u < 0.86 ? v(0.12, 0.22) : v(-0.1, 0.01), q = v(0.06, 0.42) + (u < 0.5 ? 0.1 : 0), l = v(0.3, 0.5) - clamp((T - 500) / 3000, 0, 0.12);
+  return [hsl(h + v(-0.04, 0.03), q * v(0.6, 1.1), l * v(0.35, 0.55)), hsl(h, q, l), hsl(h + v(-0.02, 0.05), q * v(0.5, 1), Math.min(l * v(1.4, 1.75), 0.78))];
+}
 
 /** Aspecto plausible según radio (Tierras) y temperatura de equilibrio */
 function inferLook(rand, r, T) {
@@ -52,14 +78,15 @@ function inferLook(rand, r, T) {
           : T > 90 ? pick([['#a06a42', '#dcc09a', '#f2e6cf'], ['#8f7a4d', '#d8c48a', '#efe3bd']])
             : pick([['#5c8bd6', '#7fb0ea', '#a4cbf2'], ['#7cc3c9', '#a9e0e2', '#c8f0ee']]);
     const label = r > 6 ? (T > 1000 ? 'Júpiter caliente' : 'Gigante gaseoso') : r > 3 ? (T > 700 ? 'Neptuno caliente' : 'Gigante helado') : 'Minineptuno';
-    return { label, look: { type: 'gas', colors, smooth: r < 6 && rand() < 0.6, seed, atmo: { color: colors[2], strength: 0.3, height: 0.018 } } };
+    const own = palette('gas', seed, T, colors);
+    return { label, look: { type: 'gas', colors: own, smooth: r < 6 && rand() < 0.6, seed, atmo: { color: own[2], strength: 0.3, height: 0.018 } } };
   }
-  if (T > 1100) return { label: 'Mundo de lava', look: { type: 'rock', lava: true, seed, colors: ['#1d1715', '#35251f', '#4a2c20'] } };
+  if (T > 1100) return { label: 'Mundo de lava', look: { type: 'rock', lava: true, seed, colors: palette('lava', seed, T) } };
   if (T > 180 && T < 330 && r > 0.6 && rand() < 0.75)
-    return { label: 'Templado con océanos', look: { type: 'ocean', seed, colors: ['#123a63', pick(['#5c6b3a', '#7a5a35', '#4a6a58']), '#a08a5f'], atmo: { color: pick(['#6aa8ff', '#8fc0ff', '#9fd0c8']), strength: 0.65, height: 0.022 } } };
-  if (T < 170) return { label: 'Mundo helado', look: { type: 'rock', seed, colors: pick([['#8fa3b0', '#cfdbe2', '#f3f8fa'], ['#a68f80', '#d9cabd', '#f2ebe4']]) } };
-  const base = pick(['#8c5a3c', '#8a7f74', '#a88a5e', '#6e6258']);
-  return { label: T > 450 ? 'Rocoso abrasado' : 'Rocoso desértico', look: { type: 'rock', seed, colors: [shade(base, 0.55), base, shade(base, 1.5)], atmo: rand() < 0.4 ? { color: '#d8b48c', strength: 0.25, height: 0.015 } : undefined } };
+    { rand(); return { label: 'Templado con océanos', look: { type: 'ocean', seed, colors: palette('vivo', seed, T), atmo: { color: pick(['#6aa8ff', '#8fc0ff', '#9fd0c8']), strength: 0.5, height: 0.022 } } }; }
+  if (T < 170) { rand(); return { label: 'Mundo helado', look: { type: 'rock', seed, colors: palette('hielo', seed, T) } }; }
+  const colors = palette('roca', seed, T); rand(); // un azar por mundo, como siempre: así no cambian las órbitas de los demás
+  return { label: T > 450 ? 'Rocoso abrasado' : 'Rocoso desértico', look: { type: 'rock', seed, colors, atmo: rand() < 0.4 ? { color: colors[2], strength: 0.25, height: 0.015 } : undefined } };
 }
 
 const _v = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
@@ -80,7 +107,7 @@ export class Body {
     }
   }
   /** Radio de la zona donde la nave acompaña al cuerpo */
-  get influence() { return this.kind === 'star' ? Infinity : this.radius * 100; }
+  get influence() { return this.kind === 'star' ? Infinity : (this.zone ??= influenceOf(this)); }
 
   updatePosition(jd, origin) {
     if (this.orbit) {
@@ -113,14 +140,14 @@ export class Body {
   build(group, starColor) {
     if (this.kind === 'star') {
       this.mesh = new THREE.Mesh(SPHERE_LO, starMaterial(this.color));
-      this.glow = makeGlow(this.color);
+      this.glow = makeGlow(this.color); this.glow.renderOrder = 4; // también se ve a través del cielo
       group.add(this.glow);
     } else {
       this.mesh = new THREE.Mesh(SPHERE_LO, planetMaterial(this.look, this.ring));
       this.mesh.material.uniforms.uSunColor.value.setRGB(...starColor.map((c) => 0.45 + 0.55 * c));
       if (this.look.atmo) {
         this.atmo = new THREE.Mesh(SPHERE_HI, atmosphereMaterial(this.look.atmo));
-        this.atmo.scale.setScalar(1 + this.look.atmo.height);
+        this.atmo.scale.setScalar(1 + this.look.atmo.height); this.atmo.material.uniforms.uSunColor.value.copy(this.mesh.material.uniforms.uSunColor.value);
         this.mesh.add(this.atmo);
       }
       if (this.ring) this.mesh.add(this.ringMesh = makeRing(this.ring));
@@ -132,6 +159,7 @@ export class Body {
   dispose() {
     for (const m of [this.mesh, this.glow, this.atmo, this.ringMesh]) m?.material.dispose();
     this.ringMesh?.geometry.dispose();
+    this.geo?.a.dispose(); this.geo?.b.dispose(); // la imagen se vuelve a subir sola si el mundo reaparece
     this.mesh = this.glow = this.atmo = this.ringMesh = null;
   }
 
@@ -144,10 +172,12 @@ export class Body {
     this.mesh.visible = this.px * outer > 0.6;
     this.mesh.position.copy(this.view);
     this.mesh.quaternion.copy(this.quat);
-    this.mesh.scale.setScalar(this.radius);
+    const R = this.radius + (this.look?.clouds?.alt || 0); // con nubes, la esfera es el techo de nubes
+    this.mesh.scale.setScalar(R);
+    if (this.kind !== 'star') this.mesh.material.visible = !this.covered || !!this.look.clouds;
     this.mesh.geometry = this.px > 60 ? SPHERE_HI : SPHERE_LO;
     const inv = this.quat.clone().invert();
-    const camL = _v.copy(this.view).negate().divideScalar(this.radius).applyQuaternion(inv);
+    const camL = _v.copy(this.view).negate().divideScalar(R).applyQuaternion(inv);
     if (this.kind === 'star') {
       const u = this.mesh.material.uniforms;
       u.uCamL.value.copy(camL);
@@ -167,6 +197,11 @@ export class Body {
       m.material.uniforms.uCamL.value.copy(camL);
     }
     this.mesh.material.uniforms.uPixel.value = pixAngle;
+    if (this.atmo) {
+      const u = this.atmo.material.uniforms, under = this.look.clouds && camL.length() < 1 ? 1 : 0;
+      u.uInside.value = camL.length() < 1 + u.uAirTop.value ? 1 : 0; u.uDomeK.value = under;
+      if (under) u.uDome.value.set(this.look.clouds.color);
+    }
   }
 }
 
@@ -352,9 +387,10 @@ export class System {
     p.needsUpdate = m.needsUpdate = true;
   }
 
-  updateView(cam, camera, pixAngle, time, showOrbits, px, level, world) {
+  updateView(cam, camera, pixAngle, time, showOrbits, px, level, world, day = 0) {
     for (const b of this.bodies) b.updateView(cam, pixAngle, time, camera);
     this.updateOrbits(cam, pixAngle, showOrbits, level, world);
+    this.dots.visible = day < 0.6;
     this.updateDots(px);
   }
 }

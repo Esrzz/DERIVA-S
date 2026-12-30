@@ -14,10 +14,45 @@
 
   <div id="loading">Cargando catálogos…</div>
 
+  <div id="target" hidden><i></i><span></span></div>
+
+  <section id="menu" hidden aria-label="Menú principal">
+    <div id="mCol">
+      <h1>DERIVA</h1>
+      <nav id="mMain">
+        <button id="mPlay">Continuar</button>
+        <button id="mNew">Nueva partida</button>
+        <button id="mHull">Cambiar de nave</button>
+        <button id="mObserve">Modo observación</button>
+        <button id="mSet">Ajustes</button>
+        <button id="mHelp">Controles y datos</button>
+      </nav>
+      <div id="mShips" hidden>
+        <h2 id="hTitle"></h2>
+        <div id="hPick"><button id="hPrev" aria-label="Nave anterior">‹</button><div aria-live="polite"><strong id="hName"></strong><span id="hRole"></span></div><button id="hNext" aria-label="Nave siguiente">›</button></div>
+        <p id="hText"></p>
+        <dl>
+          <dt>Largo</dt><dd id="hLen"></dd><dt>Tripulación</dt><dd id="hCrew"></dd>
+          <dt>Giro</dt><dd><meter id="hTurn"></meter></dd><dt>Aceleración</dt><dd><meter id="hThrust"></meter></dd><dt>Velocidad</dt><dd><meter id="hSpeed"></meter></dd>
+        </dl>
+        <p id="hCompare"></p>
+        <label id="hIntroRow"><input type="checkbox" id="hIntro" /> Ver la salida de la Tierra</label>
+        <p id="hWarn">Empezar de nuevo reemplaza tu partida guardada.</p>
+        <div class="mActs"><button id="hGo" class="on"></button><button data-menu-back>Volver</button></div>
+      </div>
+      <div id="mSettings" hidden><h2>Ajustes</h2><div id="mSetSlot"></div><div class="mActs"><button data-menu-back>Volver</button></div></div>
+    </div>
+    <aside id="mWhere"><h2>Dónde estás</h2><ol id="wList"></ol><p id="wNote"></p></aside>
+  </section>
+
+  <div id="cine" hidden><p id="caption" aria-live="polite"></p><button id="skip">Saltar</button></div>
+  <div id="fade"></div>
+
   <header id="top">
     <div class="left">
+      <button id="menuBtn" title="Menú (Esc)">Menú</button>
       <div class="modes" role="group" aria-label="Modo">
-        <button data-mode="ship">Nave</button><button data-mode="free">Exploración libre</button>
+        <button data-mode="ship">Pilotar</button><button data-mode="free">Observar</button>
       </div>
       <button id="back" title="Volver a la vista anterior (Retroceso)" hidden></button>
     </div>
@@ -47,6 +82,9 @@
       <option value="auto">Automática</option><option value="baja">Baja</option><option value="media">Media</option><option value="alta">Alta</option>
     </select></label>
     <div id="perf"></div>
+    <label class="row">Sensibilidad del mouse <input type="range" id="mouse" min="0.3" max="2.5" step="0.1" /></label>
+    <label><input type="checkbox" id="invert" /> Invertir eje vertical</label>
+    <label><input type="checkbox" id="first" /> Pilotar en primera persona (V)</label>
     <label><input type="checkbox" data-show="orbits" /> Órbitas (O)</label>
     <label><input type="checkbox" data-show="labels" /> Nombres (L)</label>
     <label><input type="checkbox" data-show="small" /> Asteroides y cometas (B)</label>

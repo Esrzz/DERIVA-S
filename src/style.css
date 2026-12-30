@@ -49,6 +49,8 @@ button.on { background: var(--accent); color: #17120a; border-color: var(--accen
 #info .src.gen { color: #8fc7e8; }
 dl { margin: 0; display: grid; grid-template-columns: fit-content(46%) 1fr; gap: 2px 14px; }
 dt { color: var(--dim); } dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#info .acts + p { margin-top: 10px; }
+body[data-screen="ship"] #info dl:first-of-type { margin-top: 8px; }
 #info .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 
 #nav { position: fixed; left: 14px; bottom: 14px; min-width: 215px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px #000; pointer-events: none; }
@@ -80,3 +82,50 @@ dialog h2 { margin: 0 0 8px; font-size: 18px; } dialog h3 { margin: 16px 0 6px; 
 dialog dd { text-align: left; } dialog p { margin: 6px 0; } dialog a { color: #8fc7e8; }
 kbd { font: 12px Consolas, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
 @media (max-width: 640px) { #time { bottom: 78px; left: 14px; right: 14px; width: auto; } #info { top: auto; bottom: 150px; } }
+
+/* Pantallas: menu, cine, ship, free */
+body[data-screen="menu"] :is(#top, #scales, #info, #nav, #time, #hint, #setBtn, #helpBtn, #cross, #labels, #target),
+body[data-screen="cine"] :is(#top, #scales, #info, #nav, #time, #hint, #setBtn, #helpBtn, #cross, #labels) { display: none; }
+#settings .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; } #settings input[type="range"] { width: 90px; }
+
+#menu { position: fixed; inset: 0; z-index: 6; display: flex; justify-content: space-between; align-items: flex-end; padding: clamp(20px, 6vh, 64px) clamp(20px, 5vw, 84px); pointer-events: none; background: linear-gradient(90deg, rgb(4 5 8 / .86), rgb(4 5 8 / .55) 32%, transparent 58%); }
+#menu > * { pointer-events: auto; }
+#mCol { width: min(370px, 100%); max-height: 100%; overflow: auto; align-self: center; scrollbar-width: thin; padding: 4px; }
+#menu h1 { margin: 0 0 clamp(18px, 5vh, 46px) -4px; font: 700 clamp(58px, 9vw, 112px)/.9 Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif; font-stretch: 75%; color: var(--ink); }
+#menu h2 { margin: 0 0 12px; font-size: 20px; font-weight: 600; }
+#mMain { display: grid; justify-items: start; gap: 2px; }
+#mMain button { background: none; border: 0; border-left: 3px solid transparent; border-radius: 0; padding: 8px 16px 8px 14px; font-size: 21px; color: #c9c4ba; text-align: left; transition: padding .15s, color .15s; }
+#mMain button:is(:hover, :focus-visible) { color: #fff; border-left-color: var(--accent); padding-left: 22px; outline: none; }
+#mWhere { width: min(300px, 40vw); text-shadow: 0 0 8px #000; }
+#mWhere h2 { font-size: 15px; color: var(--accent); }
+#wList { list-style: none; margin: 0; padding: 0; }
+#wList li { border-left: 1px solid rgb(255 180 84 / .5); padding: 0 0 9px 16px; position: relative; display: grid; font-size: 15px; }
+#wList li::before { content: ""; position: absolute; left: -4px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: #0b0c10; border: 1px solid var(--accent); }
+#wList li:last-child { border-left-color: transparent; } #wList li:last-child::before { background: var(--accent); }
+#wList small { color: var(--dim); font-size: 12px; } #wNote { margin: 4px 0 0; color: var(--dim); }
+#mShips, #mSettings { font-size: 14px; }
+#hPick { display: flex; align-items: center; gap: 12px; } #hPick > div { flex: 1; display: grid; }
+#hPick strong { font-size: 30px; font-weight: 600; line-height: 1.1; } #hPick span { color: var(--dim); } #hPick button { font-size: 24px; line-height: 1; padding: 8px 14px 11px; }
+#mShips dl { gap: 5px 14px; } #mShips meter { width: 150px; height: 8px; } #hCompare { color: var(--dim); } #hWarn { color: var(--accent); margin: 8px 0 0; }
+meter::-webkit-meter-bar { background: rgb(233 228 218 / .14); border: 0; border-radius: 2px; } meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 2px; }
+.mActs { display: flex; gap: 8px; margin-top: 16px; } .mActs button { font-size: 15px; padding: 8px 18px; }
+#menu input[type="checkbox"] { accent-color: var(--accent); }
+#mSetSlot #settings { position: static; width: 100%; background: none; border: 0; padding: 0; gap: 11px; }
+
+#cine { position: fixed; inset: 0; z-index: 6; }
+#cine::before, #cine::after { content: ""; position: absolute; left: 0; right: 0; height: 7vh; background: #000; } #cine::before { top: 0; } #cine::after { bottom: 0; }
+#caption { position: absolute; left: 50%; top: 13vh; transform: translateX(-50%); margin: 0; width: max-content; max-width: 86vw; text-align: center; font-size: clamp(17px, 2vw, 25px); text-shadow: 0 0 12px #000, 0 0 4px #000; opacity: 0; transition: opacity .8s; }
+#skip { position: absolute; right: 20px; bottom: calc(7vh + 14px); z-index: 1; }
+#fade { position: fixed; inset: 0; background: #000; z-index: 5; pointer-events: none; opacity: 0; }
+
+#target { position: fixed; left: 0; top: 0; pointer-events: none; will-change: transform; text-shadow: 0 0 5px #000; color: var(--accent); font-variant-numeric: tabular-nums; }
+#target i { position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; border: 1.5px solid var(--accent); transform: rotate(45deg); }
+#target.off i { width: 0; height: 0; left: -8px; top: -11px; border: 8px solid transparent; border-bottom: 18px solid var(--accent); transform: rotate(var(--a)); transform-origin: 8px 11px; }
+#target span { position: absolute; top: 24px; left: 0; transform: translateX(-50%); white-space: nowrap; text-align: center; }
+/* Al pilotar, la ficha se muestra resumida para no tapar la vista */
+body[data-screen="ship"] #info:not(.open) > :is(p, h3, dl:not(:first-of-type), .src, .legend) { display: none; }
+#nav .bar { width: 190px; height: 5px; background: rgb(233 228 218 / .18); margin: 5px 0; } #nav .bar b { display: block; height: 100%; background: var(--accent); }
+#nav .path { color: var(--dim); max-width: 60vw; }
+@media (max-width: 760px) { #menu { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 18px; overflow: auto; background: rgb(4 5 8 / .6); } #mCol { align-self: auto; overflow: visible; } #mWhere { width: 100%; } }
+body[data-screen="ship"][data-view="cockpit"] #nav { display: none; }
+body[data-screen="ship"][data-view="cockpit"] #hint { bottom: 27vh; }

@@ -261,7 +261,9 @@ export class DeepSky {
       u.uLo.value.set(rel.x - u.uHi.value.x, rel.y - u.uHi.value.y, rel.z - u.uHi.value.z);
       u.uPx.value = px; const shown = 5 * Math.log10(Math.max(c.dist, 15) / 32.6);
       // Los globulares tienen decenas de miles de estrellas: se baja la exposición cuando se amontonan
-      u.uLimit.value = c.type ? 2.6 + shown + Math.min(0, 2.5 * Math.log10(c.px / 260)) : Math.max(limit, 5.6 + shown);
+      const boosted = c.type ? 2.6 + shown + Math.min(0, 2.5 * Math.log10(c.px / 260)) : Math.max(limit, 5.6 + shown);
+      const near = smooth(50, 170, c.px); // de lejos, con el brillo real; al llegar, realzado
+      u.uLimit.value = limit + (boosted - limit) * near;
     }
   }
 

@@ -1,6 +1,7 @@
 // Cámara de exploración: orbita un foco, con zoom logarítmico desde metros hasta millones de años luz.
 import * as THREE from 'three';
 import { LY } from './upos.js';
+import { isSolid } from './solid.js';
 import { GAL_X, GAL_Y, GAL_Z, clamp, smooth } from './util.js';
 
 const MAX = 9e6 * LY;
@@ -16,7 +17,7 @@ export class FreeCam {
     this.dist = 1; this.goal = 1;
     this.fly = null;
   }
-  min(f = this.focus) { return f.kind === 'galaxy' || f.kind === 'region' ? f.radius * 0.02 : f.kind === 'nebula' || f.kind === 'cluster' ? f.radius * 0.01 : f.kind === 'ship' ? 0.06 : f.radius * 1.003 + 0.3; }
+  min(f = this.focus) { return f.kind === 'galaxy' || f.kind === 'region' ? f.radius * 0.02 : f.kind === 'nebula' || f.kind === 'cluster' ? f.radius * 0.01 : f.kind === 'ship' ? f.radius * 2.4 : isSolid(f) ? f.radius * 1.00001 + 0.05 : f.radius * 1.003 + 0.3; }
 
   /** end: desplazamiento final respecto del foco; turn: orientación final (para volver a una vista) */
   focusOn(target, dist, end, turn) {

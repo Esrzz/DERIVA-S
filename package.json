@@ -8,6 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test",
+    "bench": "node tools/bench/abrir.mjs",
+    "relief": "python tools/build_relief.py",
     "data": "python tools/build_data.py"
   },
   "dependencies": {

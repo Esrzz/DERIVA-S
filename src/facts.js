@@ -1,7 +1,8 @@
 // Fichas: descripciones y datos físicos. Cada fila puede llevar una marca:
 //   'e' estimado o calculado a partir de otros datos · 'g' generado por el juego
 import { AU, LY } from './upos.js';
-import { dist, fmt, days } from './format.js';
+import { dist, fmt, days, con } from './format.js';
+import { massOf } from './gravity.js';
 import { NEBULA_TYPES, NEBULA_MEANING, NEBULA_MATTER } from './nebulae.js';
 
 const EARTH_KG = 5.972e24, G = 6.674e-11, KPC = 3261.56;
@@ -45,6 +46,9 @@ const SOLAR = {
   proteus: [null, '−222', 'Ninguna', 'Hielo y roca', 'Luna muy oscura e irregular, casi tan grande como puede ser un cuerpo sin volverse esfera.'],
   charon: [0.000266, '−220', 'Ninguna', 'Hielo de agua y roca', 'Tiene la mitad del diámetro de Plutón: los dos giran alrededor de un punto entre ambos, siempre mostrándose la misma cara.'],
 };
+export const MASS = Object.fromEntries(Object.entries(SOLAR).map(([k, v]) => [k, v[0]]));
+const GAPS = { venus: 'cerca del 8 %', pluto: 'cerca de la mitad', charon: 'cerca de la mitad' };
+const RELIEF = { earth: 'Medido · NOAA', moon: 'Medido · NASA LRO', mars: 'Medido · NASA MGS', venus: 'Medido por radar · NASA Magellan', mercury: 'Medido · NASA MESSENGER', pluto: 'Medido en parte · NASA New Horizons', charon: 'Medido en parte · NASA New Horizons' };
 const NO_ROTATION = new Set(['ceres', 'haumea', 'makemake', 'eris', 'sedna']);
 const REAL_DAY = { ceres: 0.378, haumea: 0.163, makemake: 0.951, eris: null, sedna: 0.428 };
 
@@ -89,9 +93,10 @@ function solarBody(t) {
   const [mass, temp, air, matter, text] = SOLAR[t.id], phys = [], orbit = [];
   const a = (k, v, f) => phys.push([k, v, f]), o = (k, v, f) => orbit.push([k, v, f]);
   a('Radio', `${fmt(t.radius)} km (${times(t.radius / 6371)})`);
-  if (mass) physics(a, mass, t.radius);
+  if (mass) physics(a, mass, t.radius); else physics(a, massOf(t).mass, t.radius, 'e', 'e');
   a('Temperatura media', /\(/.test(temp) ? temp.replace(' (', ' °C (') : `${temp} °C`, NO_ROTATION.has(t.id) ? 'e' : undefined);
   a('Atmósfera', air); a('Composición', matter);
+  if (RELIEF[t.id]) { a('Relieve', RELIEF[t.id]); if (GAPS[t.id]) a('Zonas sin medir', `Simuladas (${GAPS[t.id]})`, 'g'); a('Detalle menor a unos km', 'Simulado', 'g'); } else if (t.label !== 'Gigante') a('Relieve', 'Simulado', 'g');
   const spin = t.spin ? 360 / Math.abs(t.spin[3]) : t.locked ? t.orbit.period : REAL_DAY[t.id];
   o('Rotación', spin ? `${days(spin)}${t.spin?.[3] < 0 ? ' (retrógrada)' : t.locked ? ' (siempre la misma cara a su planeta)' : ''}` : 'Mal conocida');
   if (NO_ROTATION.has(t.id)) o('Giro mostrado', 'No es el real', 'g');
@@ -105,7 +110,7 @@ function solarBody(t) {
   }
   if (t.moons?.length) o('Lunas en el juego', t.moons.map((m) => m.name).join(', '));
   if (t.ring) o('Anillos', 'Sí');
-  return { type: t.isMoon ? `Luna de ${t.parent.name}` : t.label === 'Gigante' ? (['uranus', 'neptune'].includes(t.id) ? 'Planeta gigante helado' : 'Planeta gigante gaseoso') : t.label, text, src: 'Datos reales · NASA / JPL', groups: [['El mundo', phys], ['Movimiento', orbit]] };
+  return { type: t.isMoon ? `Luna ${con('de', t.parent.name)}` : t.label === 'Gigante' ? (['uranus', 'neptune'].includes(t.id) ? 'Planeta gigante helado' : 'Planeta gigante gaseoso') : t.label, text, src: 'Datos reales · NASA / JPL', groups: [['El mundo', phys], ['Movimiento', orbit]] };
 }
 
 function exoplanet(t) {
@@ -116,7 +121,7 @@ function exoplanet(t) {
   const heat = T > 1500 ? 'Hace tanto calor que la roca se funde' : T > 400 ? 'Es demasiado caliente para el agua líquida' : T > 80 ? 'Es muy caluroso' : T > -40 ? 'Su temperatura podría permitir agua líquida, si tuviera el aire adecuado' : T > -120 ? 'Es un mundo frío' : 'Es un mundo helado';
   const text = `Mundo ${size}. ${heat}. ${t.orbit.period < 25 ? `Está tan cerca de su estrella que un año dura ${days(t.orbit.period)}, y probablemente le muestra siempre la misma cara.` : `Da una vuelta a su estrella cada ${days(t.orbit.period)}.`}`;
   a('Radio', `${fmt(t.radius, 0)} km (${times(rE)})`, e.radius && 'e');
-  if (t.mass) physics(a, t.mass, t.radius, 'e', e.mass ? 'e' : undefined, e.minMass);
+  if (t.mass) physics(a, t.mass, t.radius, 'e', e.mass ? 'e' : undefined, e.minMass); else physics(a, massOf(t).mass, t.radius, 'e', 'e');
   a('Temperatura de equilibrio', `${fmt(T, 0)} °C`, 'e');
   a('Aspecto y clima', t.label, 'g');
   o('Año', days(t.orbit.period), e.period && 'e');
