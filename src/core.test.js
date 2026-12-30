@@ -7,21 +7,23 @@ import { STOPS, MIN, MAX, toSlider, fromSlider, stepRate } from './timescale.js'
 import { pickLevel } from './scales.js';
 import { Quality } from './quality.js';
 import { Autopilot, stopDistance, tripPlan, range } from './autopilot.js';
-import { pose, climb, DURATION, IGNITION } from './intro.js';
+import { pose, climb, clearing, DURATION, IGNITION } from './intro.js';
+import { Steady } from './mouse.js';
 import { readFile } from 'node:fs/promises';
 import { Relief, decodeRelief, fillGaps, basins, faceDir, latLon } from './relief.js';
 import { geography } from './geography.js';
 import { geoOf, reliefSpec, reliefOf } from './worlds.js';
 import { surfaceGravity, influenceOf, gmOf } from './gravity.js';
 import { Ship } from './ship.js';
-import { Craft, G0 } from './craft.js';
+import { Craft, G0, balance } from './craft.js';
 import { Orbiter, orbitSpeed } from './orbit.js';
 import { turnRate, turnTo } from './flight.js';
 import { MASS } from './facts.js';
 import { GOODS, resourcesOf, sitesOf } from './resources.js';
-import { Fleet, sum, DRONES, schedule, total, blocked } from './fleet.js';
-import { UPGRADES, pay, rates, run, machines } from './works.js';
-import { Deck, MACH, ROOMS } from './deck.js';
+import { Fleet, sum, DRONES, schedule, total, blocked, MODS, statsOf } from './fleet.js';
+import { UPGRADES, pay, rates, run, machines, flows, bottleneck } from './works.js';
+import { FAULTS, start, wear, repair } from './faults.js';
+import { Deck, MACH, ROOMS, RADIATOR } from './deck.js';
 import { Insertion, apsides, ZONE } from './insertion.js';
 import { rules, canLand, orbitRadius, limitRadius, captureRadius } from './rules.js';
 import { Outpost, KIT, MACHINES } from './outpost.js';
@@ -146,7 +148,7 @@ const flight = (b, d, hull = 'colibri') => {
 
 test('Vuelo: acelera a 1 g como dice la física, sigue por inercia y no tiene marcha atrás', () => {
   for (const hull of ['colibri', 'hornero', 'condor']) {
-    const { s, run } = flight(planet('neptune', 24600, 17), 4e10, hull), g = s.craft.spec.g * G0;
+    const { s, run } = flight(planet('neptune', 24600, 17), 4e10, hull), g = s.craft.accel;
     run(6); assert.ok(s.warp > 599); const full = s.craft.fuel;
     run(10, { KeyW: true }); assert.ok(Math.abs(s.speed / (g * 600 * 10) - 1) < 0.01, `${hull}: ${s.speed} km/s en 10 s`);
     s.craft.fuel = full;
@@ -365,23 +367,24 @@ test('Título: el ancho de la letra va en una regla aparte (junto a «font», la
 
 test('Recursos: todos los mundos reales tienen, todos sirven para algo y ninguno sobra', () => {
   const ids = Object.keys(MASS), used = new Set(['hielo', 'regolito', 'oxigeno']);
-  for (const { cost } of [...Object.values(UPGRADES), ...Object.values(DRONES), ...Object.values(MACH), ...Object.values(ROOMS)]) for (const r in cost || {}) { assert.ok(GOODS[r], r); used.add(r); }
-  const found = new Set();
+  for (const { cost } of [...Object.values(UPGRADES), ...Object.values(DRONES), ...Object.values(MACH), ...Object.values(ROOMS), ...Object.values(MODS), RADIATOR]) for (const r in cost || {}) { assert.ok(GOODS[r], r); used.add(r); }
+  const made = new Set(); for (const R of Object.values(MACH).flatMap((m) => (m.recipes ? Object.values(m.recipes) : [m]))) { for (const x in R.in || {}) { assert.ok(GOODS[x], x); used.add(x); } for (const x in R.out || {}) { assert.ok(GOODS[x], x); made.add(x); } } for (const F of Object.values(FAULTS)) if (F.spare) used.add(F.spare[0]); used.add('brocas').add('deuterio'); const found = new Set(made);
   for (const id of ids) { const gas = ['jupiter', 'saturn', 'uranus', 'neptune'].includes(id), w = resourcesOf({ id, look: { type: gas ? 'gas' : 'rock' } }), all = { ...w.ground, ...w.air }; assert.ok(!w.est && Object.keys(all).length, id); for (const [r, v] of Object.entries(all)) { assert.ok(GOODS[r] && v > 0 && v < 4, `${id} ${r}`); found.add(r); } if (gas) assert.equal(Object.keys(w.ground).length, 0); }
   for (const r in GOODS) assert.ok(used.has(r) && found.has(r), `${r} no se usa o no está en ningún lado`);
   assert.ok(resourcesOf({ id: 'x', kind: 'body', temp: 1200, look: { type: 'gas' } }).est);
 });
 
+const scanned = () => { const f = new Fleet(); f.survey.seen.mars = 1; return f; };
 const MARS = planet('mars', 3389.5, 0.1074, { name: 'Marte', temp: 210 });
 test('Sondas: tiempos reales, mismo resultado de a pasos que de un salto, y la carga se conserva', () => {
   const site = sitesOf(MARS)[0], s = schedule(MARS, 'chingolo', site, 'hielo', 0.25);
   assert.ok(Math.abs(s.entrada * 60 - 7) < 1e-9 && s.caida > 0.8 && s.caida < 1.2 && s.trabajo === 2.5 && s.subida * 60 > 5 && s.subida * 60 < 10 && total(s) > 5 && total(s) < 7);
-  const go = (dt) => { const f = new Fleet(), c = new Craft('colibri'); assert.ok(f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); for (let h = 0; h < 12; h += dt) f.run(dt, 'mars', c); return [f, c]; };
+  const go = (dt) => { const f = scanned(), c = new Craft('colibri'); assert.ok(f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); for (let h = 0; h < 12; h += dt) f.run(dt, 'mars', c); return [f, c]; };
   const [f, c] = go(12), [g, d] = go(0.01); assert.equal(f.list[0].phase, 'nave'); assert.equal(g.list[0].phase, 'nave');
   assert.ok(Math.abs(c.cargo.hielo - 0.25) < 1e-6 && Math.abs(d.cargo.hielo - 0.25) < 1e-6, `${c.cargo.hielo} ${d.cargo.hielo}`);
   assert.ok(Math.abs(f.log[0].h - g.log[0].h) < 1e-6 && f.log[0].h > total(s)); assert.ok(f.list[0].charge < 1 && f.events.some(([e]) => e === 'consulta'));
-  { const f = new Fleet(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); while (!f.call) f.run(0.05, 'mars', c); f.answer(true); f.run(12, '', c); assert.equal(f.list[0].phase, 'espera'); assert.ok(!c.cargo.hielo); f.run(0.01, 'mars', c); assert.ok(c.cargo.hielo > 0.35, 'quedarse rinde'); }
-  { const f = new Fleet(), c = new Craft('colibri'); c.store('metal', 5.9); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); f.run(12, 'mars', c); assert.ok(Math.abs(c.load - 6) < 1e-9 && Math.abs(sum(f.list[0].cargo) - 0.15) < 1e-6, 'lo que no entra queda en la sonda'); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); }
+  { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); while (!f.call) f.run(0.05, 'mars', c); f.answer(true); f.run(12, '', c); assert.equal(f.list[0].phase, 'espera'); assert.ok(!c.cargo.hielo); f.run(0.01, 'mars', c); assert.ok(c.cargo.hielo > 0.35, 'quedarse rinde'); }
+  { const f = scanned(), c = new Craft('colibri'); c.store('metal', 5.9); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); f.run(12, 'mars', c); assert.ok(Math.abs(c.load - 6) < 1e-9 && Math.abs(sum(f.list[0].cargo) - 0.15) < 1e-6, 'lo que no entra queda en la sonda'); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); }
   const h = new Fleet(JSON.parse(JSON.stringify(f.save()))); assert.deepEqual(h.save(), f.save());
   const venus = planet('venus', 6051.8, 0.815, { temp: 737 }), jup = planet('jupiter', 69911, 317.8, { look: { type: 'gas' } }); assert.ok(blocked('chingolo', venus) && !blocked('benteveo', venus) && blocked('benteveo', jup) && !blocked('carancho', jup) && !blocked('chingolo', MARS));
 });
@@ -409,7 +412,7 @@ test('Plano de la nave: ampliar, no tapar el paso y no mezclar gases', () => {
 });
 
 test('Sondas: cancelar, volver antes, tirar y cambiar de recurso', () => {
-  const start = () => { const f = new Fleet(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); return { f, c, d: f.list[0] }; };
+  const start = () => { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); return { f, c, d: f.list[0] }; };
   { const { f, c, d } = start(); f.run(0.2, 'mars', c); assert.ok(f.recall(d)); assert.equal(d.phase, 'cita'); f.run(1, 'mars', c); assert.equal(d.phase, 'nave'); assert.equal(c.load, 0); }
   { const { f, c, d } = start(); while (d.phase !== 'entrada') f.run(0.01, 'mars', c); assert.ok(f.recall(d)); while (d.phase === 'entrada') f.run(0.01, 'mars', c); assert.equal(d.phase, 'subida'); }
   { const { f, c, d } = start(); while (d.phase !== 'trabajo') f.run(0.01, 'mars', c); f.run(0.5, 'mars', c); const got = d.got; assert.ok(got > 0); assert.ok(f.dig(d, 'regolito', MARS)); f.run(0.4, 'mars', c); assert.ok(Math.abs(f.bag(d).hielo - got) < 1e-9 && f.bag(d).regolito > 0);
@@ -447,8 +450,8 @@ test('a pie: recorre toda la nave, choca con paredes y máquinas, y mira lo que 
 
 test('controles: reasignar intercambia si la tecla ya estaba en uso', async () => {
   const k = await import('./keys.js'); k.resetKeys(); assert.equal(k.translate('KeyF'), 'KeyF');
-  assert.equal(k.bind('KeyF', 'KeyZ'), ''); assert.equal(k.translate('KeyZ'), 'KeyF'); assert.equal(k.translate('KeyF'), ''); assert.equal(k.keyText('[F]'), 'Z');
-  assert.ok(k.bind('KeyF', 'KeyM')); assert.equal(k.translate('KeyM'), 'KeyF'); assert.equal(k.translate('KeyZ'), 'KeyM'); assert.ok(k.bind('KeyF', 'Escape')); assert.equal(k.translate('Escape'), 'Escape'); k.resetKeys();
+  assert.equal(k.bind('KeyF', 'KeyU'), ''); assert.equal(k.translate('KeyU'), 'KeyF'); assert.equal(k.translate('KeyF'), ''); assert.equal(k.keyText('[F]'), 'U');
+  assert.ok(k.bind('KeyF', 'KeyM')); assert.equal(k.translate('KeyM'), 'KeyF'); assert.equal(k.translate('KeyU'), 'KeyM'); assert.ok(k.bind('KeyF', 'Escape')); assert.equal(k.translate('Escape'), 'Escape'); k.resetKeys();
 });
 
 test('Cadena del metano: hielo → hidrógeno → Sabatier, aunque el oxígeno sobre', () => {
@@ -462,4 +465,102 @@ test('Cables, salas de fábrica y peso', () => {
   const n = D.nets('cable').values().next().value; D.items.push({ id: 90, kind: 'generador', x: 0, z: 0, r: 0 }, { id: 91, kind: 'generador', x: 0, z: 0, r: 0 }); D.touch(); D.joined = ((f) => (m, k) => (m.id >= 90 && k === 'cable' ? [n] : f.call(D, m, k)))(D.joined);
   assert.equal(rates(c).nets[n].supply, 120, 'de más se pierde, pero nada se apaga');
   const d = new Craft('colibri'), kn = d.thrust, a = d.accel; d.store('metal', 6); assert.equal(d.thrust, kn); assert.ok(d.accel < a); d.fuel = 1; assert.ok(d.accel > a);
+});
+
+test('Escáner: las vetas aparecen de a poco, son siempre las mismas y se agotan', () => {
+  const f = new Fleet(), c = new Craft('colibri'), all = sitesOf(MARS), S = f.survey, o = { site: 0, res: 'hielo', part: 0.5 }; assert.ok(!f.launch(f.list[0], MARS, o), 'sin escanear no se puede'); S.on = 'mars';
+  let n = 0; for (let i = 0; i < 400 && S.done(MARS) < 1; i++) { S.run(0.01, MARS, 2); assert.ok(S.found(MARS).length >= n); n = S.found(MARS).length; } assert.equal(n, all.length); assert.equal(S.on, ''); assert.ok(f.launch(f.list[0], MARS, o));
+  for (const id of Object.keys(MASS)) { const b = planet(id, 1000, 0.01, { look: { type: ['jupiter', 'saturn', 'uranus', 'neptune'].includes(id) ? 'gas' : 'rock' } }), L = sitesOf(b); assert.ok(L.length >= 3 && L.length <= 9, `${id} ${L.length}`); for (const s of L) { assert.ok(Math.abs(Math.hypot(...s.dir) - 1) < 1e-9 && GOODS[s.main] && (s.ground[s.main] || s.air[s.main]), `${id} ${s.name}`); } const have = resourcesOf(b).ground; for (const g in have) assert.ok(L.some((s) => s.ground[g]), `${id}: ${g} no está en ninguna veta`); }
+  f.run(20, 'mars', c); assert.ok(Math.abs(S.left(MARS, 0, 'hielo') - (400 - c.cargo.hielo)) < 1e-6); S.take('mars', 0, { hielo: 1e3 }); f.list[0].charge = 1; assert.ok(!f.launch(f.list[0], MARS, o), 'agotada');
+  assert.deepEqual(new Fleet(JSON.parse(JSON.stringify(f.save()))).save(), JSON.parse(JSON.stringify(f.save())));
+});
+
+test('Módulos: mejoran la sonda, se sacan y no se pagan dos veces; la broca se gasta y se repone', () => {
+  const f = scanned(), d = f.list[0], c = new Craft('colibri'), venus = planet('venus', 6051.8, 0.815, { temp: 737 }); assert.ok(f.fit(d, 'escudo', c)); c.cargo = { placas: 1, silicio: 1, titanio: 1, bobinas: 1 };
+  assert.ok(blocked(d, venus)); assert.equal(f.fit(d, 'escudo', c), ''); assert.equal(blocked(d, venus), ''); assert.ok(f.fit(d, 'tanque', c)); assert.equal(f.fit(d, 'escudo', c), ''); const p = c.cargo.placas; assert.equal(f.fit(d, 'tanque', c), ''); assert.equal(statsOf(d).cap, 0.75); f.fit(d, 'tanque', c); f.fit(d, 'escudo', c); assert.ok(Math.abs(p - c.cargo.placas - 0.06) < 1e-9);
+  d.bit = 0.9; c.cargo.brocas = 0.003; assert.ok(f.launch(d, MARS, { site: 0, res: 'hielo', part: 0.25 }, {}, c)); assert.equal(d.bit, 0); assert.ok(Math.abs(c.cargo.brocas - 0.001) < 1e-9);
+});
+
+test('Fábrica: cada mineral se refina distinto, el taller hace piezas y nada sale de la nada', () => {
+  const c = new Craft('hornero'), D = c.deck, h = D.items.find((m) => m.kind === 'horno'); assert.deepEqual(D.wire(h, true), []); h.mode = 'on';
+  for (const m of Object.values(MACH)) for (const R of m.recipes ? Object.values(m.recipes) : []) assert.ok(sum(R.out) <= sum(R.in) + 1e-9, R.name);
+  c.cargo = { silice: 0.1, hematita: 0.2 }; h.recipe = 'silice'; run(1, c, null); assert.ok(c.cargo.silicio > 0.015 && !c.cargo.metal); h.recipe = ''; run(1, c, null); assert.ok(c.cargo.metal > 0.03);
+  let t = null; for (let r = 0; r < 4 && !t; r++) for (let x = -7; x < 8 && !t; x++) for (let z = 4; z < 15 && !t; z++) { const q = D.place('taller', x, z, r); if (q) { if (!D.wire(q, true, { cargo: { metal: 9 } }).length) t = q; else D.remove(q); } } assert.ok(t);
+  h.mode = 'off'; c.cargo = { metal: 1, silicio: 0.2 }; t.mode = 'on'; t.recipe = 'circuitos'; run(2, c, null); assert.ok(c.cargo.circuitos > 0.011 && !c.cargo.placas); t.recipe = 'placas'; run(1, c, null); assert.ok(c.cargo.placas > 0.05);
+  t.mode = 'auto'; t.recipe = ''; t.level = 20; run(30, c, null); for (const [p, k] of [['placas', 1], ['circuitos', 0.2], ['bobinas', 0.2]]) assert.ok(c.cargo[p] >= 0.0199 * k, p); assert.ok(flows(c)); assert.equal(bottleneck(c, rates(c)), null);
+});
+
+test('Llaves y baterías: cortan la línea, guardan lo que sobra y lo entregan', () => {
+  const c = new Craft('colibri'), D = c.deck, e = D.items.find((m) => m.kind === 'electro'), h = D.items.find((m) => m.kind === 'horno'); D.wire(e, true); D.wire(h, true); e.mode = 'on'; c.cargo = { hielo: 1, regolito: 3 }; c.o2 = 1; assert.equal(rates(c).k[e.id], 1);
+  const l = D.links(e).find((x) => x.line === 'cano' && x.ok); assert.equal(D.valve('cano', l.x, l.z), true); assert.equal(rates(c).k[e.id], 1); assert.equal(D.valve('cano', l.x, l.z), false); assert.equal(rates(c).why[e.id], 'Llave cerrada'); assert.equal(JSON.stringify(new Deck(JSON.parse(JSON.stringify(D.save()))).save()), JSON.stringify(D.save())); D.valve('cano', l.x, l.z);
+  let b = null; for (let x = -2; x < 3 && !b; x++) for (let z = 4; z < 15 && !b; z++) { const q = D.place('bateria', x, z, 0); if (q) { if (D.joined(q, 'cable').length) b = q; else D.remove(q); } } assert.ok(b);
+  e.mode = 'off'; run(1, c, null); assert.ok(b.kwh > 55 && b.kwh <= 60.01, `${b.kwh}`); e.mode = h.mode = 'on'; let r = rates(c); assert.equal(r.k[h.id], 1); assert.ok(r.bat[b.id] < 0); run(30, c, null); assert.ok(b.kwh >= 0 && b.kwh < 1); assert.ok(rates(c).k[h.id] < 1);
+});
+
+test('Combustible propio: el hielo llena el tanque, y con helio-3 rinde más', () => {
+  const c = new Craft('colibri'), D = c.deck; c.fuel = 0; c.cargo = { deuterio: 0.75, helio3: 0.25 }; assert.ok(Math.abs(c.refuel() - 1) < 1e-9 && !c.cargo.deuterio && !c.cargo.helio3); c.cargo = { deuterio: 1 }; assert.ok(Math.abs(c.refuel() - 0.7) < 1e-9); c.fuel = c.spec.fuel; c.cargo = { deuterio: 1 }; assert.equal(c.refuel(), 0); assert.equal(c.cargo.deuterio, 1);
+  c.fuel = 1; c.cargo = { hielo: 2 }; let ok = false; for (let r = 0; r < 4 && !ok; r++) for (let x = -2; x < 3 && !ok; x++) for (let z = 5; z < 15 && !ok; z++) { const q = D.place('separador', x, z, r); if (!q) continue; if (!D.wire(q, true, { cargo: { metal: 9 } }).length) { q.mode = 'on'; ok = true; } else D.remove(q); } assert.ok(ok); run(10, c, null); assert.ok(c.fuel > 1.4 || c.cargo.deuterio > 0.5, `${c.fuel} ${c.cargo.deuterio}`);
+});
+
+test('Calor: sin radiadores las máquinas aflojan, con radiadores no', () => {
+  const c = new Craft('colibri'); for (let i = 0; i < 400; i++) c.warm(0.05, 70); assert.ok(c.temp < 40 && c.cool === 1, `${c.temp}`); for (let i = 0; i < 400; i++) c.warm(0.05, 260); assert.ok(c.temp > 45 && c.cool < 1, `${c.temp}`);
+  for (const r of c.deck.rooms) r.rad = 1; for (let i = 0; i < 400; i++) c.warm(0.05, 260); assert.ok(c.temp < 45, `${c.temp}`); const o = c.spec.dry; c.deck.touch(); assert.ok(c.spec.dry > o - 1e-9);
+});
+
+test('Centro de masa: simétrica no pierde nada, torcida empuja menos y gira', () => {
+  for (const h of ['colibri', 'condor']) { const b = new Craft(h).balance; assert.ok(b.f > 0.97 && Math.abs(b.skew) < 1e-6, h); } assert.ok(new Craft('hornero').balance.f > 0.9);
+  const D = new Deck('colibri'); D.addRoom('bodega', 1, 2); D.addRoom('tanque', 2, 2); const b = balance(D, { fuel: 30, load: 12 }); assert.ok(b.com[0] > 2 && b.skew > 0.05); D.addRoom('bodega', -1, 2); D.addRoom('tanque', -2, 2); const e = balance(D, { fuel: 30, load: 12 }); assert.ok(Math.abs(e.com[0]) < 1e-9 && e.skew === 0 && e.f === 1);
+});
+
+test('Averías: frenan lo suyo, no se amontonan y el arreglo la devuelve a la normalidad', () => {
+  const c = new Craft('colibri'), D = c.deck, e = D.items.find((m) => m.kind === 'electro'); assert.equal(start(D, 'fuga'), null); D.wire(e, true); e.mode = 'on'; c.cargo = { hielo: 1, sellos: 0.001 }; c.o2 = 1;
+  for (const kind of ['fuga', 'corte', 'atasco']) { const f = start(D, kind); assert.ok(f, kind); assert.ok(D.lines[f.line].has(`${f.x},${f.z}`)); for (let i = 0; i < 20 && D.faults.length < 2; i++) assert.equal(wear(c, 1e5), null); assert.equal(repair(c, f), kind !== 'corte'); assert.equal(rates(c).k[e.id], 1); }
+  e.wear = 50; const f = start(D, 'filtro'); assert.equal(f.item, e.id); assert.ok(rates(c).k[e.id] < 0.5); repair(c, f); assert.equal(e.wear, 0); assert.equal(rates(c).k[e.id], 1); let n = 0; for (let i = 0; i < 3600; i++) if (wear(c, 1)) { n++; repair(c, D.faults[0]); } assert.ok(n >= 3 && n <= 24, `${n} por hora`);
+});
+test('plano: cada vista se dibuja en cualquier nave y marca en rojo la línea que no sirve', async () => {
+  const { plano, VISTAS } = await import('./plano.js'), { rates } = await import('./works.js');
+  for (const h of ['colibri', 'hornero', 'condor']) { const c = new Craft(h), D = c.deck; for (const m of D.items) if (m.mode) D.wire(m, true, { cargo: { metal: 9 } }); for (const vista in VISTAS) { const s = plano({ craft: c, r: rates(c), bal: c.balance, vista, pick: null, problem: /^Falta/ }); assert.ok(!/NaN|undefined/.test(s), `${h} ${vista}`); assert.equal(/class="spot/.test(s), vista === 'ampliar'); } }
+  const c = new Craft('colibri'), D = c.deck; D.lines.cano.clear(); D.lay('cano', [[0, 11], [0, 12]], { cargo: { metal: 9 } }); const see = (vista) => plano({ craft: c, r: rates(c), bal: c.balance, vista, pick: null, problem: /^Falta/ });
+  assert.match(see('canos'), /class="run"[^>]*#ff7a5c/); assert.doesNotMatch(see('peso'), /class="run"/);
+});
+test('despegue: desde ninguna base se atraviesa una montaña, ni sube a los saltos', async () => {
+  const b = { kind: 'body', id: 'moon', radius: 1737.4, mass: MASS.moon, look: { type: 'rock' } }, R = new Relief({ ...reliefSpec(b), dem: await load('moon'), flats: MOON_SITES });
+  const bare = { hits: 0 }; let worst = Infinity, most = 0;
+  for (const s of MOON_SITES) for (const a of [0, 1.2, 2.5, 3.8, 5.1]) {
+    const up = new THREE.Vector3(...s.dir), legs = 0.005, ground = (d) => b.radius + R.ground(d.x, d.y, d.z) + legs, r0 = ground(up), mars = new THREE.Vector3(Math.cos(a) * 1.3e8, 4e6, Math.sin(a) * 1.3e8), f = clearing(up, r0, mars, ground); let v = 0, hit = false;
+    assert.ok(f(IGNITION) === 0 && f(DURATION) < 1e-6);
+    for (let t = IGNITION; t < 44; t += 0.1) {
+      const p = pose(t, up, r0, mars, f).rel, h = p.length() - ground(p.clone().normalize()), old = pose(t, up, r0, mars).rel; worst = Math.min(worst, h); if (old.length() < ground(old.normalize()) - 0.001) hit = true;
+      const w = (f(t + 0.1) - f(t)) / 0.1; if (t > IGNITION + 0.2) most = Math.max(most, Math.abs(w - v) / 0.1); v = w;
+    }
+    if (hit) bare.hits++;
+  }
+  console.log('despegue: rutas que antes chocaban', bare.hits, 'de 60 · margen mínimo', worst.toFixed(3), 'km · cambio de ritmo', most.toFixed(2)); assert.ok(worst > -1e-6, `${worst} km`); assert.ok(most < 3);
+});
+test('mouse: un salto falso no gira la cámara y un giro rápido de verdad pasa entero', () => {
+  const s = new Steady(), go = (l, t0 = 1000) => l.reduce((a, [x, y], i) => { const m = s.filter(x, y, t0 + i * 16); return m ? [a[0] + m[0], a[1] + m[1]] : a; }, [0, 0]);
+  s.reset(); assert.deepEqual(go([[5, 0], [6, 0], [-740, 12], [5, 1], [6, 0]]), [22, 1]); // un salto suelto al caminar
+  s.reset(); assert.deepEqual(go([[0, 0], [860, 0], [-860, 0], [3, 0]]), [3, 0]); // ida y vuelta
+  s.reset(); assert.deepEqual(go([[4, 0], [150, 0], [240, 0], [260, 0], [90, 0]]), [744, 0]); // giro rápido real
+  s.reset(1000); assert.equal(s.filter(300, 0, 1020), null); // recién capturado
+});
+test('órbita: la proa arranca y termina el giro sin tirones', () => {
+  const b = planet('mars', 3389.5, 0.1074), { s } = flight(b, 3389.5 * 1.3), o = new Orbiter(), R = orbitRadius(b), DT = 1 / 60;
+  s.place(b, new THREE.Vector3(R * 1.3, 0, 0)); s.vel.set(-1, 0.5, 2.4); o.start(s, b); let last = s.quat.clone(), w = 0, jerk = 0, top = 0;
+  for (let i = 0; i < 60 * 40; i++) { o.update(DT, s, b.radius + 50); s.settle(DT); const n = last.angleTo(s.quat) / DT; if (i) jerk = Math.max(jerk, Math.abs(n - w) / DT); w = n; top = Math.max(top, n); last = s.quat.clone(); }
+  console.log('órbita: giro máximo', top.toFixed(2), 'rad/s · aceleración máxima', jerk.toFixed(2), 'rad/s²'); assert.ok(!o.look || o.settled || top > 0); assert.ok(jerk < turnRate(s.hull, 0) * 1.2, `${jerk}`);
+});
+test('auditoría: el taller reparte el metal, el separador busca el tanque y las vetas no dan de más', () => {
+  const c = new Craft('hornero'), D = c.deck; let t = null, s = null;
+  const put = (kind) => { for (let r = 0; r < 4; r++) for (let x = -7; x < 8; x++) for (let z = 4; z < 15; z++) { const q = D.place(kind, x, z, r); if (q) { if (!D.wire(q, true, { cargo: { metal: 9 } }).length) return q; D.remove(q); } } return null; };
+  t = put('taller'); s = put('separador'); assert.ok(t && s); const out = D.links(s).find((l) => l.res === 'deuterio'); assert.ok(D.grid('cano')[out.net].fuel, 'el deuterio va al tanque');
+  c.cargo = { metal: 0.6, silicio: 0.1 }; t.mode = 'on'; t.recipe = ''; run(8, c, null); assert.ok(c.cargo.placas > 0.1 && c.cargo.circuitos > 0.01 && c.cargo.bobinas > 0.02, JSON.stringify(c.cargo));
+  for (const n of [0, 1]) { const f = new Fleet(), b = { ...planet('mars', 3389.5, 0.1074) }; f.survey.seen[b.id] = 1; f.add('chingolo'); for (const d of f.list) d.charge = 1; const site = sitesOf(b)[0], res = site.main, big = new Craft('condor'); f.survey.take(b.id, 0, { [res]: f.survey.left(b, 0, res) - 0.2 });
+    assert.ok(f.launch(f.list[0], b, { site: 0, res, part: 1 })); assert.ok(!f.launch(f.list[1], b, { site: 0, res, part: 1 }), 'la segunda no tiene qué sacar'); let got = 0; for (let h = 0; h < 60; h += 0.05) { f.run(0.05, b.id, big); if (f.call) f.answer(!!n); const now = f.list[0].got; if (f.list[0].phase === 'trabajo') { assert.ok(now >= got - 1e-9, 'la carga retrocede'); got = now; } }
+    assert.ok(sum(f.log[0].bag) <= 0.2 + 1e-9, `${sum(f.log[0].bag)}`); }
+});
+test('auditoría: un cable cortado o una llave cerrada se dicen por su nombre', () => {
+  const c = new Craft('colibri'), D = c.deck, e = D.items.find((m) => m.kind === 'electro'); D.wire(e, true); const why = () => D.links(e)[0].why; assert.equal(why(), '');
+  const n = D.links(e)[0].net, tile = [...D.nets('cable')].filter(([, k]) => k === n).map(([k]) => k.split(',').map(Number)); let seen = 0;
+  for (const [x, z] of tile) { D.valve('cable', x, z); D.valve('cable', x, z); if (why()) { assert.equal(why(), 'Llave cerrada en el cable'); seen++; } D.valves.clear(); D.touch(); } assert.ok(seen);
 });

@@ -70,6 +70,7 @@
   <div id="alert" role="alert" hidden></div>
   <section id="nav"></section>
   <div id="way" hidden><i></i><span></span></div>
+  <div id="vital" hidden></div>
   <div id="aim" hidden></div>
   <div id="hot" role="toolbar" aria-label="Construir" hidden></div>
   <aside id="box" tabindex="-1" hidden aria-label="Panel"></aside>
@@ -95,6 +96,9 @@
     <div id="perf"></div>
     <label class="row">Sensibilidad del mouse <input type="range" id="mouse" min="0.3" max="2.5" step="0.1" /></label>
     <label><input type="checkbox" id="invert" /> Invertir eje vertical</label>
+    <label>Mirar sin girar la nave <select id="gaze">
+      <option value="2">Clic derecho apretado</option><option value="1">Botón del medio apretado</option><option value="-1">Solo con la tecla</option>
+    </select></label>
     <button id="keysBtn">Cambiar controles…</button>
     <label><input type="checkbox" id="first" /> Pilotar en primera persona (<span data-k="KeyV">V</span>)</label>
     <label><input type="checkbox" data-show="orbits" /> Órbitas (<span data-k="KeyO">O</span>)</label>

@@ -9,11 +9,11 @@ export const ORBIT_WARP = 60; // en órbita, un minuto de juego es una hora
 export const orbitSpeed = (b, r) => Math.sqrt(gmOf(b) / r);
 
 export class Orbiter {
-  constructor() { this.body = null; this.n = new THREE.Vector3(0, 1, 0); this.settled = false; this.look = true; this.pace = ORBIT_WARP; }
+  constructor() { this.body = null; this.n = new THREE.Vector3(0, 1, 0); this.settled = false; this.look = true; this.t = 0; this.pace = ORBIT_WARP; }
   get radius() { return orbitRadius(this.body); }
   /** Entra por donde viene la nave: el plano sale de su velocidad o, si cae derecho, de hacia dónde apunta */
   start(ship, body) {
-    this.body = body; this.settled = false; this.look = true;
+    this.body = body; this.settled = false; this.look = true; this.t = 0;
     const up = ship.rel.clone().normalize(), fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quat);
     const flat = (v) => v.addScaledVector(up, -v.dot(up));
     let t = flat(ship.vel.clone());
@@ -29,9 +29,10 @@ export class Orbiter {
     const v = orbitSpeed(b, r), room = Math.max(0, r - floor), low = r < R ? smooth(0.03, 0.5, room / Math.max(R - floor, 1e-6)) : 1; // desde el suelo: primero subir
     ship.warp += ((this.settled ? this.pace : warpAt(rules.drive, room)) - ship.warp) * (1 - Math.exp(-dt * (this.settled ? 0.8 : 1.5)));
     const most = Math.max(0.03, Math.min(room * 0.25, R * 0.25)) / ship.warp;
+    this.t += dt; const soft = 0.15 + 0.85 * smooth(0, 4, this.t); // la maniobra entra de a poco
     let vr = ship.vel.dot(up), vt = ship.vel.dot(tan); const was0 = vr, was1 = vt;
-    vr += (clamp((R - r) * 0.5 / ship.warp, -most, most) - vr) * (1 - Math.exp(-dt * 3));
-    vt += (v * low - vt) * (1 - Math.exp(-dt * 1.1));
+    vr += (clamp((R - r) * 0.5 / ship.warp, -most, most) - vr) * (1 - Math.exp(-dt * 3 * soft));
+    vt += (v * low - vt) * (1 - Math.exp(-dt * 1.1 * soft));
     if (rules.drive.real) ship.craft.burn(Math.hypot(vr - was0, vt - was1));
     ship.retro = false;
     const angle = vt * ship.warp * dt / r;
@@ -43,7 +44,7 @@ export class Orbiter {
     ship.speed = ship.vel.length(); ship.vmax = v; ship.sync();
     if (this.look) { // mira hacia adelante, con el mundo asomando abajo
       _d.copy(tan).multiplyScalar(0.94).addScaledVector(up, -0.34);
-      const left = turnTo(ship.quat, _p.setFromRotationMatrix(_m.lookAt(_o, _d, up)), dt, ship.hull, 0);
+      const left = turnTo(ship.quat, _p.setFromRotationMatrix(_m.lookAt(_o, _d, up)), dt, ship.hull, 0, 0.45);
       if (this.settled && left < 0.01) this.look = false; // después, la mira es del piloto
     }
     const was = this.settled;

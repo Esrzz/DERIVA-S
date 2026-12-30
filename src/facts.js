@@ -77,8 +77,12 @@ const REGIONS = {
 };
 
 const times = (x) => (x >= 0.95 && x <= 1.05 ? 'igual a la Tierra' : `${fmt(x)} veces la Tierra`);
+/** ¿Ya se escaneó ese mundo? Lo define la partida */
+let seen = () => true;
+export const setSeen = (fn) => { seen = fn; };
 /** Qué se puede sacar: nombre → riqueza y uso */
 function resources(t) {
+  if (!seen(t)) return [['Recursos', [['Sin escanear', 'Ponete en su órbita y usá el escáner de la computadora']]]];
   const { ground, air, est } = resourcesOf(t), f = est ? 'g' : 'e', list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([r, v]) => [GOODS[r].name, `${RICH[v]} · ${GOODS[r].use}`, f]);
   return [['Recursos del suelo', list(ground)], ['Recursos del aire', list(air)]].filter(([, l]) => l.length);
 }

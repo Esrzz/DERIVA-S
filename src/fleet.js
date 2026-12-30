@@ -2,14 +2,28 @@
 import { gmOf, surfaceGravity } from './gravity.js';
 import { orbitRadius } from './rules.js';
 import { isSolid } from './solid.js';
-import { GOODS, sitesOf, yieldOf } from './resources.js';
+import { GOODS, Survey, sitesOf, yieldOf } from './resources.js';
+import { canPay, pay } from './works.js';
+import { GASES } from './deck.js';
 
 /** Toneladas de carga · kg/h de extracción · kWh de batería · cost: toneladas · hold: bodega mínima de la nave madre */
 export const DRONES = {
-  chingolo: { name: 'Chingolo', cap: 0.5, rate: 100, battery: 60, cost: { metal: 0.2, silicio: 0.03 }, text: 'Baja a lunas y a mundos fríos de poca gravedad' },
-  benteveo: { name: 'Benteveo', cap: 3, rate: 400, battery: 240, air: true, heat: true, cost: { metal: 0.8, titanio: 0.2, silicio: 0.15, nitrogeno: 0.05 }, text: 'Aguanta calor y gravedad, y junta gas de las atmósferas' },
-  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, cost: { metal: 4, titanio: 1, silicio: 0.6, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. Pide una bodega de 20 t' },
+  chingolo: { name: 'Chingolo', cap: 0.5, rate: 100, battery: 60, slots: 1, cost: { metal: 0.08, placas: 0.08, circuitos: 0.015 }, text: 'Baja a lunas y a mundos fríos de poca gravedad' },
+  benteveo: { name: 'Benteveo', cap: 3, rate: 400, battery: 240, air: true, heat: true, slots: 2, cost: { placas: 0.5, titanio: 0.2, circuitos: 0.05, bobinas: 0.05, nitrogeno: 0.05 }, text: 'Aguanta calor y gravedad, y junta gas de las atmósferas' },
+  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, slots: 3, cost: { placas: 2.5, titanio: 1, circuitos: 0.2, bobinas: 0.3, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. Pide una bodega de 20 t' },
 };
+/** Módulos que se ponen y sacan en el hangar. Una vez hechos, sirven para cualquier sonda */
+export const MODS = {
+  taladro: { name: 'Taladro pesado', text: 'Extrae un 60 % más rápido', cost: { titanio: 0.03, bobinas: 0.01 } },
+  tanque: { name: 'Bodega extra', text: 'Carga la mitad más', cost: { placas: 0.06 } },
+  escudo: { name: 'Escudo térmico', text: 'Aguanta mundos calientes y de mucha gravedad', cost: { placas: 0.04, silicio: 0.02 } },
+  brazo: { name: 'Brazo mecánico', text: 'La broca dura el doble y nunca se rompe', cost: { placas: 0.02, circuitos: 0.006, bobinas: 0.006 } },
+};
+/** Lo que puede una sonda con sus módulos: lo mismo que DRONES, corregido */
+export function statsOf(d) {
+  const D = DRONES[d.model], has = (m) => d.mods?.includes(m); return { ...D, cap: D.cap * (has('tanque') ? 1.5 : 1), rate: D.rate * (has('taladro') ? 1.6 : 1) * (d.bit >= 1 ? 0.5 : 1), heat: D.heat || has('escudo'), tough: has('brazo') };
+}
+const BIT = 0.002; // toneladas de broca por cambio
 /** Minutos reales de entrada: Marte, los «siete minutos de terror»; Titán, lo que tardó la Huygens; Venus, las Venera */
 const ENTRY = { mars: 7, titan: 147, venus: 60, earth: 7 };
 export const PHASES = { caida: 'Bajando de la órbita', entrada: 'Entrada y descenso', trabajo: 'Extrayendo', subida: 'Subiendo', cita: 'Encuentro con tu nave', espera: 'Te espera en órbita' };
@@ -17,23 +31,24 @@ const ORDER = ['caida', 'entrada', 'trabajo', 'subida', 'cita'];
 const HOLD = 1; // horas que espera tu respuesta
 export const sum = (bag) => Object.values(bag || {}).reduce((a, b) => a + b, 0);
 
-/** Por qué ese modelo no puede ir. '' si puede */
-export function blocked(model, b) {
-  const m = DRONES[model], giant = !isSolid(b), g = surfaceGravity(b);
+/** Por qué esa sonda (o modelo) no puede ir. '' si puede */
+export function blocked(d, b) {
+  const m = typeof d === 'string' ? DRONES[d] : statsOf(d), giant = !isSolid(b), g = surfaceGravity(b);
   if (b.kind !== 'body') return 'No hay nada para juntar';
-  if (giant) return m.giant ? '' : 'Hace falta una sonda para planetas gigantes';
-  if (!m.heat && (b.id === 'venus' || b.temp > 420 || b.id === 'mercury')) return 'El calor la destruiría: hace falta una Benteveo';
-  if (!m.heat && g > 5) return 'Demasiada gravedad: hace falta una Benteveo';
+  if (giant) return m.giant ? '' : 'Hace falta una Carancho: es la única que junta en planetas gigantes';
+  if (!m.heat && (b.id === 'venus' || b.temp > 420 || b.id === 'mercury')) return 'El calor la destruiría: necesita un escudo térmico o una Benteveo';
+  if (!m.heat && g > 5) return 'Demasiada gravedad: necesita un escudo térmico o una Benteveo';
   return '';
 }
 export const goodsAt = (model, site) => Object.keys({ ...site.ground, ...(DRONES[model].air ? site.air : {}) }).filter((r) => GOODS[r]);
 
 /** Horas de cada etapa para juntar `t` toneladas */
-export function schedule(b, model, site, res, t, up = {}) {
+export function schedule(b, d, site, res, t, up = {}) {
+  const m = typeof d === 'string' ? DRONES[d] : statsOf(d);
   const gm = gmOf(b), R = b.radius, r = orbitRadius(b), half = (a) => Math.PI * Math.sqrt(a ** 3 / gm) / 3600, v = Math.sqrt(gm / R), giant = !isSolid(b);
   return {
     caida: half((r + R) / 2), entrada: giant ? 0.25 : ENTRY[b.id] ? ENTRY[b.id] / 60 : Math.max(0.05, v / 0.003 / 3600),
-    trabajo: t * 1000 / (DRONES[model].rate * Math.max(1e-6, yieldOf(site, res)) * (up.taladro ? 1.6 : 1)),
+    trabajo: t * 1000 / (m.rate * Math.max(1e-6, yieldOf(site, res)) * (up.taladro ? 1.6 : 1)),
     subida: Math.max(0.03, v / 0.008 / 3600), cita: half((r + R) / 2) + 0.5,
   };
 }
@@ -57,34 +72,45 @@ export const CALLS = {
 };
 
 export class Fleet {
-  constructor(o) { this.list = []; this.log = []; this.seq = 0; this.count = 0; this.events = []; if (o) { Object.assign(this, { list: o.list || [], log: (o.log || []).map((l) => (l.bag ? l : { ...l, bag: { [l.res]: l.t } })), seq: o.seq || 0, count: o.count || 0 }); for (const d of this.list) { d.bag ||= {}; if (typeof d.cargo === 'number') d.cargo = { [d.res]: d.cargo }; } } else this.add('chingolo'); }
-  save() { const { list, log, seq, count } = this; return { list, log, seq, count }; }
-  add(model) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null, bag: {} }); }
+  constructor(o) { this.list = []; this.log = []; this.seq = 0; this.count = 0; this.events = []; this.stock = { ...o?.stock }; this.survey = new Survey(o?.survey); if (o) { Object.assign(this, { list: o.list || [], log: (o.log || []).map((l) => (l.bag ? l : { ...l, bag: { [l.res]: l.t } })), seq: o.seq || 0, count: o.count || 0 }); for (const d of this.list) { d.bag ||= {}; if (typeof d.cargo === 'number') d.cargo = { [d.res]: d.cargo }; if (!o.survey) this.old(d); } } else this.add('chingolo'); }
+  save() { const { list, log, seq, count, stock } = this; return { list, log, seq, count, stock, survey: this.survey.save() }; }
+  /** Partida anterior a los minerales: lo que juntaba tiene otro nombre, y el mundo donde trabajaba cuenta como escaneado */
+  old(d) { const M = { metal: 'hematita', titanio: 'ilmenita', silicio: 'silice', azufre: 'sulfatos' }; if (d.res) { if (d.phase !== 'nave' && d.got > 0) { d.bag[d.res] = (d.bag[d.res] || 0) + d.got; d.got = 0; d.want = 0; } d.res = M[d.res] || d.res; } if (d.order) d.order.res = M[d.order.res] || d.order.res; if (d.body) this.survey.seen[d.body] = 1; }
+  add(model) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null, bag: {}, mods: [], bit: 0 }); }
   get(id) { return this.list.find((d) => d.id === +id); }
   get out() { return this.list.filter((d) => d.phase !== 'nave'); }
   get call() { return this.list.find((d) => d.call) || null; }
   /** kWh que faltan para cargar las sondas acopladas */
   need() { return this.list.reduce((a, d) => a + (d.phase === 'nave' ? (1 - d.charge) * DRONES[d.model].battery : 0), 0); }
+  /** Pone o saca un módulo con la sonda en el hangar. Si no hay uno hecho, lo fabrica. Devuelve por qué no se pudo, o '' */
+  fit(d, id, craft, free) {
+    if (!d || d.phase !== 'nave') return 'Los módulos se cambian en el hangar'; d.mods ||= []; if (d.mods.includes(id)) { d.mods = d.mods.filter((x) => x !== id); this.stock[id] = (this.stock[id] || 0) + 1; return ''; }
+    if (d.mods.length >= DRONES[d.model].slots) return 'No quedan lugares: sacá otro módulo'; if (this.stock[id] > 0) this.stock[id]--; else if (!free && !pay(craft, MODS[id].cost)) return 'Faltan materiales'; d.mods.push(id); return '';
+  }
+  canFit(d, id, craft, free) { return d.mods?.includes(id) || ((d.mods?.length || 0) < DRONES[d.model].slots && (free || this.stock[id] > 0 || canPay(craft, MODS[id].cost))); }
   charge(kwh) { for (const d of this.list) if (d.phase === 'nave' && d.charge < 1) { const B = DRONES[d.model].battery, n = Math.min(kwh, (1 - d.charge) * B); d.charge = Math.min(1, d.charge + n / B); if (d.charge > 0.9999) d.charge = 1; kwh -= n; } }
   /** order: {site (índice), res, part (0 a 1)} */
-  launch(d, b, order, up = {}) {
-    const site = sitesOf(b)[order.site]; if (!d || d.phase !== 'nave' || d.charge < 1 || d.cargo || !site || blocked(d.model, b) || !goodsAt(d.model, site).includes(order.res)) return false;
-    const t = DRONES[d.model].cap * order.part;
-    d.plan = schedule(b, d.model, site, order.res, t, up);
-    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, res: order.res, want: t, got: 0, bag: {}, spent: 0, back: false, path: null, call: null, asked: false, air: !!ENTRY[b.id], n: ++this.count });
+  launch(d, b, order, up = {}, craft = null) {
+    const site = sitesOf(b)[order.site]; if (!d || d.phase !== 'nave' || d.charge < 1 || d.cargo || !site || order.site >= this.survey.found(b).length || blocked(d, b) || !goodsAt(d.model, site).includes(order.res)) return false;
+    if (d.bit >= 0.75 && craft?.cargo.brocas >= BIT) { craft.cargo.brocas -= BIT; if (craft.cargo.brocas < 1e-6) delete craft.cargo.brocas; d.bit = 0; }
+    const t = Math.min(statsOf(d).cap * order.part, this.survey.left(b, order.site, order.res) - this.booked(b.id, order.site, order.res)); if (t < 1e-6) return false;
+    d.plan = schedule(b, d, site, order.res, t, up);
+    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, dir: site.dir, res: order.res, want: t, spare: Math.max(0, this.survey.left(b, order.site, order.res) - this.booked(b.id, order.site, order.res) - t), got: 0, bag: {}, spent: 0, back: false, path: null, call: null, asked: false, air: !!ENTRY[b.id], n: ++this.count });
     this.events.push(['sale', d]); return true;
   }
+  /** Lo que otras sondas en camino ya van a sacar de esa veta */
+  booked(body, site, res, but = null) { return this.out.reduce((a, d) => a + (d !== but && d.body === body && d.order?.site === site && d.res === res && !d.back ? Math.max(0, d.want - d.got) : 0), 0); }
   answer(yes) {
-    const d = this.call; if (!d) return; const c = d.call; d.call = null; d.wait = 0; const rate = d.want / d.plan.trabajo, cap = DRONES[d.model].cap;
-    if (c === 'veta' && yes) { d.want = Math.min(cap, d.want + rate * 1.6); d.plan.trabajo += 1; }
+    const d = this.call; if (!d) return; const c = d.call; d.call = null; d.wait = 0; const rate = d.want / d.plan.trabajo, cap = statsOf(d).cap;
+    if (c === 'veta' && yes) { const more = Math.min(cap, d.want + rate * 1.6, d.want + (d.spare ?? Infinity)); d.plan.trabajo += Math.min(1, (more - d.want) / (rate * 1.6)); d.want = Math.max(d.want, more); }
     if (c === 'polvo') { if (yes) d.pause = 2; else { d.plan.trabajo = Math.max(d.t, 1e-6); d.want = d.got; } }
-    if (c === 'broca') { if (!yes) { const left = d.plan.trabajo - d.t; d.plan.trabajo += left; } else if (d.n % 2) { d.want = Math.max(d.got, d.want / 2); d.broke = true; } }
+    if (c === 'broca') { if (!yes) { const left = d.plan.trabajo - d.t; d.plan.trabajo += left; } else if (d.n % 2 && !statsOf(d).tough) { d.want = Math.max(d.got, d.want / 2); d.broke = true; } }
     d.choice = [c, !!yes];
   }
   /** Avanza h horas. near: id del mundo donde está la nave en órbita (o '') */
   run(h, near, craft, up = {}, bodyOf = null) {
     for (const d of this.list) { let left = h; for (let i = 0; i < 40 && left > 1e-9; i++) { const was = left; left = this.step(d, left, near, craft); if (left === was) break; } }
-    for (const d of this.list) if (d.repeat && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.spec.hold - craft.load > DRONES[d.model].cap * d.order.part) this.launch(d, bodyOf(near), d.order, up);
+    for (const d of this.list) if (d.repeat && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.spec.hold - craft.load > statsOf(d).cap * d.order.part && !this.launch(d, bodyOf(near), d.order, up, craft) && this.survey.left(bodyOf(near), d.order.site, d.order.res) < 1e-6) { d.repeat = false; this.events.push(['agotada', d]); }
   }
   step(d, h, near, craft) {
     if (d.phase === 'nave') { this.unload(d, craft); return 0; }
@@ -93,15 +119,17 @@ export class Fleet {
     if (d.pause > 0) { const n = Math.min(h, d.pause); d.pause -= n; d.spent += n; return h - n; }
     let end = d.plan[d.phase]; const ask = d.phase === 'trabajo' && !d.asked ? end * 0.5 : end, n = Math.min(h, Math.max(0, Math.min(end, ask) - d.t));
     d.t += n; d.spent += n;
-    if (d.phase === 'trabajo') d.got = Math.min(d.want, d.want * Math.min(1, d.t / end));
+    if (d.phase === 'trabajo') this.mine(d, Math.max(d.got, d.want * Math.min(1, d.t / end))); // tras un cambio de ritmo no pierde lo que ya juntó
     if (d.phase === 'trabajo' && !d.asked && d.t >= ask - 1e-9) { d.asked = true; const c = this.pick(d); if (c) { d.call = c; d.wait = 0; this.events.push(['consulta', d]); } return h - n; }
-    if (d.t >= end - 1e-9) { let next = ORDER[ORDER.indexOf(d.phase) + 1]; if (next === 'trabajo' && d.back) next = 'subida'; if (d.phase === 'trabajo') d.got = d.want; d.t = 0; if (next) { d.phase = next; this.events.push([next, d]); } else if (near === d.body) this.dock(d, craft); else { d.phase = 'espera'; this.events.push(['espera', d]); } }
+    if (d.t >= end - 1e-9) { let next = ORDER[ORDER.indexOf(d.phase) + 1]; if (next === 'trabajo' && d.back) next = 'subida'; if (d.phase === 'trabajo') this.mine(d, d.want); d.t = 0; if (next) { d.phase = next; this.events.push([next, d]); } else if (near === d.body) this.dock(d, craft); else { d.phase = 'espera'; this.events.push(['espera', d]); } }
     return h - n;
   }
+  /** Lo que saca queda anotado: la veta se agota */
+  mine(d, got) { if (got > d.got && d.order) this.survey.take(d.body, d.order.site, { [d.res]: got - d.got }); d.got = got; }
   /** El primer viaje siempre trae una decisión; después, dos de cada tres. En automático no molesta */
   pick(d) { if (d.repeat) return null; if (d.n === 1) return 'veta'; const k = (d.n * 7 + d.id) % 3; return k === 0 ? null : k === 1 ? (d.air ? 'polvo' : 'broca') : d.n % 2 ? 'veta' : 'broca'; }
   dock(d, craft) {
-    const bag = this.bag(d); d.phase = 'nave'; d.trips++; d.cargo = sum(bag) > 1e-6 ? { ...bag } : null; d.back = false; d.charge = Math.max(0, 0.7 - 0.6 * sum(bag) / DRONES[d.model].cap); d.got = 0; d.bag = {}; d.pause = 0; d.path = null;
+    const bag = this.bag(d); d.phase = 'nave'; d.trips++; d.cargo = sum(bag) > 1e-6 ? { ...bag } : null; d.back = false; d.charge = Math.max(0, 0.7 - 0.6 * sum(bag) / statsOf(d).cap); if (sum(bag) > 0 && !GASES.has(d.res)) d.bit = Math.min(1, (d.bit || 0) + (statsOf(d).tough ? 0.1 : 0.2)); if (d.broke) d.bit = 1; d.got = 0; d.bag = {}; d.pause = 0; d.path = null;
     this.log.unshift({ name: d.name, world: d.world, site: d.site, bag, h: d.spent, broke: !!d.broke }); this.log.length = Math.min(this.log.length, 8); d.broke = false;
     this.events.push(['vuelve', d]); this.unload(d, craft);
   }
@@ -127,8 +155,8 @@ export class Fleet {
   /** Cambia lo que junta, o sigue hasta llenarse, con el lugar que le queda */
   dig(d, res, b, up = {}) {
     const site = sitesOf(b)[d.order.site]; if (d.phase !== 'trabajo' || d.back || !site || !goodsAt(d.model, site).includes(res)) return false;
-    const bag = this.bag(d), room = DRONES[d.model].cap - sum(bag); if (room < 1e-3) return false;
-    d.bag = bag; d.got = 0; d.res = res; d.want = room; d.t = 0; d.asked = true; d.call = null; d.pause = 0; d.plan.trabajo = schedule(b, d.model, site, res, room, up).trabajo; return true;
+    const bag = this.bag(d), room = Math.min(statsOf(d).cap - sum(bag), this.survey.left(b, d.order.site, res) - this.booked(b.id, d.order.site, res, d)); if (room < 1e-3) return false;
+    d.bag = bag; d.got = 0; d.res = res; d.want = room; d.t = 0; d.asked = true; d.call = null; d.pause = 0; d.plan.trabajo = schedule(b, d, site, res, room, up).trabajo; return true;
   }
   /** Horas que le quedan al viaje */
   left(d) { if (d.phase === 'nave' || d.phase === 'espera') return 0; let s = d.plan[d.phase] - d.t + (d.pause || 0) + (d.call ? HOLD - d.wait : 0); for (const p of ORDER.slice(ORDER.indexOf(d.phase) + 1)) s += d.plan[p]; return s; }

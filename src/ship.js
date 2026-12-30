@@ -5,7 +5,7 @@ import { UPos } from './upos.js';
 import { buildHull } from './hulls.js';
 import { clamp, smooth } from './util.js';
 import { rules, limitRadius } from './rules.js';
-import { Helm, turnTo, warpAt, envelope, accelOf, push } from './flight.js';
+import { Helm, turnTo, rested, warpAt, envelope, accelOf, push } from './flight.js';
 import { Craft, G0 } from './craft.js';
 
 const M = 0.001; // la geometría está en metros; el mundo, en km
@@ -23,7 +23,7 @@ export class Ship {
     this.body = new THREE.Quaternion();  // orientación del casco: la sigue con inercia
     this.bank = new THREE.Vector3();
     this.throttle = 1; this.power = 0; this.shake = 0; this.shot = null; this.pull = 1; this.speed = 0;
-    this.view = 'chase'; this.helm = new Helm(); this.craft = new Craft(hull); this.warp = 1; // warp: horas de viaje que pasan por hora de juego
+    this.gaze = { yaw: 0, pitch: 0, on: false }; this.view = 'chase'; this.helm = new Helm(); this.craft = new Craft(hull); this.warp = 1; // warp: horas de viaje que pasan por hora de juego
     this.kind = 'ship'; this.name = 'Tu nave'; this.id = 'ship'; this.upos = this.pos;
     this.mesh = new THREE.Group(); this.mesh.scale.setScalar(M);
     this.sun = new THREE.DirectionalLight(0xffffff, 3); this.fill = new THREE.HemisphereLight(0x9db4d6, 0x3a2a1c, 0.12);
@@ -33,7 +33,7 @@ export class Ship {
   setHull(id, deck) { if (this.hull && this.craft.hull === id) return; this.craft.swap(id, deck); this.refit(); }
   /** Rearma el modelo si cambiaron las salas del plano */
   refit() {
-    const { hull, deck } = this.craft, key = hull + JSON.stringify(deck.rooms.map((r) => [r.type, r.i, r.j])); if (key === this.built) return this.showParts();
+    const { hull, deck } = this.craft, key = hull + JSON.stringify(deck.rooms.map((r) => [r.type, r.i, r.j, r.rad || 0])); if (key === this.built) return this.showParts();
     this.built = key; if (this.model) { this.mesh.remove(this.model); this.model.dispose(); }
     this.model = buildHull(hull, deck); this.hull = this.model.spec; this.length = this.hull.length * M; this.radius = this.length / 2; this.mesh.add(this.model); this.showParts();
   }
@@ -167,6 +167,12 @@ export class Ship {
     }
   }
 
+  /** Mirar alrededor sin girar la nave. Al soltar, la vista vuelve sola al frente */
+  glance(dx, dy) { const g = this.gaze, first = this.view === 'cockpit'; g.yaw = first ? clamp(g.yaw - dx, -2.3, 2.3) : g.yaw - dx; g.pitch = clamp(g.pitch - dy, first ? -0.75 : -1.35, first ? 1.1 : 1.35); }
+  relax(dt) { const g = this.gaze; if (g.on) return; g.yaw = Math.atan2(Math.sin(g.yaw), Math.cos(g.yaw)); const k = Math.exp(-dt * 5); g.yaw *= k; g.pitch *= k; if (Math.abs(g.yaw) + Math.abs(g.pitch) < 1e-4) g.yaw = g.pitch = 0; }
+  /** Giro de la cabeza respecto de la nave, sentado en la cabina */
+  head(out) { return out.setFromEuler(_e.set(this.gaze.pitch - SEAT_LOOK, this.gaze.yaw, 0, 'YXZ')); }
+
   /** El casco persigue a la mira: se inclina al girar y al desplazarse de costado */
   settle(dt) {
     _q.copy(this.body).invert().multiply(this.quat);
@@ -176,7 +182,7 @@ export class Ship {
     } else if (this.body.angleTo(this.quat) > 1.2 && !this.parked && !this.level) turnTo(this.body, this.quat, dt, this.hull, 0);
     else this.follow(dt, yaw);
     this.pull += (1 + 0.3 * this.power - this.pull) * (1 - Math.exp(-dt * 2));
-    this.clock = (this.clock || 0) + dt;
+    this.clock = (this.clock || 0) + dt; rested(this.quat); rested(this.body);
   }
   follow(dt, yaw) {
     if (this.level) _q.copy(this.quat).slerp(this.level.q, this.level.w); else _q.copy(this.quat);
@@ -196,11 +202,12 @@ export class Ship {
       if (this.tilt > 0.001) { // maniobra de órbita: la cámara sube para que se vea el mundo debajo
         const down = _t.copy(this.rel).negate().normalize(), f = _u.set(0, 0, -1).applyQuaternion(q), k = smooth(0.6, -0.1, f.dot(down)); q.premultiply(_q.setFromAxisAngle(_s.crossVectors(f, down).normalize(), this.tilt * k));
       }
+      if (this.gaze.yaw || this.gaze.pitch) q.multiply(_q.setFromEuler(_e.set(this.gaze.pitch, this.gaze.yaw, 0, 'YXZ')));
       cam.addVec(_d.set(0, L * 0.5, L * 1.95 * this.pull).applyQuaternion(q));
     }
     const s = this.shake + (this.calm ? 0 : this.power * 0.0006), t = this.clock * 40;
     if (s) q.multiply(_q.setFromEuler(_e.set(s * (Math.sin(t * 1.1) + Math.sin(t * 2.3)), s * Math.sin(t * 1.7), s * Math.sin(t * 0.9), 'YXZ')));
-    if (first) q.multiply(_q.setFromEuler(_e.set(-SEAT_LOOK, 0, 0)));
+    if (first) q.multiply(this.head(_q));
   }
   /** Cámara del menú: la nave a la derecha del texto y, si hay un astro cerca, con él de fondo */
   cameraAround(cam, camera, time, aspect) {

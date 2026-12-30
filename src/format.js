@@ -1,5 +1,5 @@
 import { AU, LY } from './upos.js';
-const nf = (d) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: d });
+const made = {}, nf = (d) => made[d] ||= new Intl.NumberFormat('es-AR', { maximumFractionDigits: d }); // crearlos en cada llamada cuesta caro
 export const fmt = (x, d) => nf(d ?? (Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2)).format(x);
 export function dist(km) {
   if (km < 1) return `${fmt(km * 1000, 0)} m`;
@@ -24,4 +24,4 @@ export function days(d) {
   return d < 2 ? `${fmt(d * 24)} h` : d < 800 ? `${fmt(d)} días` : `${fmt(d / 365.25)} años`;
 }
 /** Horas de juego: 0.5 → '30 min', 3.98 → '3 h 59' */
-export const hours = (h) => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+export const hours = (h) => { if (h >= 48) return `${fmt(h / 24, 1)} días`; const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };

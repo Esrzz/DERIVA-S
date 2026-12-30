@@ -5,7 +5,7 @@ import { clamp } from './util.js';
 export const EYE = 1.65, BODY = 0.27;
 const WALL = 0.1, REACH = 2.6, FAR = 6; // hasta dónde llega la mano y la herramienta
 /** Alto de cada equipo, para saber qué estás mirando */
-const TALL = { puesto: 1.1, computadora: 1.9, cargador: 1.4, generador: 1.5, electro: 1.7, horno: 2.1, sabatier: 1.8, boca: 1.9, reactor: 2.4, valvula: 1.5, deposito: 2.5, compuerta: 0.9, o2: 2 };
+const TALL = { puesto: 1.1, computadora: 1.9, cargador: 1.4, generador: 1.5, electro: 1.7, horno: 2.1, sabatier: 1.8, boca: 1.9, reactor: 2.4, valvula: 1.5, deposito: 2.5, compuerta: 0.9, o2: 2, taller: 1.6, impresora: 1.6, separador: 2.4, bateria: 1.7 };
 const roomIn = (deck, x, z) => deck.room(Math.floor((x + S / 2) / S), Math.floor((z + 0.5) / S));
 /** Cajas con las que se choca: [x0, z0, x1, z1] */
 function boxes(deck, m) {
@@ -80,13 +80,19 @@ export class Walker {
     const list = (open.length ? open : ports).map((p) => [p.x, p.z]), all = list.length ? list : MACH[t.item.kind].touch?.includes(kind) ? deck.around(t.item).filter((p) => deck.free(...p)) : [];
     return all.sort((a, b) => Math.hypot(a[0] - t.at[0], a[1] - t.at[1]) - Math.hypot(b[0] - t.at[0], b[1] - t.at[1]))[0] || null;
   }
+  /** Línea más cercana al punto mirado, de las que pasan por esa baldosa */
+  lane(deck, t) { const off = { cable: -0.56, cano: 0, tubo: 0.56 }, lane = t.at[0] - t.tile[0] + t.at[1] - t.tile[1]; return ['cable', 'cano', 'tubo'].filter((l) => deck.lines[l].has(t.tile.join(','))).sort((a, b) => Math.abs(lane - off[a]) - Math.abs(lane - off[b]))[0] || ''; }
   /** Lo que haría un clic ahora con la herramienta en mano: {kind, ok, why, ...} */
   plan(deck, t) {
     const k = this.tool; if (!k || !t) return null;
     if (k === 'quitar') {
       if (t.item) return MACH[t.item.kind].fixed ? { kind: 'quitar', ok: false, why: 'Es parte de la sala' } : { kind: 'quitar', item: t.item, ok: true, why: `Desarmar: ${MACH[t.item.kind].name}` };
-      if (!t.tile) return null; const lane = t.at[0] - t.tile[0] + t.at[1] - t.tile[1], order = ['cable', 'cano', 'tubo'].filter((l) => deck.lines[l].has(t.tile.join(','))).sort((a, b) => Math.abs(lane - { cable: -0.56, cano: 0, tubo: 0.56 }[a]) - Math.abs(lane - { cable: -0.56, cano: 0, tubo: 0.56 }[b]));
-      return order.length ? { kind: 'quitar', line: order[0], tile: t.tile, ok: true, why: `Sacar ${{ cable: 'el cable', cano: 'el caño', tubo: 'el tubo' }[order[0]]}` } : null;
+      if (!t.tile) return null; const line = this.lane(deck, t), valve = line && deck.valves.has(`${line}|${t.tile.join(',')}`);
+      return line ? { kind: 'quitar', line, valve, tile: t.tile, ok: true, why: `Sacar ${valve ? 'la llave' : { cable: 'el cable', cano: 'el caño', tubo: 'el tubo' }[line]}` } : null;
+    }
+    if (k === 'llave') {
+      if (!t.tile) return null; const line = this.lane(deck, t); if (!line) return { kind: 'llave', ok: false, why: 'Apuntá a un cable, un caño o un tubo ya tendido' };
+      const on = deck.valves.get(`${line}|${t.tile.join(',')}`), n = { cable: 'cable', cano: 'caño', tubo: 'tubo' }[line]; return { kind: 'llave', line, tile: t.tile, ok: true, why: on === undefined ? `Poner una llave en el ${n}` : on ? `Cerrar la llave del ${n}` : `Abrir la llave del ${n}` };
     }
     if (deck.lines[k]) {
       const to = this.spot(deck, k, t); if (!to) return this.from ? { kind: 'line', line: k, tiles: [this.from], ok: false, why: 'Apuntá a un lugar libre del piso o a una máquina' } : null;

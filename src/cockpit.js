@@ -52,7 +52,7 @@ export class Cockpit {
       // Palanca: base, fuelle y empuñadura que atraviesa el guante
       const [x, y, z] = HANDS[s < 0 ? 0 : 1];
       box('panel', 0.17, 0.09, 0.19, 0.014, [x + s * 0.06, -0.53, z]); box('panel', 0.13, 0.03, 0.13, 0.01, [x + s * 0.02, y - 0.165, z]);
-      k = new Kit(); k.add('dash', new THREE.CylinderGeometry(0.026, 0.05, 0.07, 18), [x, y - 0.125, z]); k.bar('dash', [x, y - 0.1, z], [x, y + 0.055, z], 0.02, 14); box('dash', 0.048, 0.04, 0.06, 0.012, [x, y + 0.068, z - 0.004]); k.add('trim', new THREE.CylinderGeometry(0.009, 0.009, 0.012, 12), [x, y + 0.09, z - 0.008]);
+      k = new Kit(); k.add('dash', new THREE.CylinderGeometry(0.026, 0.05, 0.07, 18), [x, y - 0.125, z]); k.bar('dash', [x, y - 0.1, z], [x, y + 0.075, z], 0.02, 16); box('dash', 0.046, 0.036, 0.058, 0.014, [x, y + 0.086, z - 0.004]); k.add('trim', new THREE.CylinderGeometry(0.009, 0.01, 0.014, 14), [x, y + 0.106, z - 0.008]);
       const g = k.build(mats), P = PIVOTS[s < 0 ? 0 : 1]; for (const o of g.children) o.geometry.translate(-P[0], -P[1], -P[2]); this.levers.push(g); k = base; // cada una gira sobre su pie
     }
     // Repisa del tablero: anillo, no tapa las piernas

@@ -17,6 +17,7 @@ function noiseTexture(size = 48) {
 
 export const FULLSCREEN = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
+const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), MARGIN = 1.22; // la imagen guardada abarca un poco más que la pantalla
 export class Galaxy {
   constructor() {
     this.target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -101,11 +102,12 @@ export class Galaxy {
     this.composite = new THREE.Mesh(quad, new THREE.ShaderMaterial({
       transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { uTex: { value: this.target.texture }, uGain: { value: 1 } }, vertexShader: FULLSCREEN,
+      uniforms: { uTex: { value: this.target.texture }, uGain: { value: 1 }, uTurn: { value: new THREE.Matrix3() } }, vertexShader: FULLSCREEN,
       fragmentShader: /* glsl */ `
-        varying vec2 vUv; uniform sampler2D uTex; uniform float uGain;
+        varying vec2 vUv; uniform sampler2D uTex; uniform float uGain; uniform mat3 uTurn;
         void main() {
-          vec4 c = texture2D(uTex, vUv);
+          vec3 d = uTurn * vec3(vUv * 2.0 - 1.0, 1.0);   // dónde cae este píxel en la imagen guardada
+          vec4 c = texture2D(uTex, d.xy / d.z * 0.5 + 0.5);
           vec3 x = pow(1.0 - exp(-c.rgb * uGain), vec3(0.72));
           gl_FragColor = vec4(x, c.a * 0.75);
         }`,
@@ -118,21 +120,27 @@ export class Galaxy {
   setQuality(q, w, h) {
     const s = Math.min(q.galaxyScale, (1920 * q.galaxyScale) / w);
     this.uniforms.uSteps.value = q.galaxySteps;
-    this.target.setSize(Math.ceil(w * s), Math.ceil(h * s));
+    this.target.setSize(Math.ceil(w * s * MARGIN), Math.ceil(h * s * MARGIN));
     this.key = '';
   }
 
-  /** Solo se recalcula si cambió la vista: adentro de un sistema, quieto, cuesta cero. */
+  /** ¿La vista actual entra en la imagen guardada? Deja en uTurn cómo pasar de una a la otra */
+  covers(q, tx, ty) {
+    const S = this.saved; if (!S) return false; const r = _q.copy(S.q).invert().multiply(q), m = this.composite.material.uniforms.uTurn.value, col = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(r);
+    const a = col(tx, 0, 0), b = col(0, ty, 0), f = col(0, 0, -1); m.set(a.x / S.tx, b.x / S.tx, f.x / S.tx, a.y / S.ty, b.y / S.ty, f.y / S.ty, -a.z, -b.z, -f.z);
+    return [[1, 1], [1, -1], [-1, 1], [-1, -1]].every(([x, y]) => { _v.set(x, y, 1).applyMatrix3(m); return _v.z > 0.05 && Math.abs(_v.x) <= _v.z + 1e-6 && Math.abs(_v.y) <= _v.z + 1e-6; });
+  }
+  /** Solo se recalcula si te corriste entre las estrellas o la vista se salió de la imagen guardada: girar cuesta casi cero. */
   render(renderer, camera, camLy) {
     const u = this.uniforms, th = Math.tan(camera.fov * Math.PI / 360);
     lyToGal(camLy, u.uCam.value);
-    const q = camera.quaternion, c = u.uCam.value;
-    const key = [c.x.toFixed(4), c.y.toFixed(4), c.z.toFixed(4), q.x.toFixed(5), q.y.toFixed(5), q.z.toFixed(5), q.w.toFixed(5), camera.aspect].join();
-    if (key === this.key) return;
-    this.key = key;
+    const q = camera.quaternion, c = u.uCam.value, tx = th * camera.aspect, key = [c.x.toFixed(4), c.y.toFixed(4), c.z.toFixed(4)].join();
+    if (key === this.key && this.covers(q, tx, th)) return;
+    const wide = key === this.key || !this.key ? MARGIN : 1; this.key = key; // viajando se rehace en cada cuadro: sin margen, más nítida
+    this.saved = { q: q.clone(), tx: tx * wide, ty: th * wide }; this.covers(q, tx, th);
     u.uFwd.value.set(0, 0, -1).applyQuaternion(q).applyMatrix3(WORLD_TO_GAL);
-    u.uRight.value.set(th * camera.aspect, 0, 0).applyQuaternion(q).applyMatrix3(WORLD_TO_GAL);
-    u.uUp.value.set(0, th, 0).applyQuaternion(q).applyMatrix3(WORLD_TO_GAL);
+    u.uRight.value.set(this.saved.tx, 0, 0).applyQuaternion(q).applyMatrix3(WORLD_TO_GAL);
+    u.uUp.value.set(0, this.saved.ty, 0).applyQuaternion(q).applyMatrix3(WORLD_TO_GAL);
     renderer.setRenderTarget(this.target);
     renderer.clear();
     renderer.render(this.pass, this.passCam);

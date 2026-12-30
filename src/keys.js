@@ -4,7 +4,7 @@ import { prefs, savePrefs } from './prefs.js';
 /** [tecla original, qué hace] por grupo */
 export const ACTIONS = [
   ['Volar y caminar', [['KeyW', 'Acelerar · caminar adelante'], ['KeyS', 'Frenar · caminar atrás'], ['KeyA', 'Ir a la izquierda'], ['KeyD', 'Ir a la derecha'], ['Space', 'Subir'], ['KeyC', 'Bajar'], ['KeyQ', 'Rolar a la izquierda'], ['KeyE', 'Rolar a la derecha'], ['ShiftLeft', 'Doble aceleración · correr']]],
-  ['Nave', [['KeyG', 'Piloto automático'], ['KeyR', 'Apuntar al destino · girar la pieza'], ['KeyX', 'Aterrizar o despegar'], ['KeyV', 'Primera o tercera persona'], ['KeyH', 'Asistencia'], ['KeyT', 'Marcar lo que está en la mira'], ['Tab', 'Siguiente destino']]],
+  ['Nave', [['KeyG', 'Piloto automático'], ['KeyR', 'Apuntar al destino · girar la pieza'], ['KeyX', 'Aterrizar o despegar'], ['KeyV', 'Primera o tercera persona'], ['KeyH', 'Asistencia'], ['KeyT', 'Marcar lo que está en la mira'], ['Tab', 'Siguiente destino'], ['KeyZ', 'Mirar alrededor sin girar la nave']]],
   ['Astronauta', [['KeyF', 'Usar · levantarse del asiento'], ['KeyB', 'Construir']]],
   ['Pantallas', [['KeyM', 'Computadora'], ['F2', 'Mapa'], ['KeyI', 'Ficha completa'], ['KeyP', 'Pausa'], ['KeyO', 'Órbitas'], ['KeyL', 'Nombres'], ['KeyN', 'Nebulosas'], ['KeyJ', 'Asteroides y cometas']]],
 ];

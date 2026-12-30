@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit } from './hulls.js';
+import { grime } from './grime.js';
 import { DRONES, PHASES, telemetry } from './fleet.js';
 import { gmOf, surfaceGravity } from './gravity.js';
 import { orbitRadius } from './rules.js';
@@ -118,6 +119,24 @@ const BUILD = {
     return { k, S: 6, top: 1.62, foot: 2.7, bore: [0, 3.3], shield: 3.6, shieldY: -1.7 };
   },
 };
+/** Módulos comprados (d.mods): dónde va cada uno en cada modelo */
+const SPOT = {
+  chingolo: { drill: [[-0.36, 0.98], [0.36, 0.98]], dy: [-0.75, 0.62, -1.72, 0.12], tank: [[0, 0.16, -1.02, 0.24, 0.72, 'x']], rim: [0.98, 1.13, -0.3, -0.52], arm: [[0.4, 0.6, 0.38], [0.86, 1.02, 0.62], [1.12, 0.36, 1.2], 0.05] },
+  benteveo: { drill: [[-0.56, 2.07], [0.56, 2.07]], dy: [-0.9, 1.05, -2.2, 0.18], tank: [[-1.5, 0.78, 0, 0.27, 0.95, 'z'], [1.5, 0.78, 0, 0.27, 0.95, 'z']], rim: [1.96, 2.13, -0.72, -1.02], arm: [[-1.0, -0.3, -1.86], [-1.2, 0.8, -2.15], [-1.1, -0.55, -3.1], 0.085] },
+  carancho: { drill: [[-0.6, 3.3], [0.6, 3.3]], dy: [-0.9, 1.0, -2.7, 0.19], tank: [[-1.12, 1.12, -1.9, 0.3, 1.3, 'z'], [1.12, 1.12, -1.9, 0.3, 1.3, 'z']], arm: [[0.1, 0.95, -2.7], [0.95, 1.42, -3.3], [1.7, 0.2, -4.6], 0.09] },
+};
+const MODS = {
+  taladro(k, p) { const [y0, y1, foot, w] = p.dy; for (const [x, z] of p.drill) k.drill(x, z, y0, y1, foot, w); const [a, b] = p.drill, y = y1 + w * 0.6; k.box('yellow', b[0] - a[0] + w * 3.4, w * 0.7, w * 1.3, 0, y + w * 1.45, a[1] - w * 0.8).add('red', new THREE.SphereGeometry(w * 0.34, 10, 8), [0, y + w * 2.1, a[1] - w * 0.8]); }, // dos brocas más, unidas por un puente
+  tanque(k, p) { for (const [x, y, z, r, L, ax] of p.tank) { const q = ax === 'x' ? [0, 0, Math.PI / 2] : [Math.PI / 2, 0, 0], at = (d) => (ax === 'x' ? [x + d, y, z] : [x, y, z + d]), side = ax === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]; k.add('white', new THREE.CapsuleGeometry(r, L, 8, 24), [x, y, z], q); for (const d of [-0.32, 0.32]) k.add('metal', new THREE.TorusGeometry(r * 1.02, r * 0.09, 6, 26), at(d * L), side); k.add('orange', new THREE.CylinderGeometry(r * 1.015, r * 1.015, L * 0.2, 24, 1, true), [x, y, z], q).add('dark', new THREE.CylinderGeometry(r * 0.26, r * 0.32, r * 0.4, 12), at(L / 2 + r), q); const c = [x * 0.55, y - r * 0.6, z * 0.6]; for (const d of [-0.32, 0.32]) { const e = at(d * L); k.bar('metal', e, [c[0] + (ax === 'x' ? d * L : 0), c[1], c[2] + (ax === 'z' ? d * L : 0)], r * 0.16, 6); } } },
+  escudo(k, p) { // loseta negra a la vista con su aro dorado
+    if (p.rim) { const [r0, r1, y0, y1] = p.rim, n = 16; k.add('tile', new THREE.LatheGeometry([[r0, y0], [r1, (y0 + y1) / 2], [r1 * 0.985, y1], [r0 * 0.96, y1]].map((v) => new THREE.Vector2(...v)).reverse(), 48)).add('gold', new THREE.TorusGeometry(r1, r1 * 0.018, 8, 56), [0, (y0 + y1) / 2, 0], [Math.PI / 2, 0, 0]); for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * TAU; k.box('metal', r1 * 0.05, (y0 - y1) * 0.5, r1 * 0.03, Math.cos(a) * (r0 + r1) / 2, y0 - (y0 - y1) * 0.12, Math.sin(a) * (r0 + r1) / 2, [0, -a, 0]); } }
+    else { k.add('tile', new THREE.SphereGeometry(1, 28, 18), [0, -0.12, -4.75], [0, 0, 0], [0.86, 0.5, 1.0]).add('gold', new THREE.TorusGeometry(0.82, 0.05, 8, 40), [0, -0.12, -4.5], [0, 0, 0], [1.02, 0.6, 1]); for (const s of [-1, 1]) k.bar('tile', [s * 1.25, -0.16, -2.1], [s * 5.62, -0.16, 2.9], 0.19, 12).bar('gold', [s * 1.25, 0.03, -1.96], [s * 5.55, 0.03, 3.0], 0.035, 6); } },
+  brazo(k, p) { // manipulador de tres tramos con pinza
+    const [a, b, c, r] = p.arm, d = [c[0] + (c[0] - b[0]) * 0.08, c[1] - r * 3.2, c[2] + (c[2] - b[2]) * 0.12]; k.add('metal', new THREE.CylinderGeometry(r * 1.9, r * 2.3, r * 2.4, 18), [a[0], a[1] - r * 0.4, a[2]]).joint(ARM, 0.22, a, [0, 1, 0]);
+    k.bar('white', a, b, r, 14).bar('orange', a.map((v, i) => v + (b[i] - v) * 0.42), a.map((v, i) => v + (b[i] - v) * 0.58), r * 1.06, 14).bar('white', b, c, r * 0.84, 14).bar('dark', c, d, r * 0.7, 12); for (const [q, w] of [[a, 1.5], [b, 1.5], [c, 1.2]]) k.add('dark', new THREE.SphereGeometry(r * w, 18, 12), q);
+    k.bar('metal', b.map((v, i) => v + (c[i] - v) * 0.12 + (i === 1 ? r * 1.5 : 0)), b.map((v, i) => v + (c[i] - v) * 0.7 + (i === 1 ? r * 1.2 : 0)), r * 0.3, 8); for (let i = 0; i < 3; i++) { const t = i / 3 * TAU, u = Math.cos(t) * r * 1.5, v = Math.sin(t) * r * 1.5; k.bar('metal', d, [d[0] + u, d[1] - r * 1.4, d[2] + v], r * 0.3, 8).bar('accent', [d[0] + u, d[1] - r * 1.4, d[2] + v], [d[0] + u * 0.35, d[1] - r * 3, d[2] + v * 0.35], r * 0.26, 8); } k.box('lamp', r * 0.9, r * 0.6, r * 0.6, c[0], c[1] + r * 1.4, c[2]).joint(0); },
+};
+const modsOf = (d) => (Array.isArray(d.mods) && d.mods.length ? Object.keys(MODS).filter((m) => d.mods.includes(m)).join() : '');
 function shieldGeo(r) { // escudo desechable: cono romo con losetas y revés de estructura
   const k = new Rig(), p = [[0.001, -0.42], [0.25, -0.38], [0.5, -0.27], [1, 0]].map(([x, y]) => new THREE.Vector2(x * r, y * r));
   k.add('tile', new THREE.LatheGeometry(p, 48)).add('brown', new THREE.LatheGeometry(p.map((v) => new THREE.Vector2(v.x * 0.985, v.y + 0.05 * r)).reverse(), 48)).add('metal', new THREE.TorusGeometry(r, r * 0.022, 8, 56), [0, 0, 0], [Math.PI / 2, 0, 0]);
@@ -140,7 +159,7 @@ function flameGeo(jets) { // un cono por tobera; el largo lo pone el shader
 
 /** Metal, pintura y losetas. El Sol va por uniforme: la sonda puede estar de noche con la nave al sol */
 function skinMaterial() {
-  const u = { uA: { value: [0, 0, 0, 0, 0, 0] }, uSpin: { value: 0 }, uSun: { value: new THREE.Color(3, 3, 3) }, uAmb: { value: new THREE.Color(0, 0, 0) }, uHeat: { value: 0 }, uGlow: { value: 1 }, uBlink: { value: 0 } };
+  const u = { uA: { value: [0, 0, 0, 0, 0, 0] }, uSpin: { value: 0 }, uSun: { value: new THREE.Color(3, 3, 3) }, uAmb: { value: new THREE.Color(0, 0, 0) }, uHeat: { value: 0 }, uGlow: { value: 1 }, uBlink: { value: 0 }, uGrime: { value: grime() } };
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }); m.userData.u = u;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
@@ -152,15 +171,25 @@ function skinMaterial() {
       .replace('#include <begin_vertex>', `vec3 transformed = hk.x > 0.5 ? spin(position - hp, hx, turn()) + hp : position;
         if (hk.x > 3.5 && hk.x < 4.5) transformed.y += (1.0 - uA[4]) * 1.3; vPbr = pbr; vRest = position; vRestN = normal;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      uniform vec3 uSun, uAmb; uniform float uHeat, uGlow, uBlink; varying vec3 vPbr, vRest, vRestN;
+      uniform vec3 uSun, uAmb; uniform float uHeat, uGlow, uBlink; uniform sampler2D uGrime; float wRough, wMetal, wH;
+      vec4 tri(vec3 q, vec3 w) { vec3 a = dFdx(q), b = dFdy(q); // las caras planas, que son casi todas, leen una sola vez
+    if (w.x > 0.96) return textureGrad(uGrime, q.zy, a.zy, b.zy); if (w.y > 0.96) return textureGrad(uGrime, q.xz, a.xz, b.xz); if (w.z > 0.96) return textureGrad(uGrime, q.xy, a.xy, b.xy);
+    return textureGrad(uGrime, q.zy, a.zy, b.zy) * w.x + textureGrad(uGrime, q.xz, a.xz, b.xz) * w.y + textureGrad(uGrime, q.xy, a.xy, b.xy) * w.z; }
+      varying vec3 vPbr, vRest, vRestN;
       float hh(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.55); }
       float seam(vec2 p, float w0) { vec2 f = fract(p), w = fwidth(p) + w0, e = smoothstep(vec2(0.0), w, f) * smoothstep(vec2(0.0), w, 1.0 - f); return mix(1.0, e.x * e.y, smoothstep(0.7, 0.15, max(fwidth(p.x), fwidth(p.y)))); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float kind = floor(vPbr.z + 0.5); vec3 an = abs(vRestN); vec2 fp = an.y > an.x && an.y > an.z ? vRest.xz : vec2(an.x > an.z ? vRest.z : vRest.x, vRest.y);
         if (kind == 1.0) { vec2 p = fp / vec2(0.62, 0.38); p.x += 0.5 * mod(floor(p.y), 2.0); diffuseColor.rgb *= (0.92 + 0.08 * hh(floor(p))) * mix(0.62, 1.0, seam(p, 0.015)); }
         else if (kind == 2.0) { vec2 p = vRest.xz / 0.17; diffuseColor.rgb = mix(vec3(0.42, 0.45, 0.5), diffuseColor.rgb * (0.85 + 0.3 * hh(floor(p))), seam(p, 0.05)); }
-        else if (kind == 3.0) { vec2 p = fp / 0.24; diffuseColor.rgb *= (0.75 + 0.5 * hh(floor(p))) * mix(0.35, 1.0, seam(p, 0.05)); }`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;')
+        else if (kind == 3.0) { vec2 p = fp / 0.24; diffuseColor.rgb *= (0.75 + 0.5 * hh(floor(p))) * mix(0.35, 1.0, seam(p, 0.05)); }
+        if (kind != 4.0) { vec3 w3 = an * an; w3 *= w3; w3 /= max(w3.x + w3.y + w3.z, 1e-4); vec4 A = tri(vRest * 0.31, w3), B = tri(vRest * 1.6 + 0.37, w3), F = tri(vRest * 7.0 + 0.71, w3); float near = smoothstep(0.02, 0.003, length(fwidth(vRest))), g = A.r * 0.45 + B.r * 0.55, solid = step(kind, 1.5);
+          float dust = smoothstep(0.4, -1.6, vRest.y) * smoothstep(0.32, 0.7, g + 0.2 * F.r) * (kind == 5.0 ? 0.0 : 1.0), scr = B.b * smoothstep(0.35, 0.6, A.g + 0.4 * (A.r - 0.3)) * near * solid, chip = near * solid * smoothstep(0.62, 0.8, B.a * 0.5 + F.r * 0.45) * step(vPbr.y, 0.3);
+          diffuseColor.rgb *= 0.78 + 0.4 * g + 0.1 * (F.g - 0.5) * near; diffuseColor.rgb *= 1.0 - 0.15 * smoothstep(0.5, 0.8, B.a) * solid; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.17, 0.12), 0.5 * dust); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.33, 0.35), clamp(chip * 0.6 + scr * 0.35, 0.0, 0.75));
+          wRough = (g - 0.5) * 0.4 + 0.2 * dust - 0.12 * scr; wMetal = 0.5 * chip; wH = (B.r * 0.003 + F.g * 0.0005) * near; }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vPbr.x + wRough, 0.08, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = min(1.0, vPbr.y + wMetal);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { vec3 a = dFdx(-vViewPosition), b = dFdy(-vViewPosition); float k = length(a) / max(length(dFdx(vRest)), 1e-9); a /= k; b /= k; vec3 r1 = cross(b, normal), r2 = cross(normal, a); float det = dot(a, r1); normal = normalize(abs(det) * normal - sign(det) * (dFdx(wH) * r1 + dFdy(wH) * r2)); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += diffuseColor.rgb * uAmb * (0.65 + 0.35 * normal.y);
         if (kind == 3.0) totalEmissiveRadiance += vec3(1.0, 0.32, 0.07) * uHeat * uHeat * 2.4 * (0.6 + 0.5 * hh(floor(fp / 0.24)));
@@ -226,6 +255,10 @@ const part = (x) => 1 - (1 - clamp(x, 0, 1) ** 6) ** 2;
 const gapOf = (T) => Math.min(0.25, T * 0.4); // horas durante las que se la ve irse o llegar
 const drop = (h) => { const s = h * 60; return s * s * 0.9 / (1 + 0.02 * s) + s * 0.25; }, TILT = 0.17; // metros hasta la nave · desvío de costado (radianes)
 const homeGap = (T) => Math.min(0.4, T * 0.4), close = (h) => { const s = h * 60; return s * s * 0.35 / (1 + 0.02 * s) + s * 0.15; }; // la llegada es más lenta: unos 12 segundos reales con la nave a la vista
+/** Reparto parejo de 0 a 1: acelera en el primer quinto, frena en el último */
+const share = (x, a = 0.2) => { x = clamp(x, 0, 1); return x < a ? x * x / (2 * a * (1 - a)) : x > 1 - a ? 1 - (1 - x) ** 2 / (2 * a * (1 - a)) : (x - a / 2) / (1 - a); };
+/** Radianes que recorre la entrada: lo que alcanza con la velocidad que trae */
+const reach = (b, T) => { const far = v0Of(b) * T * 3600 / b.radius; return [far, Math.min(isSolid(b) ? 0.3 : 0.5, far * 0.32)]; };
 const v0Of = (b) => Math.sqrt(gmOf(b) / b.radius);
 const inv = (b) => _q2.copy(b.quat).invert();
 /** Gira de a hacia b (direcciones unitarias) una parte k del ángulo */
@@ -302,8 +335,9 @@ export class DroneView {
   begin(p, ph, d, b, rel, vel, ship) {
     p.ph = ph; const T = d.plan[ph], dir = rel.clone().normalize(), n = V().fromArray(p.n), body = inv(b).clone(), giant = !isSolid(b), v0 = v0Of(b);
     if (ph === 'entrada') {
-      const go = n.clone().cross(dir).normalize(), axis = dir.clone().cross(go).applyQuaternion(body).normalize(), from = dir.clone().applyQuaternion(body), far = v0 * T * 3600 / b.radius, th = Math.min(giant ? 0.5 : 0.3, far * 0.32);
-      p.from = from.toArray(); p.m = Math.max(2.2, far / th); p.h0 = rel.length() - b.radius; p.ax = axis.toArray(); p.th = th; p.site = flat(b, spin(from.clone(), axis, th)).toArray();
+      const go = n.clone().cross(dir).normalize(), axis = dir.clone().cross(go).applyQuaternion(body).normalize(), from = dir.clone().applyQuaternion(body), [far, th0] = reach(b, T); let th = th0, site;
+      if (d.dir) { const S = this.aim(p, d, b).S.applyQuaternion(body), side = from.clone().cross(S); th = Math.max(1e-3, Math.atan2(side.length(), from.dot(S))); if (giant) { axis.set(0, side.y < 0 ? -1 : 1, 0); site = S; } else { if (side.lengthSq() > 1e-12) axis.copy(side).normalize(); site = flat(b, S); } }
+      p.from = from.toArray(); p.m = Math.max(2.2, far / th); p.h0 = rel.length() - b.radius; p.ax = axis.toArray(); p.th = th; p.site = (site || flat(b, spin(from.clone(), axis, th))).toArray();
     } else if (ph === 'trabajo') { p.site ||= dir.clone().applyQuaternion(body).toArray(); p.ax ||= n.clone().applyQuaternion(body).toArray(); }
     else if (ph === 'subida') {
       const go = n.clone().cross(dir); if (go.length() < 0.05) go.set(1, 0, 0).cross(dir); go.normalize();
@@ -312,8 +346,21 @@ export class DroneView {
       const G = this.goal(p, b, ship, V()), g = G.length(), u = G.clone().normalize(), N = this.gn, t = N.clone().cross(u), lon = Math.atan2(dir.dot(t), dir.dot(u)), w = p.w, half = Math.PI * Math.sqrt(((p.r + b.radius) / 2 / p.r) ** 3), near = rel.distanceTo(G);
       let want = near < p.r * 0.35 ? 0 : Math.PI + 0.5 * w - w * (half / w + 0.5); want = -want; // ángulo de atraso natural de una transferencia
       p.d0 = lon + TAU * Math.round((want - lon) / TAU); p.b0 = Math.asin(clamp(dir.dot(N), -1, 1)); p.r1 = rel.length(); p.far = Math.min(1, near / 600);
-      const h = 1e-4, q = rel.clone().addScaledVector(vel, h), g2 = spin(u.clone(), N, w * h); p.vr = clamp((q.length() - p.r1) / h, -900, 900); p.va = clamp((Math.atan2(q.dot(N.clone().cross(g2)), q.dot(g2)) - lon) / h, -9, 9); if (!vel.lengthSq()) p.vr = p.va = 0;
+      const h = 1e-4, q = rel.clone().addScaledVector(vel, h), g2 = spin(u.clone(), N, w * h); p.vr = clamp((q.length() - p.r1) / h, -900, 900); p.va = clamp((Math.atan2(q.dot(N.clone().cross(g2)), q.dot(g2)) - lon) / h, -9, 9); if (!vel.lengthSq()) p.vr = p.va = 0; p.vb = d.dir && vel.lengthSq() ? clamp((Math.asin(clamp(q.normalize().dot(N), -1, 1)) - p.b0) / h, -3, 3) : 0;
     }
+  }
+  /**
+   * Lugar que eligió el jugador (d.dir, en el marco del mundo; en un gigante, solo la latitud). Da S, el destino sin girar con el mundo, y el punto
+   * donde tiene que empezar la entrada, medido sobre la órbita: lon y lat, con el rumbo con que se llega (dlon, dlat). Cerca de los polos de la órbita se entra de costado
+   */
+  aim(p, d, b) {
+    const n = V().fromArray(p.n), u = V().fromArray(p.u), t = n.clone().cross(u), [, th] = reach(b, d.plan.entrada), S = V().fromArray(d.dir).normalize();
+    if (!isSolid(b)) { const y = S.y, e = spin(u.clone(), n, Math.PI + th).applyQuaternion(inv(b)), h = Math.hypot(e.x, e.z) || 1, c = Math.sqrt(Math.max(0, 1 - y * y)); S.set(e.x / h * c, y, e.z / h * c); }
+    S.applyQuaternion(b.quat); const high = Math.asin(clamp(S.dot(n), -1, 1)), turn = smooth(0.85, 1.4, Math.abs(high)) * Math.PI / 2 * Math.sign(high), E = n.clone().cross(S); if (E.length() < 1e-4) E.copy(t); E.normalize();
+    const to = E.clone().multiplyScalar(Math.cos(turn)).addScaledVector(S.clone().cross(E), Math.sin(turn)), F = S.clone().multiplyScalar(Math.cos(th)).addScaledVector(to, -Math.sin(th)), go = to.multiplyScalar(Math.cos(th)).addScaledVector(S, Math.sin(th));
+    const lat = Math.asin(clamp(F.dot(n), -1, 1)), c = Math.max(Math.cos(lat), 1e-3), e = n.clone().cross(F).divideScalar(c); let lon = Math.atan2(F.dot(t), F.dot(u));
+    if (p.lon === undefined) { if (lon < 0) lon += TAU; if (lon < 1.3) lon += TAU; } else lon += TAU * Math.round((p.lon - lon) / TAU); // la vuelta se elige una vez: la que menos cambia la velocidad
+    p.lon = lon; return { S, lon, lat, dlon: go.dot(e) / c, dlat: go.dot(F.clone().cross(e)) };
   }
   /** Punto de encuentro: la nave si está en órbita, o donde estaría */
   goal(p, b, ship, out) {
@@ -324,7 +371,9 @@ export class DroneView {
   at(p, d, b, s, t, ship, out) {
     const T = d.plan[p.ph], x = T ? clamp(t / T, 0, 1) : 1, giant = !isSolid(b), n = _d.fromArray(p.n), R = b.radius, k = s.spec, foot = giant ? 0 : k.foot * M;
     if (p.ph === 'caida') {
-      const C = this.circle(p, V()), w = part(t / gapOf(T)), h0 = this.entry(p, d, b), [a0, r] = ellipse(p.r, R + h0, x), way = p.w * t, late = ease((x - 0.6) / 0.35), ang = way + (a0 - way) * late + (Math.PI - p.w * T) * x * x * (1 - late), tilt = p.side * TILT * Math.sin(ang / 2) ** 2, E = spin(V().fromArray(p.u), n, ang).multiplyScalar(Math.cos(tilt)).addScaledVector(n, Math.sin(tilt)).multiplyScalar(r); // se adelanta por abajo, y se corre a un costado para no quedar tapada por la nave
+      const C = this.circle(p, V()), w = part(t / gapOf(T)), h0 = this.entry(p, d, b), [a0, r] = ellipse(p.r, R + h0, x), way = p.w * t, late = ease((x - 0.6) / 0.35), own = way + (a0 - way) * late + (Math.PI - p.w * T) * x * x * (1 - late), lean = p.side * TILT * Math.sin(own / 2) ** 2; let ang = own, tilt = lean;
+      if (d.dir) { const g = this.aim(p, d, b), k = share((x - 0.08) / 0.92), q = x ** 3 * (x - 1), v = (Math.PI - ellipse(p.r, R + h0, 0.999)[0]) * 1000; ang += (g.lon - Math.PI) * k + (g.dlon - 1) * v * q; tilt = lean * (1 - k) + g.lat * k + g.dlat * v * q; } // cambio de plano repartido en toda la caída, y llega con el rumbo de la entrada
+      const E = spin(V().fromArray(p.u), n, ang).multiplyScalar(Math.cos(tilt)).addScaledVector(n, Math.sin(tilt)).multiplyScalar(r); // se adelanta por abajo, y se corre a un costado para no quedar tapada por la nave
       out.fromArray(p.err); const L = this.leave(this.dock(s, _a), drop(t) * Math.max(1, k.S / 3), p); out.addScaledVector(L.applyQuaternion(this.shipQ), M);
       return out.multiplyScalar(1 - w).add(C).addScaledVector(E.sub(C), w);
     }
@@ -345,7 +394,7 @@ export class DroneView {
     const G = this.goal(p, b, ship, V()), g = G.length(), u = G.clone().divideScalar(g), N = this.gn.clone(), L = this.dock(s, V());
     if (p.ph === 'espera') { if (p.here) L.add(_a.set(0, -45 - k.S * 4, 60)); return out.copy(G).addScaledVector(L.applyQuaternion(p.here ? this.shipQ : _q.identity()), M); }
     const left = Math.max(0, T - t), T0 = homeGap(T), W = 1 - (1 - Math.min(1, left / T0) ** 8) ** 2, y = clamp(t / Math.max(T - T0 * 0.8, 1e-6), 0, 1), c = 1 - ease(y), slack = (1 - y) ** 3 * t, far = p.far ?? 1;
-    const lag = (p.d0 * c + p.va * slack + 75 * far / g * (1 - c)) * W, side = (p.b0 * c + p.side * 30 * far / g * (1 - c)) * W, rise = Math.max(((p.r1 - g) * (1 - ease(y ** 1.25)) + p.vr * slack - 36 * far * (1 - c)) * W, R * 1.002 - g);
+    const lag = (p.d0 * c + p.va * slack + 75 * far / g * (1 - c)) * W, side = (p.b0 * c + (p.vb || 0) * slack + p.side * 30 * far / g * (1 - c)) * W, rise = Math.max(((p.r1 - g) * (1 - ease(y ** 1.25)) + p.vr * slack - 36 * far * (1 - c)) * W, R * 1.002 - g);
     this.leave(L, close(left) * Math.max(1, k.S / 3), p).applyQuaternion(this.shipQ).multiplyScalar(M * (1 - W));
     const tan = _a.crossVectors(N, u);
     return out.copy(u).multiplyScalar(Math.cos(lag) * Math.cos(side)).addScaledVector(tan, Math.sin(lag) * Math.cos(side)).addScaledVector(N, Math.sin(side)).multiplyScalar(g + rise).add(L);
@@ -444,14 +493,14 @@ export class DroneView {
   }
 
   // ---------------------------------------- dibujo
-  kind(id) {
-    if (this.kinds[id]) return this.kinds[id];
-    const { k, ...o } = BUILD[id](); return (this.kinds[id] = { ...o, id, geo: null, make: () => { const s = this.kinds[id]; s.geo ||= k.merge(); s.hot ||= shieldGeo(o.shield); s.fire ||= flameGeo(k.jets); return s; } });
+  kind(id, mods = '') {
+    const key = mods ? `${id}+${mods}` : id; if (this.kinds[key]) return this.kinds[key];
+    const { k, ...o } = BUILD[id](); if (mods) for (const m of mods.split(',')) MODS[m](k, SPOT[id]); return (this.kinds[key] = { ...o, id, geo: null, make: () => { const s = this.kinds[key]; s.geo ||= k.merge(); s.hot ||= shieldGeo(o.shield); s.fire ||= flameGeo(k.jets); return s; } });
   }
   view(d, k) {
-    let v = this.views.get(d.id); if (v && v.model === d.model) return v; if (v) this.group.remove(v.g);
+    let v = this.views.get(d.id); if (v && v.model === d.model && v.from === d.mods && v.count === (d.mods?.length || 0)) return v; const mods = modsOf(d); if (v) { this.group.remove(v.g); for (const o of [v.mat, v.flame.material, v.plasma.material]) o.dispose(); } if (mods) k = this.kind(d.model, mods);
     k.make(); this.cloth ||= chuteGeo(); const mat = skinMaterial(), mesh = (g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; return o; };
-    v = { model: d.model, g: new THREE.Group(), mat, body: mesh(k.geo, mat), shield: mesh(k.hot, mat), flame: mesh(k.fire, flameMaterial()), plasma: null, chute: mesh(this.cloth, mat) };
+    v = { model: d.model, from: d.mods, count: d.mods?.length || 0, g: new THREE.Group(), mat, body: mesh(k.geo, mat), shield: mesh(k.hot, mat), flame: mesh(k.fire, flameMaterial()), plasma: null, chute: mesh(this.cloth, mat) };
     this.shell ||= new THREE.LatheGeometry([[0.02, -0.5], [0.45, -0.44], [0.85, -0.24], [1.08, 0.05], [1.12, 0.5], [1.0, 1.6], [0.82, 3.4], [0.6, 6], [0.38, 9], [0.1, 13]].map(([x, y]) => new THREE.Vector2(x, y)), 44);
     v.plasma = mesh(this.shell, plasmaMaterial()); v.plasma.renderOrder = 3; v.flame.renderOrder = 2; v.g.add(v.body, v.shield, v.flame, v.plasma, v.chute); v.g.scale.setScalar(M); this.group.add(v.g); this.views.set(d.id, v); return v;
   }

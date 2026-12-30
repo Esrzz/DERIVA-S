@@ -1,9 +1,11 @@
 // Interior de la nave en metros, en su propia escena, dibujado encima del espacio: salas, máquinas, líneas y cabina.
 // Todo comparte un solo material con luz calculada por sala (dos tubos en el techo, sol por las ventanas y brillos de máquinas),
 // así el costo no crece con la cantidad de salas. Los materiales de Three comunes no se ven bien en esta escena: usar adopt().
+import { Page } from './page.js';
 import * as THREE from 'three';
 import { MACH, ROOMS, HIGH, S, shape, turn } from './deck.js';
 import { buildPilot, buildHands, grip } from './pilot.js';
+import { grime } from './grime.js';
 
 const PI = Math.PI, DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]], key = (x, z) => `${x},${z}`, at = (k) => k.split(',').map(Number), clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const LANE = { cable: -0.28, cano: 0, tubo: 0.28 }, LINE_Y = { cable: 0.032, cano: 0.1, tubo: 0.215 }, LINE_R = { cable: 0.02, cano: 0.034, tubo: 0.066 }, LINE_C = { cable: 0xffb02e, cano: 0x5cc4f2, tubo: 0xe9edf0 };
@@ -13,13 +15,13 @@ const LOOK = {
   cabina: [0xc8701c, [0.92, 0.8, 0.64]], sala: [0xc9952b, [1, 0.94, 0.84]], bodega: [0x3f80b0, [0.86, 0.95, 1.04]], motor: [0xb8432b, [1.02, 0.83, 0.66]],
   tanque: [0x2f8f8a, [0.84, 1, 0.98]], hangar: [0xd6a51f, [0.92, 0.97, 1.04]], soporte: [0x5f9a48, [1, 0.99, 0.9]],
 };
-const HEIGHT = { generador: 1.35, electro: 1.75, horno: 2.05, sabatier: 2.2, cargador: 1.5, puesto: 1.15, computadora: 1.95, o2: 1.85, boca: 1.3, reactor: 2.3, valvula: 1.4, deposito: 2.5, compuerta: 2.2 };
+const HEIGHT = { generador: 1.35, electro: 1.75, horno: 2.05, sabatier: 2.2, cargador: 1.5, puesto: 1.15, computadora: 1.95, o2: 1.85, boca: 1.3, reactor: 2.3, valvula: 1.4, deposito: 2.5, compuerta: 2.2, taller: 1.75, impresora: 1.7, separador: 2.4, bateria: 1.75 };
 // Qué equipo comprado muestra cada cosa del plano
 const FIT = { reactor: 'motor', valvula: 'tanque', deposito: 'tanque', o2: 'oxigeno' };
 
 // ------------------------------------------------------------------ materiales
 // Pintura: [color, aspereza, metal, brillo propio, dibujo]. Los dibujos los resuelve el sombreador
-const PLAIN = 0, WALL = 1, FLOOR = 2, LAMP = 3, HOT = 4, FLOW = 5, HAZARD = 8, LIQUID = 9, TEXT = 10, CHASE = 11, LOUVER = 12, LEAF = 14, SKIN = 15, GHOST = 16, CORE = 17;
+const PLAIN = 0, WALL = 1, FLOOR = 2, LAMP = 3, HOT = 4, FLOW = 5, HAZARD = 8, LIQUID = 9, TEXT = 10, CHASE = 11, LOUVER = 12, LEAF = 14, SKIN = 15, GHOST = 16, CORE = 17, CLOTH = 18, LEVEL = 19, FROST = 20, BEACON = 21, DEAD = 255; // DEAD: red de las líneas cortadas o cerradas, siempre sin flujo
 const PAL = {
   wall: [0xc6c1b2, 0.62, 0, 0, WALL], low: [0x4a535d, 0.6, 0.1, 0, WALL], ceil: [0xa9a89f, 0.75, 0, 0, WALL], floor: [0x565b61, 0.5, 0.5, 0, FLOOR],
   cream: [0xcfcabb, 0.55], white: [0xe6e4dc, 0.4], slate: [0x434b55, 0.6, 0.15], graph: [0x2a2d32, 0.65, 0.2], black: [0x141517, 0.85], rubber: [0x1c1d20, 0.9],
@@ -28,6 +30,7 @@ const PAL = {
   hazard: [0xdba523, 0.6, 0, 0, HAZARD], louver: [0x3a4048, 0.5, 0.5, 0, LOUVER], leaf: [0x3c7a34, 0.7, 0, 0, LEAF], leaf2: [0x6b9440, 0.7, 0, 0, LEAF],
   lampW: [0xffe9c8, 1, 0, 0.6], lampC: [0xdcecff, 1, 0, 0.6], lampD: [0xffc07a, 1, 0, 0.3], glowA: [0xff9a2e, 1, 0, 0.26], glowC: [0x6cc8ea, 1, 0, 0.26], glowR: [0xff4a2a, 1, 0, 0.3], grow: [0xff8fd0, 1, 0, 0.4],
   status: [0x808080, 0.5, 0, 0, LAMP], hot: [0xff7a22, 0.9, 0, 0, HOT], liquid: [0x3aa8e0, 0.15, 0, 0, LIQUID], chase: [0x66e08a, 0.5, 0, 0, CHASE], core: [0x5cb0ff, 0.3, 0, 0, CORE],
+  level: [0x57e08a, 0.5, 0, 0, LEVEL], frost: [0x9fb4c0, 0.45, 0.3, 0, FROST], beacon: [0xff3018, 0.5, 0, 0, BEACON],
   tcream: [0xcfcabb, 0.6, 0, 0, TEXT], twall: [0xc6c1b2, 0.62, 0, 0, TEXT], tdark: [0x24272c, 0.6, 0, 0, TEXT], tyellow: [0xdba523, 0.6, 0, 0, TEXT],
 };
 const acc = (c) => [c, 0.55]; // pintura de acento lisa
@@ -37,7 +40,6 @@ const LIGHT = /* glsl */`
   float h31(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float noise(vec3 x) { vec3 i = floor(x), f = fract(x); f *= f * (3.0 - 2.0 * f);
     return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y), mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z); }
-  float grain(vec2 p) { return texture2D(uNoise, p / 16.0).r; }
   ivec2 cellOf(vec3 q) { return ivec2(floor((q.x + 2.5) / 5.0), floor((q.z + 0.5) / 5.0)); }
   // cuánto sol entra por las ventanas de la sala hasta el punto l (desde el centro de la sala)
   float sunAt(vec3 l, int flags, bool cabin) {
@@ -94,12 +96,26 @@ const FRAG = /* glsl */`
   uniform sampler2D uText; uniform float uFocus, uPlain; varying vec3 vP, vN, vO; varying vec4 vC, vS, vL; varying vec2 vU; varying float vSlot;
   ${LIGHT}
   float line(float x, float w) { float f = abs(fract(x) - 0.5) * 2.0, e = fwidth(x) * 2.0; return smoothstep(1.0 - w - e, 1.0 - w + e * 0.25, f) * clamp(w / max(e, 1e-4) * 2.0, 0.0, 1.0); }
+  vec4 tri(vec3 q, vec3 w) { vec3 a = dFdx(q), b = dFdy(q); // las caras planas, que son casi todas, leen una sola vez
+    if (w.x > 0.96) return textureGrad(uNoise, q.zy, a.zy, b.zy); if (w.y > 0.96) return textureGrad(uNoise, q.xz, a.xz, b.xz); if (w.z > 0.96) return textureGrad(uNoise, q.xy, a.xy, b.xy);
+    return textureGrad(uNoise, q.zy, a.zy, b.zy) * w.x + textureGrad(uNoise, q.xz, a.xz, b.xz) * w.y + textureGrad(uNoise, q.xy, a.xy, b.xy) * w.z; }
+  /** Relieve de altura h (metros) sobre la normal, sin tangentes */
+  vec3 bump(vec3 N, float h) { vec3 a = dFdx(vP), b = dFdy(vP), r1 = cross(b, N), r2 = cross(N, a); float det = dot(a, r1); return normalize(abs(det) * N - sign(det) * (dFdx(h) * r1 + dFdy(h) * r2)); }
   void main() {
     int code = int(vS.z + 0.5); vec3 N = normalize(vN), c = vC.rgb, glow = vC.rgb * vC.a * 4.0; float rough = vS.x, metal = vS.y, gloss = 1.0; vec3 an = abs(N); if (vC.a > 0.01) c *= 0.3;
-    vec2 uv = an.x > an.y && an.x > an.z ? vP.zy : an.y > an.z ? vP.xz : vP.xy; float work = vL.a, far = length(uEye - vP);
-    if (uPlain < 0.5) { // uso: manchas, roces y suciedad cerca del piso
-      vec2 q = an.y > 0.7 ? uv : uv * vec2(1.0, 0.45); float g = grain(q * 2.3) * 0.6 + grain(q * 9.0 + 3.7) * 0.4, sc = smoothstep(0.74, 0.86, grain(uv * vec2(31.0, 7.0))) * smoothstep(5.0, 1.5, far);
-      c *= 0.8 + 0.32 * g; float drip = smoothstep(0.6, 0.85, grain(vec2(uv.x * 14.0, uv.y * 0.9 + 5.3))) * step(an.y, 0.7) * smoothstep(0.35, 0.7, grain(uv * 1.7 + 8.1)); c *= 1.0 - 0.22 * drip; c *= 1.0 - 0.3 * exp(-max(vP.y, 0.0) * 5.0) * smoothstep(0.3, 0.75, g) * step(an.y, 0.7); c = mix(c, c * 0.72 + 0.03, sc * 0.4); rough = clamp(rough + (g - 0.5) * 0.22, 0.08, 1.0);
+    vec2 uv = an.x > an.y && an.x > an.z ? vP.zy : an.y > an.z ? vP.xz : vP.xy; float work = vL.a, far = length(uEye - vP), near = smoothstep(4.5, 1.2, far);
+    if (vC.a < 0.01 && code != ${GHOST} && code != ${LAMP}) {
+      vec3 Q = uPlain < 0.5 ? vP : vO, w = an * an; w *= w; w /= w.x + w.y + w.z; vec4 A = tri(Q * 0.31, w), B = tri(Q * 1.27 + 0.37, w); float fold = length(fwidth(N)) / max(length(fwidth(vP)), 1e-5), h; // fold: cuánto dobla la superficie, para hallar los cantos
+      if (code == ${CLOTH}) { // tela del traje: arrugas, costillas del tejido y roce
+        vec4 D = vU.y > 0.0 ? texture2D(uNoise, vU * vec2(2.0, 1.6)) : tri(vO * 3.1, w), F = vU.y > 0.0 ? texture2D(uNoise, vU.yx * vec2(3.0, 5.0)) : tri(vO * 9.0, w); bool rubber = dot(c, vec3(0.333)) < 0.06;
+        h = (D.r * 0.0026 + F.r * 0.0005) * (rubber ? 0.35 : 1.0) + F.g * 0.00018 * near; c *= (rubber ? 1.5 : 0.5) * (0.72 + 0.34 * D.r + 0.16 * F.g); c = mix(c, c * vec3(0.72, 0.66, 0.58), smoothstep(0.42, 0.8, D.a) * 0.55); rough = rubber ? 0.55 + 0.3 * F.g : 0.8 + 0.18 * F.g; metal = 0.0; N = bump(N, h);
+      } else { // uso: manchas, chorreado, polvo cerca del piso, rayones y pintura saltada en los cantos
+        vec4 F = tri(Q * 5.3 + 0.71, w); float g = A.r * 0.55 + B.r * 0.45, side = step(an.y, 0.7), dust = uPlain < 0.5 ? exp(-max(vP.y, 0.0) * 4.0) * side : 0.0;
+        c *= 0.76 + 0.4 * g + 0.1 * (F.g - 0.5) * near; float drip = side * smoothstep(0.55, 0.8, texture2D(uNoise, vec2(uv.x * 0.83, uv.y * 0.05 + 0.3)).r) * smoothstep(0.35, 0.7, A.a + 0.25 * B.r); c *= 1.0 - 0.3 * drip; c = mix(c, vec3(0.055, 0.047, 0.038), clamp(dust * smoothstep(0.25, 0.7, g + 0.2 * F.r) * 0.55, 0.0, 0.6));
+        float scr = max(B.b * 0.8, F.b * near * 0.7) * smoothstep(0.3, 0.6, A.g + A.r * 0.4), edge = smoothstep(26.0, 60.0, fold) * step(fold, 900.0) * smoothstep(7.0, 2.0, far), chip = edge * smoothstep(0.38, 0.62, B.r * 0.55 + F.r * 0.45 + 0.08) + smoothstep(0.86, 0.98, B.a * 0.7 + F.a * 0.45) * 0.45 * near; if (uPlain > 0.5) { chip *= 0.45; scr *= 0.5; } bool paint = metal < 0.5;
+        c = mix(c, paint ? mix(c * 0.45, vec3(min(0.3, 0.035 + 1.5 * dot(c, vec3(0.333)))), 0.55) : c * 1.35, clamp(chip * 0.75 + scr * 0.3, 0.0, 0.85)); if (paint) metal = mix(metal, 0.7, chip * 0.7); c *= 1.0 - 0.35 * edge * (1.0 - chip) * 0.4;
+        rough = clamp(rough + (g - 0.5) * 0.34 + (F.g - 0.5) * 0.16 * near - scr * 0.12 + dust * 0.2 + (B.a - 0.35) * 0.16, 0.09, 1.0); N = bump(N, (F.g * 0.00022 + B.r * 0.0011 - scr * 0.00035) * near); gloss = 1.0 - 0.4 * dust;
+      }
     }
     if (code == ${WALL}) { // paneles con junta y remaches
       vec2 p = (an.y > 0.7 ? uv + vec2(0.5) : vec2(uv.x + 0.5, uv.y)) / vec2(1.0, an.y > 0.7 ? 1.0 : 0.65); float j = max(line(p.x + 0.5, 0.012), line(p.y + 0.5, 0.018)); c *= 0.95 + 0.1 * h31(vec3(floor(p), 3.0)); c *= 1.0 - 0.6 * j; gloss = 1.0 - j;
@@ -126,6 +142,9 @@ const FRAG = /* glsl */`
     else if (code == ${LOUVER}) { float k = fract(uv.y * 26.0); c *= mix(0.25, 1.25, smoothstep(0.15, 0.6, k)); }
     else if (code == ${LEAF}) { N = normalize(N + vec3(0.0, 0.8, 0.0)); c *= 0.75 + 0.5 * noise(vP * 40.0); }
     else if (code == ${CORE}) { float r = length(vU - 0.5) * 2.0, p = 0.5 + 0.5 * sin(uTime * (3.0 + 9.0 * work) - r * 9.0); glow = mix(vC.rgb * 0.14, mix(vC.rgb, vec3(1.0), 0.35 * (1.0 - r) * p) * (0.75 + 0.75 * p), clamp(work, 0.0, 1.0)); c *= 0.1; }
+    else if (code == ${LEVEL}) { float on = step(vU.x, work); glow = (work < 0.21 ? vec3(1.0, 0.36, 0.06) : vC.rgb) * (on * 1.5 + 0.05); c *= 0.1; } // un segmento por escalón de carga
+    else if (code == ${FROST}) { vec3 q = vO * 1.7, w = an / (an.x + an.y + an.z); float k = smoothstep(0.38, 0.62, tri(q, w).r * 0.6 + tri(q * 5.0, w).g * 0.35 + 0.16 * sin(vO.y * 7.0)); c = mix(c, vec3(0.72, 0.82, 0.9), k); rough = mix(rough, 0.92, k); metal *= 1.0 - k; }
+    else if (code == ${BEACON}) { float k = pow(0.5 + 0.5 * sin(uTime * 7.0), 3.0); glow = vC.rgb * (0.15 + 2.6 * k); c *= 0.3; }
     else if (code == ${GHOST}) { // equipo que falta: solo trazos y trama
       vec2 g = mod(gl_FragCoord.xy, 2.0); float fr = 1.0 - abs(dot(N, normalize(uEye - vP))), k = step(0.62, fr) + line(vP.y * 7.0 - uTime * 0.3, 0.12); if (k < 0.5 && (g.x < 1.0 || g.y < 1.0)) discard;
       gl_FragColor = vec4(film(vec3(0.12, 0.42, 0.55) * (0.35 + fr + k * 0.6)), 1.0);
@@ -136,13 +155,6 @@ const FRAG = /* glsl */`
     gl_FragColor = vec4(film(o), 1.0);
     #include <colorspace_fragment>
   }`;
-
-/** Ruido suave que se repite cada 16 celdas, para manchas y roces */
-function NOISE() {
-  const n = 256, c = 16, rnd = seed(5), v = Array.from({ length: c * c }, rnd), d = new Uint8Array(n * n), s = (t) => t * t * (3 - 2 * t);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const u = x * c / n, w = y * c / n, i = Math.floor(u), j = Math.floor(w), a = s(u - i), b = s(w - j), at = (p, q) => v[(q % c) * c + p % c]; d[y * n + x] = 255 * ((at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b); }
-  const t = new THREE.DataTexture(d, n, n, THREE.RedFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
-}
 
 // ------------------------------------------------------------------ rótulos: una sola textura con todos los textos
 const WORDS = [...Object.values(ROOMS).map((r) => r.name.toUpperCase()), ...Object.values(MACH).map((m) => m.name.toUpperCase()), 'AMPLIAR', 'PRECAUCIÓN', 'OXÍGENO', 'CARGA', 'TANQUE', 'ALTA TENSIÓN', 'NO OBSTRUIR', '▲', '▼', 'H₂O', 'N₂', '+6 T', '01', '02', '03', '04', 'HERRAMIENTAS', 'EXTINTOR', 'DERIVA', 'VACÍO', 'SONDAS'];
@@ -379,7 +391,8 @@ const MAKE = {
   computadora(k) { // estación de pared; la pantalla va aparte
     k.b('slate', 0.86, 0.8, 0.5, 0, 0.42, -0.2, { r: 0.03 }).b('graph', 0.8, 0.08, 0.42, 0, 0.04, -0.2).b('louver', 0.6, 0.36, 0.012, 0, 0.4, 0.052); k.b('dsteel', 0.88, 0.05, 0.62, 0, 0.85, -0.12, { rot: [0.12, 0, 0] }).b('graph', 0.6, 0.03, 0.22, -0.06, 0.885, -0.02, { rot: [0.12, 0, 0] });
     for (let i = 0; i < 4; i++) for (let j = 0; j < 11; j++) k.b((i * 5 + j) % 13 === 4 ? 'glowA' : 'cream', 0.04, 0.014, 0.034, -0.32 + j * 0.052, 0.905 - i * 0.0056, -0.085 + i * 0.044, { rot: [0.12, 0, 0], r: 0.004 }); k.sph('orange', 0.04, 0.34, 0.9, 0);
-    k.b('dsteel', 0.2, 0.5, 0.12, 0, 1.2, -0.38).b('graph', 0.88, 0.68, 0.08, 0, 1.5, -0.3, { r: 0.03 }).b('orange', 0.88, 0.03, 0.085, 0, 1.15, -0.3); k.b('status', 0.1, 0.014, 0.01, 0.34, 1.182, -0.258, { r: 0.002 }); for (const s of [-1, 1]) k.bend('rubber', [[s * 0.3, 1.2, -0.36], [s * 0.36, 1.0, -0.4], [s * 0.34, 0.86, -0.38]], 0.014, 6);
+    k.b('dsteel', 0.2, 0.5, 0.12, 0, 1.2, -0.38).b('graph', 0.94, 0.6, 0.07, 0, 1.51, -0.3, { r: 0.02 }); for (const s of [-1, 1]) k.b('graph', 0.04, 0.6, 0.05, s * 0.452, 1.51, -0.25, { r: 0.01 }); // monitor 16:9 con la pantalla hundida en el marco
+    k.b('graph', 0.94, 0.038, 0.05, 0, 1.782, -0.25, { r: 0.01 }).b('graph', 0.94, 0.068, 0.05, 0, 1.243, -0.25, { r: 0.01 }).b('orange', 0.12, 0.007, 0.004, 0, 1.243, -0.224, { r: 0.001 }).b('status', 0.022, 0.008, 0.004, 0.41, 1.243, -0.224, { r: 0.001 }); for (const s of [-1, 1]) k.bend('rubber', [[s * 0.3, 1.2, -0.36], [s * 0.36, 1.0, -0.4], [s * 0.34, 0.86, -0.38]], 0.014, 6);
     k.b('slate', 0.86, 0.12, 0.16, 0, 1.92, -0.38); k.txt('tdark', 'COMPUTADORA', 0.075, 0, 1.92, -0.298);
   },
   o2(k) { // botellón de alta presión
@@ -413,6 +426,35 @@ const MAKE = {
     for (const x of [-1, 1]) for (const z of [-1, 1]) { const X = x * 1.24, Z = z * 1.24; k.b('slate', 0.3, 0.5, 0.3, X, 0.25, Z, { r: 0.03 }).cyl('dsteel', 0.07, 1.6, X, 1.2, Z).b('yellow', 0.2, 0.2, 0.2, X, 2.0, Z, { r: 0.03 }); k.bar('steel', [X, 2.0, Z], [x * 0.62, 1.62, z * 0.62], 0.035).bar('orange', [X, 1.35, Z], [x * 0.9, 1.75, z * 0.9], 0.02); k.b('graph', 0.12, 0.2, 0.12, x * 0.6, 1.54, z * 0.6, { rot: [0, PI / 4, 0] }); k.b('glowA', 0.05, 0.02, 0.05, x * 0.6, 1.43, z * 0.6); }
     k.b('slate', 0.5, 0.75, 0.2, 0, 0.42, 1.36, { r: 0.03 }).b('graph', 0.38, 0.2, 0.02, 0, 0.64, 1.462).b('glowC', 0.28, 0.02, 0.006, 0, 0.68, 1.474); lampAt(k, 0, 0.47, 1.45, 0.26); k.txt('tyellow', 'SONDAS', 0.09, 0, 0.27, 1.462); for (const x of [-1, 1]) for (const z of [-1, 1]) k.b('hazard', 0.24, 0.02, 0.24, x * 1.24, 0.505, z * 1.24);
   },
+  taller(k) { // torno paralelo: bancada, cabezal con plato, carro, contrapunta y panel de herramientas
+    base(k, 2, 2); k.b('slate', 1.78, 0.42, 0.72, 0, 0.62, 0.1, { r: 0.03 }).b('louver', 0.5, 0.24, 0.012, -0.45, 0.62, 0.466).b('dsteel', 0.5, 0.3, 0.014, 0.4, 0.62, 0.466); k.b('steel', 0.16, 0.02, 0.03, 0.4, 0.7, 0.48);
+    k.b('dsteel', 1.84, 0.05, 0.86, 0, 0.85, 0.1).b('black', 1.7, 0.012, 0.74, 0, 0.877, 0.1); for (const z of [-0.06, 0.2]) k.b('steel', 1.24, 0.09, 0.07, 0.26, 0.93, z, { r: 0.012 }); k.cyl('steel', 0.016, 1.2, 0.28, 0.93, 0.33, { ax: 'x' }).cyl('copper', 0.012, 1.2, 0.28, 0.88, 0.33, { ax: 'x' });
+    k.b('green', 0.44, 0.52, 0.46, -0.62, 1.14, 0.06, { r: 0.045 }).b('cream', 0.45, 0.09, 0.47, -0.62, 1.32, 0.06, { r: 0.03 }).cyl('dsteel', 0.13, 0.05, -0.385, 1.13, 0.07, { ax: 'x' }); for (let i = 0; i < 3; i++) k.cyl('dsteel', 0.034, 0.03, -0.75 + i * 0.12, 1.2, 0.3, { ax: 'z' }).b('red', 0.012, 0.055, 0.012, -0.75 + i * 0.12, 1.215, 0.32, { rot: [0, 0, i - 1] }); lampAt(k, -0.62, 1.43, 0.06, 0.2);
+    k.b('dsteel', 0.24, 0.07, 0.42, 0.2, 1.0, 0.1).b('green', 0.17, 0.07, 0.2, 0.2, 1.06, 0.16).b('steel', 0.09, 0.06, 0.09, 0.2, 1.12, 0.17).b('steel', 0.03, 0.025, 0.13, 0.18, 1.13, 0.1); wheel(k, 'dsteel', 0.07, 0.2, 0.97, 0.37);
+    k.b('green', 0.2, 0.2, 0.24, 0.72, 1.05, 0.07, { r: 0.035 }).cyl('steel', 0.032, 0.2, 0.56, 1.13, 0.07, { ax: 'x' }).cyl('steel', 0.002, 0.07, 0.43, 1.13, 0.07, { ax: 'x', r2: 0.032 }).tor('dsteel', 0.07, 0.01, 0.85, 1.1, 0.07, { ax: 'x' });
+    k.b('graph', 1.7, 0.72, 0.05, 0, 1.36, -0.72); for (const x of [-0.8, 0.8]) k.b('dsteel', 0.07, 1.35, 0.07, x, 1.05, -0.76); for (let i = 0; i < 9; i++) { const h = 0.12 + 0.05 * (i * 5 % 4), x = -0.66 + i * 0.165; k.b(['orange', 'steel', 'red'][i % 3], 0.03, h * 0.6, 0.03, x, 1.6 - h * 0.3, -0.67).b('steel', 0.016, h, 0.014, x, 1.56 - h, -0.67).b('dsteel', 0.05, 0.02, 0.05, x, 1.64, -0.675); }
+    k.b('dsteel', 1.6, 0.03, 0.3, 0, 1.08, -0.6); for (let i = 0; i < 5; i++) k.b(['yellow', 'blue', 'red', 'cream', 'orange'][i], 0.22, 0.11, 0.2, -0.6 + i * 0.29, 1.15, -0.6, { r: 0.012 }); k.bend('rubber', [[0.5, 1.7, -0.7], [0.5, 1.74, -0.4], [0.36, 1.6, -0.12], [0.32, 1.42, 0.02]], 0.014, 6).cyl('orange', 0.02, 0.09, 0.31, 1.38, 0.04, { r2: 0.05 }).b('lampW', 0.03, 0.01, 0.03, 0.31, 1.335, 0.04);
+    k.txt('tyellow', 'TALLER DE PIEZAS', 0.1, 0, 1.71, -0.69);
+  },
+  impresora(k) { // cámara de impresión: el puente y el cabezal van aparte, se mueven
+    base(k, 2, 1); k.b('slate', 1.26, 0.2, 0.78, -0.26, 0.52, 0, { r: 0.02 }).b('dsteel', 1.02, 0.03, 0.6, -0.26, 0.64, 0).b('black', 0.9, 0.012, 0.5, -0.26, 0.66, 0); for (const x of [-0.86, 0.34]) for (const z of [-0.35, 0.35]) k.b('graph', 0.06, 0.96, 0.06, x, 1.08, z, { r: 0.008 });
+    k.b('orange', 1.28, 0.13, 0.8, -0.26, 1.6, 0, { r: 0.03 }).b('graph', 1.14, 0.03, 0.03, -0.26, 1.52, 0.36).b('graph', 1.2, 0.9, 0.03, -0.26, 1.08, -0.37); k.b('lampC', 0.9, 0.012, 0.03, -0.26, 1.53, 0.28, { r: 0.002 }); for (const x of [-0.8, 0.28]) k.cyl('steel', 0.012, 0.6, x, 1.36, 0, { ax: 'z' });
+    k.cyl('steel', 0.13, 0.05, -0.36, 0.69, 0.04, { seg: 8 }).cyl('steel', 0.07, 0.11, -0.36, 0.75, 0.04).b('steel', 0.16, 0.05, 0.12, -0.02, 0.69, -0.08); // la pieza a medio hacer
+    k.b('white', 0.5, 1.16, 0.74, 0.65, 1.0, 0, { r: 0.04 }).b('graph', 0.36, 0.26, 0.02, 0.65, 1.32, 0.376).b('glowC', 0.26, 0.018, 0.006, 0.65, 1.39, 0.388).b('glowA', 0.15, 0.018, 0.006, 0.595, 1.34, 0.388).b('glowC', 0.2, 0.018, 0.006, 0.62, 1.29, 0.388); lampAt(k, 0.65, 1.52, 0.36, 0.24);
+    for (const [x, c] of [[0.54, 'orange'], [0.76, 'blue']]) k.cyl(c, 0.085, 0.05, x, 0.92, 0.4, { ax: 'z' }).tor('dsteel', 0.095, 0.01, x, 0.92, 0.42, { ax: 'z' }).cyl('graph', 0.025, 0.07, x, 0.92, 0.4, { ax: 'z' }); k.bend('rubber', [[0.5, 1.6, -0.1], [0.36, 1.68, -0.1], [0.1, 1.69, -0.08], [-0.2, 1.66, 0]], 0.02, 6); k.txt('tyellow', 'IMPRESORA DE REPUESTOS', 0.08, -0.26, 1.6, 0.403);
+  },
+  separador(k) { // tres columnas de destilación con escarcha
+    base(k, 2, 1); [[-0.62, 0.2, 1.72], [-0.1, 0.16, 1.86], [0.32, 0.12, 1.6]].forEach(([x, r, h], i) => { const y0 = 0.41; k.cyl('frost', r, h, x, y0 + h / 2, -0.1, { seg: 28 }).sph('frost', r, x, y0 + h, -0.1, { half: true, sy: 0.6 }).cyl('dsteel', r + 0.035, 0.07, x, y0 + 0.03, -0.1); for (let j = 1; j < 5; j++) k.cyl('dsteel', r + 0.014, 0.028, x, y0 + h * j / 5, -0.1); k.bolts('steel', 0.012, r + 0.02, 10, x, y0 + 0.075, -0.1, 'y'); if (i < 2) k.bend('steel', [[x, y0 + h + r * 0.5, -0.1], [x + 0.06, y0 + h + 0.18, -0.1], [x + 0.36, y0 + h + 0.15, -0.1], [x + (i ? 0.42 : 0.52), y0 + h * 0.86, -0.1]], 0.026); });
+    for (let i = 0; i < 5; i++) k.bar(i % 2 ? 'sky' : 'copper', [-0.62, 0.72 + i * 0.3, 0.02], [0.32, 0.62 + i * 0.27, -0.06], 0.014, 6); for (const x of [-0.88, 0.5]) k.b('dsteel', 0.05, 1.7, 0.05, x, 1.22, -0.34); for (const y of [0.9, 1.6]) k.b('dsteel', 1.42, 0.05, 0.04, -0.19, y, -0.35);
+    k.b('blue', 0.34, 0.8, 0.5, 0.72, 0.8, 0.02, { r: 0.03 }).b('graph', 0.26, 0.2, 0.015, 0.72, 1.05, 0.275).b('glowC', 0.18, 0.016, 0.006, 0.72, 1.1, 0.285).b('glowC', 0.1, 0.016, 0.006, 0.68, 1.05, 0.285); gauge(k, 0.055, 0.65, 0.84, 0.28); gauge(k, 0.055, 0.8, 0.84, 0.28, 0.6); lampAt(k, 0.72, 1.24, 0.1, 0.2); k.cyl('white', 0.1, 0.5, 0.74, 1.5, -0.1).sph('white', 0.1, 0.74, 1.75, -0.1, { half: true }).cyl('red', 0.103, 0.04, 0.74, 1.62, -0.1);
+    k.txt('tyellow', 'SEPARADOR DE DEUTERIO', 0.09, -0.64, 0.23, 0.434, [0, 0, 0], 0.54);
+  },
+  bateria(k) { // seis módulos en un rack; la columna de segmentos marca la carga
+    base(k, 1, 1); for (const x of [-0.38, 0.38]) for (const z of [-0.34, 0.24]) k.b('graph', 0.06, 1.3, 0.06, x, 1.05, z, { r: 0.008 }); k.b('graph', 0.82, 0.05, 0.66, 0, 1.68, -0.05).b('yellow', 0.8, 0.06, 0.03, 0, 1.68, 0.285);
+    for (let i = 0; i < 6; i++) { const y = 0.52 + i * 0.193; k.b(i % 2 ? 'slate' : 'cream', 0.68, 0.17, 0.58, 0, y, -0.06, { r: 0.014 }); for (const x of [-0.27, 0.06]) k.b('steel', 0.016, 0.09, 0.03, x, y, 0.245); k.b('louver', 0.2, 0.1, 0.008, -0.11, y, 0.232); k.cyl('copper', 0.016, 0.05, 0.2, y + 0.03, 0.25, { ax: 'z' }).cyl('red', 0.016, 0.05, 0.2, y - 0.04, 0.25, { ax: 'z' }); if (i < 5) k.bend('orange', [[0.2, y + 0.03, 0.27], [0.23, y + 0.09, 0.31], [0.2, y + 0.153, 0.27]], 0.012, 6, 6); }
+    k.b('black', 0.09, 1.16, 0.03, 0.3, 1.0, 0.25); for (let i = 0; i < 12; i++) { const y = 0.45 + i * 0.094, h = 0.074; k.raw('level', [0.268, y, 0.267, 0.332, y, 0.267, 0.332, y + h, 0.267, 0.268, y + h, 0.267], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2, 0, 2, 3], null, Array(4).fill([(i + 0.4) / 12, 0]).flat()); }
+    lampAt(k, -0.12, 1.68, 0.29, 0.2); k.txt('tyellow', 'BATERÍA', 0.1, 0, 0.23, 0.434);
+  },
   puesto(k) { // consolas que rodean al piloto; el tablero central lo pone Cockpit
     const A = 'orange'; k.b('graph', 4.86, 0.62, 0.2, 0, 0.33, -0.36); // antepecho
     k.b('slate', 4.86, 0.05, 0.62, 0, 0.7, -0.14, { rot: [0.05, 0, 0] }); k.b('dsteel', 4.86, 0.03, 0.05, 0, 0.695, 0.17);
@@ -427,7 +469,8 @@ const MAKE = {
   },
 };
 /** Pieza lista de una máquina, con la baldosa de menor x, z en el origen */
-const machine = (kind) => made(`m:${kind}`, (k) => { const m = MACH[kind]; k.o = [(m.w - 1) / 2, 0, (m.d - 1) / 2]; if (kind === 'puesto') k.o[2] = 0; MAKE[kind](k); });
+const machine = (kind) => made(`m:${kind}`, (k) => { const m = MACH[kind]; k.o = [(m.w - 1) / 2, 0, (m.d - 1) / 2]; if (kind === 'puesto') k.o[2] = 0; (MAKE[kind] || crude)(k, m); });
+const crude = (k, m) => { base(k, m.w, m.d); k.b('slate', m.w - 0.3, 0.8, m.d - 0.3, 0, 0.8, 0); lampAt(k, 0, 1.1, (m.d - 0.3) / 2, 0.2); }; // equipo sin modelo propio
 /** Corrimiento para que la pieza girada ocupe las baldosas de shape() */
 const offset = (kind, x, z, r) => { const m = MACH[kind], c = []; for (const a of [0, m.w - 1]) for (const b of [0, m.d - 1]) c.push(turn([a, b], r)); return [x - Math.min(...c.map((p) => p[0])), z - Math.min(...c.map((p) => p[1]))]; };
 /** Boca de una línea: mira a +z, con la cara de la máquina en z = 0. out: sale de la máquina */
@@ -453,10 +496,41 @@ function tile(k, line, x, z, arms, D, net) {
   }
 }
 
+/** Llave de paso sobre una línea que corre en z. Abierta: palanca a lo largo y verde; cerrada: cruzada y roja. En el cable, una cuchilla que baja o queda levantada */
+const valve = (line, open) => made(`v:${line}:${+open}`, (k) => {
+  const y = LINE_Y[line], r = LINE_R[line], c = open ? [0x2fae5c, 0.45] : [0xd8301c, 0.45], g = open ? [0x40ff80, 1, 0, 0.32] : [0xff3a20, 1, 0, 0.45];
+  if (line === 'cable') { k.b('graph', 0.17, 0.09, 0.3, 0, 0.05, 0, { r: 0.012 }).b('yellow', 0.175, 0.02, 0.05, 0, 0.09, 0.11); for (const z of [-0.09, 0.08]) k.b('copper', 0.05, 0.06, 0.03, 0, 0.115, z); const a = open ? 0 : 1.05, L = 0.2, q = [0.08 - Math.cos(a) * L / 2, 0.14 + Math.sin(a) * L / 2]; k.b('copper', 0.03, 0.018, L, 0, q[1], q[0], { rot: [a, 0, 0] }).b(c, 0.05, 0.045, 0.1, 0, 0.14 + Math.sin(a) * (L + 0.04), 0.08 - Math.cos(a) * (L + 0.04), { rot: [a, 0, 0], r: 0.012 }); k.b(g, 0.03, 0.014, 0.03, 0.055, 0.1, 0.0); return; }
+  const h = y + r * 1.6; k.cyl('dsteel', r * 1.55, 0.13, 0, y, 0, { ax: 'z', seg: 18 }); for (const z of [-0.085, 0.085]) k.cyl('steel', r * 1.95, 0.025, 0, y, z, { ax: 'z', seg: 18 }).bolts('dsteel', 0.007, r * 1.65, 6, 0, y, z * 1.18); k.cyl('steel', 0.018, 0.13, 0, h + 0.03, 0).cyl(c, 0.032, 0.03, 0, h + 0.09, 0);
+  k.tor(c, 0.085, 0.012, 0, h + 0.1, 0); k.b(c, open ? 0.036 : 0.34, 0.022, open ? 0.34 : 0.036, 0, h + 0.112, 0, { r: 0.007 }); for (const s of [-1, 1]) k.b(g, 0.044, 0.026, 0.044, open ? 0 : s * 0.155, h + 0.116, open ? s * 0.155 : 0, { r: 0.006 });
+});
+/** Lo que se ve de una avería en la línea: chapa rota o abrazadera golpeada y su baliza */
+const broken = (kind, line) => made(`a:${kind}:${line}`, (k) => {
+  const y = LINE_Y[line] || 0.1, r = LINE_R[line] || 0.03; if (kind === 'corte') { for (const s of [-1, 1]) for (let i = 0; i < 4; i++) k.bar('copper', [0, y, s * 0.02], [Math.sin(i * 2.4) * 0.035, y + 0.03 + 0.02 * (i % 3), s * (0.05 + 0.012 * i)], 0.004, 5); k.b('black', 0.09, 0.004, 0.2, 0, 0.004, 0); }
+  else { k.cyl(kind === 'fuga' ? 'copper' : 'orange', r * 1.3, 0.17, 0, y, 0, { ax: 'z', seg: 16 }); for (const z of [-0.075, 0.075]) k.cyl('dsteel', r * 1.5, 0.022, 0, y, z, { ax: 'z', seg: 16 }); if (kind === 'fuga') k.b('black', 0.012, 0.008, 0.09, 0, y + r * 1.3, 0, { rot: [0, 0.5, 0] }); else k.b('dsteel', 0.08, 0.04, 0.1, r * 0.6, y + r * 1.15, 0.01, { rot: [0.2, 0.3, -0.5] }); }
+  k.b('graph', 0.07, 0.05, 0.07, 0.16, 0.025, 0.16).cyl('beacon', 0.026, 0.055, 0.16, 0.075, 0.16, { seg: 12 }).sph('beacon', 0.026, 0.16, 0.1, 0.16, { half: true });
+});
+/** Chispas, vapor y humo: placas que miran al ojo y se mueven solas en el sombreador; sin costo de CPU */
+const PUFF = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { uTime: { value: 0 } }, vertexShader: `attribute vec3 from; attribute vec4 how; uniform float uTime; varying vec2 vQ; varying vec4 vC;
+  float h(float n) { return fract(sin(n * 91.7) * 4375.5); }
+  void main() { float kind = how.y, s = how.x, rate = kind < 0.5 ? 1.7 : kind < 1.5 ? 1.35 : 0.42, u = uTime * rate + s, n = floor(u), t = u - n, a = h(s * 7.0 + n) * 6.283, b = h(s * 3.0 + n * 1.7), c = h(s + n * 2.3); vec3 p = from, v; float size; vQ = position.xy; vec4 mid;
+    if (kind < 0.5) { float on = step(0.35, h(floor(uTime * 2.3) + how.z)); v = vec3(cos(a) * (0.3 + b), 1.0 + 1.6 * c, sin(a) * (0.3 + b)); float q = t * 0.55; p += v * q - vec3(0.0, 4.2 * q * q, 0.0); v.y -= 8.4 * q; size = 0.0055 * on * (1.0 - t); vC = vec4(vec3(1.0, 0.62 + 0.3 * c, 0.25) * 3.2, 0.0);
+      if (p.y < 0.01) p.y = 0.01; mid = viewMatrix * vec4(p, 1.0); vec2 d = (viewMatrix * vec4(v, 0.0)).xy; d = d / max(length(d), 1e-3); mid.xy += d * position.y * size * 5.0 + vec2(-d.y, d.x) * position.x * size; }
+    else { bool jet = kind < 1.5; v = jet ? vec3(how.z + (b - 0.5) * 0.3, 1.25, how.w + (c - 0.5) * 0.3) : vec3((b - 0.5) * 0.4, 0.62, (c - 0.5) * 0.4); float q = jet ? 1.0 - pow(1.0 - t, 2.2) : t; p += v * q * (jet ? 1.05 : 1.0); if (!jet) p.x += 0.06 * sin(uTime * 0.9 + s * 6.0) * t; size = jet ? 0.018 + 0.2 * q : 0.1 + 0.24 * t; vC = jet ? vec4(vec3(0.86, 0.91, 0.95), 0.75) : vec4(vec3(0.2, 0.19, 0.185), 0.95); vC.a *= smoothstep(0.0, 0.08, t) * (1.0 - t); vC.rgb *= vC.a; mid = viewMatrix * vec4(p, 1.0); float r = a + t; mid.xy += mat2(cos(r), sin(r), -sin(r), cos(r)) * position.xy * size; }
+    gl_Position = projectionMatrix * mid; vC.w = kind < 0.5 ? -1.0 : vC.w; }`,
+  fragmentShader: `varying vec2 vQ; varying vec4 vC; void main() { float d = dot(vQ, vQ), k = vC.w < 0.0 ? smoothstep(1.0, 0.1, d) : exp(-d * 2.0) * (0.75 + 0.25 * sin(vQ.x * 5.0 + vQ.y * 3.0)) * step(d, 1.0) * smoothstep(1.0, 0.5, d); gl_FragColor = vec4(vC.rgb * k, max(vC.w, 0.0) * k); }` });
+/** Piezas que trabajan aparte de su máquina: [dibujo, lugar, movimiento(malla, trabajo, fase)] */
+const WORKING = {
+  taller: [[(k) => { k.cyl('steel', 0.115, 0.08, 0, 0, 0, { ax: 'x' }).cyl('dsteel', 0.118, 0.015, 0.01, 0, 0, { ax: 'x' }).cyl('copper', 0.036, 0.42, 0.24, 0, 0, { ax: 'x' }).cyl('steel', 0.05, 0.12, 0.15, 0, 0, { ax: 'x' }); for (let i = 0; i < 3; i++) { const a = i * PI * 2 / 3; k.b('dsteel', 0.05, 0.06, 0.035, 0.055, Math.cos(a) * 0.07, Math.sin(a) * 0.07, { rot: [a, 0, 0] }); } }, [-0.325, 1.13, 0.07], (m, t) => { m.rotation.x = t * 14; }]],
+  impresora: [[(k) => { k.cyl('steel', 0.012, 1.1, 0, 0.03, 0, { ax: 'x' }).cyl('steel', 0.012, 1.1, 0, -0.03, 0, { ax: 'x' }); for (const x of [-0.54, 0.54]) k.b('graph', 0.06, 0.12, 0.08, x, 0, 0); }, [-0.26, 1.3, 0], (m, t) => { m.position.z = 0.17 * Math.sin(t * 0.43); m.position.y = 1.2 + 0.1 * Math.sin(t * 0.05); }],
+    [(k) => { k.b('orange', 0.13, 0.15, 0.13, 0, 0, 0, { r: 0.02 }).b('graph', 0.1, 0.05, 0.1, 0, -0.095, 0).cyl('copper', 0.006, 0.07, 0, -0.15, 0, { r2: 0.022 }).b('glowA', 0.02, 0.02, 0.02, 0, -0.19, 0).b('glowC', 0.05, 0.012, 0.006, 0, 0.03, 0.067); for (const s of [-1, 1]) k.cyl('dsteel', 0.026, 0.02, s * 0.03, 0.0, 0.066, { ax: 'z' }); }, [-0.26, 1.3, 0.0], (m, t) => { m.position.z = 0.17 * Math.sin(t * 0.43); m.position.y = 1.2 + 0.1 * Math.sin(t * 0.05); m.position.x = -0.26 + 0.38 * Math.sin(t * 1.9); }]],
+};
+
 /** Pasa un grupo hecho con materiales comunes al material de esta escena: una sola malla */
 function adopt(group, paint) {
   group.updateMatrixWorld(true); const inv = group.matrixWorld.clone().invert(), k = new Paint();
-  group.traverse((o) => { if (!o.isMesh || o.material.map) return; const m = o.material, g = o.geometry, M = inv.clone().multiply(o.matrixWorld), idx = g.index ? g.index.array : Array.from({ length: g.attributes.position.count }, (_, i) => i), lit = !!m.isMeshStandardMaterial; k.raw([m.color.getHex(), m.roughness ?? 1, (m.metalness ?? 0), lit ? 0 : 0.15], g.attributes.position.array, g.attributes.normal.array, idx, M); });
+  group.traverse((o) => { if (!o.isMesh || o.material.map) return; const m = o.material, g = o.geometry, M = inv.clone().multiply(o.matrixWorld), idx = g.index ? g.index.array : Array.from({ length: g.attributes.position.count }, (_, i) => i), lit = !!m.isMeshStandardMaterial, C = m.vertexColors && g.attributes.color, from = k.tint.length;
+    k.raw([m.color.getHex(), m.roughness ?? 1, (m.metalness ?? 0), lit ? 0 : 0.15, m.customProgramCacheKey() === 'tela' ? CLOTH : 0], g.attributes.position.array, g.attributes.normal.array, idx, M, C ? g.attributes.uv.array : null);
+    if (C) for (let i = 0; i < C.count; i++) { _c.setRGB(C.getX(i), C.getY(i), C.getZ(i)).convertLinearToSRGB(); k.tint[from + i * 4] = _c.r * 255; k.tint[from + i * 4 + 1] = _c.g * 255; k.tint[from + i * 4 + 2] = _c.b * 255; } });
   const mesh = new THREE.Mesh(geometry(k.done()), paint); mesh.frustumCulled = false; return mesh;
 }
 
@@ -486,11 +560,11 @@ export class Interior {
     this.seat = new THREE.Vector3(0, 1.25, 1.4); this.camera = new THREE.PerspectiveCamera(60, 1, 0.03, 200); this.cockpit = cockpit; this.time = 0; this.stats = { build: 0, parts: 0 };
     this.state = new Float32Array(256 * 4 * 4); this.stateTex = new THREE.DataTexture(this.state, 256, 4, THREE.RGBAFormat, THREE.FloatType); this.roomData = new Uint8Array(64 * 32 * 4); this.roomTex = new THREE.DataTexture(this.roomData, 64, 32); this.roomTex.needsUpdate = true;
     this.shadeTex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RedFormat); this.shadeTex.unpackAlignment = 1; this.shadeTex.needsUpdate = true;
-    const U = this.u = { uState: { value: this.stateTex }, uRooms: { value: this.roomTex }, uShade: { value: this.shadeTex }, uNoise: { value: NOISE() }, uShadeBox: { value: new THREE.Vector4(0, 0, 1, 1) }, uText: { value: atlas() }, uEye: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunK: { value: 0 }, uDim: { value: 1 }, uTime: { value: 0 }, uFocus: { value: 0 }, uPlain: { value: 0 }, uDynP: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uDynC: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) } };
+    const U = this.u = { uState: { value: this.stateTex }, uRooms: { value: this.roomTex }, uShade: { value: this.shadeTex }, uNoise: { value: grime() }, uShadeBox: { value: new THREE.Vector4(0, 0, 1, 1) }, uText: { value: atlas() }, uEye: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunK: { value: 0 }, uDim: { value: 1 }, uTime: { value: 0 }, uFocus: { value: 0 }, uPlain: { value: 0 }, uDynP: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uDynC: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) } };
     this.paint = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT, fragmentShader: FRAG }); this.clean = new THREE.ShaderMaterial({ uniforms: { ...U, uPlain: { value: 1 } }, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide }); // clean: lo que se mueve, sin manchas fijas al mundo
     this.shells = new Map(); this.machs = new Map(); this.pipes = new Map(); this.slots = new Map(); this.glows = []; this.key = ''; this.deck = null;
     this.glass = new THREE.Mesh(new THREE.BufferGeometry(), GLASS()); this.glass.frustumCulled = false; this.glass.renderOrder = 5; this.scene.add(this.glass);
-    this.rotor = null; const c = document.createElement('canvas'); c.width = 640; c.height = 480; this.plan = c; this.planTex = new THREE.CanvasTexture(c); this.planTex.colorSpace = THREE.SRGBColorSpace; this.planTex.anisotropy = 8; this.screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.6), SCREEN(this.planTex)); this.scene.add(this.screen); this.planT = 0;
+    this.puffs = new THREE.Mesh(new THREE.BufferGeometry(), PUFF()); this.puffs.frustumCulled = false; this.puffs.renderOrder = 6; this.puffs.visible = false; this.scene.add(this.puffs); this.extra = null; this.movers = []; this.knocks = []; this.sig = 0; this.nets = []; this.rotor = null; const c = document.createElement('canvas'); c.width = 1536; c.height = 864; this.page = new Page(c, () => { this.planTex.needsUpdate = true; }); this.planTex = new THREE.CanvasTexture(c); this.planTex.colorSpace = THREE.SRGBColorSpace; this.planTex.anisotropy = 8; this.screen = new THREE.Mesh(new THREE.PlaneGeometry(0.864, 0.486), SCREEN(this.planTex)); this.scene.add(this.screen); this.planT = 0;
     this.frame = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), FRAME()); this.frame.visible = false; this.frame.renderOrder = 8; this.frame.frustumCulled = false; this.scene.add(this.frame); this.focusKey = '';
     this.ghost = new THREE.Group(); this.ghost.visible = false; this.scene.add(this.ghost); this.ghostMat = HOLO(); this.floorMat = HOLO(); this.floorMat.uniforms.uFill.value = 0.34; this.volMat = FRAME({ depthTest: false }); this.volMat.uniforms.uAll.value = 1; this.volMat.uniforms.uFill.value = 0.07; this.ghostKey = '';
     this.mount(cockpit); this.cab.traverse((o) => { o.renderOrder = -901; }); this.hands = new Map(); this.hold = new THREE.Group(); this.top.add(this.hold); this.tool = undefined; this.swap = 0; this.step = 0; this.bob = 0; this.sit = 0; this.helm = { x: 0, y: 0, roll: 0, power: 0 }; this.shown = 0;
@@ -499,11 +573,17 @@ export class Interior {
   mount(c) {
     const cab = this.cab = new THREE.Group(); cab.position.copy(this.seat); this.scene.add(cab); if (!c) return; const f = c.first, swap = (g) => { const m = adopt(g, this.clean); g.clear(); g.add(m); return g; };
     cab.add(swap(c.base), ...c.levers.map(swap)); const bezel = adopt(c.panel, this.clean); for (const g of c.panel.children) { const s = g.children.find((o) => o.material.map); s.material = SCREEN(s.material.map); s.frustumCulled = false; g.clear(); g.add(s); } c.panel.add(bezel); cab.add(c.panel);
-    f.chair.position.set(0, 0, 0); swap(f.chair); swap(f.body); for (const a of f.arms) { swap(a.up); swap(a.fore); swap(a.hand); } cab.add(f); this.pilot = f;
+    f.chair.position.set(0, 0, 0); swap(f.chair); swap(f.body); for (const a of f.arms) { const m = adopt(a.skin, this.clean); f.remove(a.skin); a.skin = m; swap(a.hand); f.add(m); } f.last[0] = 9; cab.add(f); this.pilot = f;
   }
 
   // -------------------------------------------------------------- plano → geometría
+  /** Huella de llaves y averías, que cambian sin que cambie deck.version */
+  mark(deck) {
+    let h = 7; const eat = (v) => { if (typeof v === 'string') for (let i = 0; i < v.length; i++) h = Math.imul(h, 31) + v.charCodeAt(i) | 0; else h = Math.imul(h, 31) + (v | 0) + 5 | 0; };
+    if (deck.valves) for (const k of deck.valves.keys()) { eat(k); eat(deck.valves.get(k) ? 1 : 2); } if (deck.faults) for (const f of deck.faults) { eat(f.kind); eat(f.line); eat(f.x); eat(f.z); eat(f.item); } return h;
+  }
   setDeck(deck, fit = {}) {
+    this.sig = this.mark(deck); KINDS.forEach((l, i) => { this.nets[i] = deck.nets(l); });
     const k = `${deck.version}|${fit.motor}|${fit.tanque}|${fit.oxigeno}`; if (deck === this.deck && k === this.key) return; const t0 = performance.now(); this.deck = deck; this.key = k; this.fit = fit; let parts = 0;
     const rk = (r) => key(r.i, r.j), doors = new Map(), gates = new Set(), spots = new Set(deck.spots().map(({ i, j }) => key(i, j))), missing = (m) => FIT[m.kind] !== undefined && fit[FIT[m.kind]] !== undefined && !fit[FIT[m.kind]];
     for (const d of deck.doors()) { doors.set(`${rk(d.a)}|${d.dir}`, d.b); doors.set(`${rk(d.b)}|${d.dir + 2}`, d.a); const g = deck.gate(d.b, d.a); gates.add(`${key(d.x, d.z)}|${key(...g)}`).add(`${key(...g)}|${key(d.x, d.z)}`); }
@@ -530,12 +610,13 @@ export class Interior {
     const stubs = new Map(), sockets = new Map(), info = Object.fromEntries(KINDS.map((l) => [l, deck.nets(l)])), root = Object.fromEntries(KINDS.map((l) => [l, new Map()]));
     for (const m of deck.items) {
       const { tiles, ports } = deck.shape(m), own = new Set(tiles.map((t) => key(...t))), toward = (x, z) => DIRS.findIndex(([a, b]) => own.has(key(x + a, z + b))), list = []; sockets.set(m, list);
-      const join = (l, x, z, dir, g, io) => { const d = toward(x, z), t = `${l}|${key(x, z)}`, n = info[l].get(key(x, z)); if (d < 0) return; list.push([l, x, z, d, io]); if (n === undefined) return; if (!stubs.has(t)) stubs.set(t, []); if (!stubs.get(t).some((s) => s.d === d)) stubs.get(t).push({ d, g }); if (g < 0 && (dir === 'out' || !root[l].has(n))) root[l].set(n, key(x, z)); };
+      const join = (l, x, z, dir, g, io) => { const d = toward(x, z), t = `${l}|${key(x, z)}`, n = info[l].get(key(x, z)); if (d < 0) return; list.push([l, x, z, d, io]); if (n === undefined && !deck.lines[l].has(key(x, z))) return; if (!stubs.has(t)) stubs.set(t, []); if (!stubs.get(t).some((s) => s.d === d)) stubs.get(t).push({ d, g }); if (n !== undefined && g < 0 && (dir === 'out' || !root[l].has(n))) root[l].set(n, key(x, z)); };
       for (const p of ports) join(p.line, p.x, p.z, p.dir, p.dir === 'in' ? 1 : -1, p.dir);
       for (const [q, l] of (MACH[m.kind].touch || []).entries()) {
-        const [cx, cz] = [tiles.reduce((s, t) => s + t[0], 0) / tiles.length, tiles.reduce((s, t) => s + t[1], 0) / tiles.length], best = new Map(); for (const t of deck.around(m)) { const n = info[l].get(key(...t)), w = Math.hypot(t[0] - cx, t[1] - cz); if (n !== undefined && !(best.get(n)?.w <= w)) best.set(n, { t, w }); }
+        const [cx, cz] = [tiles.reduce((s, t) => s + t[0], 0) / tiles.length, tiles.reduce((s, t) => s + t[1], 0) / tiles.length], best = new Map(); let dead = null; for (const t of deck.around(m)) { const n = info[l].get(key(...t)), w = Math.hypot(t[0] - cx, t[1] - cz); if (n !== undefined && !(best.get(n)?.w <= w)) best.set(n, { t, w }); if (n === undefined && deck.lines[l].has(key(...t)) && !(dead?.w <= w)) dead = { t, w }; }
         const outs = (n) => deck.items.some((o) => deck.shape(o).ports.some((p) => p.line === l && p.dir === 'out' && info[l].get(key(p.x, p.z)) === n)); for (const [n, { t }] of best) join(l, ...t, '', l === 'cable' ? (MACH[m.kind].gen ? -1 : 1) : m.kind === 'o2' || outs(n) ? 1 : -1, '');
-        if (!best.size) { const M = MACH[m.kind], a = turn([q ? M.w - 1 : 0, M.d], m.r), [ox, oz] = offset(m.kind, m.x, m.z, m.r); join(l, a[0] + ox, a[1] + oz, '', 1, ''); }
+        if (dead && ![...best.values()].some((b) => b.w <= dead.w)) join(l, ...dead.t, '', l === 'cable' && MACH[m.kind].gen ? -1 : 1, ''); // la baldosa averiada sigue unida, sin flujo
+        else if (!best.size) { const M = MACH[m.kind], a = turn([q ? M.w - 1 : 0, M.d], m.r), [ox, oz] = offset(m.kind, m.x, m.z, m.r); join(l, a[0] + ox, a[1] + oz, '', 1, ''); }
       }
     }
     // Máquinas de cada sala
@@ -550,17 +631,18 @@ export class Interior {
     // Líneas: la distancia al origen de la red da el sentido de los pulsos
     const far = {}; for (const l of KINDS) {
       const D = far[l] = new Map(), M = deck.lines[l]; for (const [k, n] of info[l]) if (!root[l].has(n)) root[l].set(n, k);
-      for (const start of root[l].values()) { const go = [start]; D.set(start, 0); for (let i = 0; i < go.length; i++) { const [x, z] = at(go[i]); DIRS.forEach(([a, b], d) => { const u = key(x + a, z + b); if (M.get(go[i]) & 1 << d && M.has(u) && !D.has(u)) { D.set(u, D.get(go[i]) + 1); go.push(u); } }); } }
+      for (const start of root[l].values()) { const go = [start]; D.set(start, 0); for (let i = 0; i < go.length; i++) { const [x, z] = at(go[i]); DIRS.forEach(([a, b], d) => { const u = key(x + a, z + b); if (M.get(go[i]) & 1 << d && M.has(u) && !D.has(u) && info[l].get(u) === info[l].get(go[i])) { D.set(u, D.get(go[i]) + 1); go.push(u); } }); } }
+      for (const [k, bits] of M) if (info[l].get(k) === undefined) { const [x, z] = at(k); let d = 0; DIRS.forEach(([a, b], n) => { if (bits & 1 << n) d = Math.max(d, D.get(key(x + a, z + b)) || 0); }); D.set(k, d + 1); }
     }
     const lines = new Map(deck.rooms.map((r) => [rk(r), []])); for (const l of KINDS) for (const [k, bits] of deck.lines[l]) {
       const [x, z] = at(k), room = deck.roomAt(x, z); if (!room) continue; const D = far[l].get(k) || 0, arms = [];
       DIRS.forEach(([a, b], d) => { const u = key(x + a, z + b); if (!(bits & 1 << d) || !deck.lines[l].has(u)) return; arms.push({ d, len: 0.5, g: Math.sign((far[l].get(u) || 0) - D) || 1, wall: deck.roomAt(x + a, z + b) === room ? '' : gates.has(`${k}|${u}`) ? 'door' : 'wall' }); });
       for (const s of stubs.get(`${l}|${k}`) || []) if (!arms.some((a) => a.d === s.d)) arms.push({ d: s.d, g: s.g, len: 0.5 + INSET - LANE[l] * (DIRS[s.d][0] + DIRS[s.d][1]), wall: '' });
-      lines.get(rk(room)).push([l, x, z, arms, D, (info[l].get(k) || 0) % 256]);
+      lines.get(rk(room)).push([l, x, z, arms, D, info[l].has(k) && info[l].get(k) !== undefined ? info[l].get(k) % DEAD : DEAD]);
     }
     for (const r of deck.rooms) { const l = lines.get(rk(r)); put(this.pipes, rk(r), JSON.stringify(l), () => { if (!l.length) return []; const p = new Paint(); for (const t of l) tile(p, ...t); return [{ o: p.done() }]; }, S * r.i, S * r.j + 2); }
     for (const store of [this.shells, this.machs, this.pipes]) for (const [id, o] of store) if (!byRoom.has(id)) { this.scene.remove(o.mesh); o.mesh.geometry.dispose(); store.delete(id); }
-    this.roomTex.needsUpdate = true; this.glass.geometry.dispose(); this.glass.geometry = geometry(glass.done()); this.shadow(deck, missing); this.moving(deck, missing); this.planT = 0; this.ghostKey = this.focusKey = ' ';
+    this.roomTex.needsUpdate = true; this.glass.geometry.dispose(); this.glass.geometry = geometry(glass.done()); this.shadow(deck, missing); this.moving(deck, missing); this.trouble(deck); this.planT = 0; this.ghostKey = this.focusKey = ' ';
     this.stats = { build: performance.now() - t0, parts };
   }
   /** Sombra blanda bajo los equipos: un mapa de la cubierta a 5 puntos por metro */
@@ -581,6 +663,8 @@ export class Interior {
       if (m.kind === 'generador') this.spin.push({ id, m: new THREE.Matrix4().compose(new THREE.Vector3(...at(m, 0, 0.83, 0.64)), new THREE.Quaternion().setFromAxisAngle(Y, turns[m.r]), new THREE.Vector3(1, 1, 1)), a: m.x, v: 0 });
       if (m.kind === 'computadora') { this.screen.position.set(...at(m, 0, 1.52, -0.256)); this.screen.rotation.y = turns[m.r]; }
     }
+    for (const o of this.movers) this.scene.remove(o.g); this.movers = [];
+    for (const m of deck.items) if (WORKING[m.kind] && !missing(m)) { const id = String(m.id), g = new THREE.Group(), list = WORKING[m.kind].map(([draw, pos, move], i) => { const a = new THREE.Mesh(shared(`x:${m.kind}:${i}`, () => geometry(made(`x:${m.kind}:${i}`, draw))), this.clean); a.position.set(...pos); g.add(a); return [a, move]; }); g.position.set(...at(m, 0, 0, 0)); g.rotation.y = turns[m.r]; this.scene.add(g); this.movers.push({ g, id, list, t: m.x * 3 + m.z, x: g.position.x, z: g.position.z }); }
     for (const r of deck.rooms) if (r.type === 'soporte') for (const s of [-1, 1]) this.glows.push({ pos: [S * r.i + s * 2, 1.1, S * r.j + 2], color: [0.5, 0.2, 0.36], k: () => 0.8 });
     if (!this.rotor || this.rotor.instanceMatrix.count < this.spin.length) {
       if (this.rotor) { this.scene.remove(this.rotor); this.rotor.dispose(); } const o = made('rotor', (k) => { for (let i = 0; i < 9; i++) { const a = i / 9 * 2 * PI; k.b('steel', 0.24, 0.085, 0.012, Math.cos(a) * 0.18, Math.sin(a) * 0.18, 0, { rot: [0.6, 0, a] }); } k.cyl('orange', 0.065, 0.09, 0, 0, 0.02, { ax: 'z' }); });
@@ -588,24 +672,41 @@ export class Interior {
     }
     this.rotor.count = this.spin.length;
   }
+  /** Llaves de paso y averías */
+  trouble(deck) {
+    if (this.extra) { this.scene.remove(this.extra); this.extra.geometry.dispose(); this.extra = null; } for (const k of this.knocks) this.scene.remove(k.mesh); this.knocks = []; const list = [], from = [], how = [], pos = [], idx = [];
+    const axis = (l, x, z) => ((deck.lines[l]?.get(key(x, z)) || 0) & 5 ? 1 : 0), puff = (n, kind, p, dx = 0, dz = 0) => { for (let i = 0; i < n; i++) { const b = from.length / 3; for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { pos.push(u, v, 0); from.push(...p); how.push(i / n + 0.013 * i, kind, dx, dz); } idx.push(b, b + 1, b + 2, b, b + 2, b + 3); } };
+    if (deck.valves) for (const [k, open] of deck.valves) { const [l, t] = k.split('|'); if (!t || LANE[l] === undefined) continue; const [x, z] = at(t); list.push({ o: valve(l, !!open), r: axis(l, x, z), x: x + LANE[l], z: z + LANE[l] }); }
+    for (const f of deck.faults || []) {
+      if (f.kind === 'filtro') { const m = deck.items.find((o) => String(o.id) === String(f.item)); if (!m) continue; const { tiles } = deck.shape(m), n = tiles.length; puff(24, 2, [tiles.reduce((s, t) => s + t[0], 0) / n, (HEIGHT[m.kind] || 1.4) - 0.06, tiles.reduce((s, t) => s + t[1], 0) / n]); continue; }
+      if (LANE[f.line] === undefined || f.x === undefined) continue; const X = f.x + LANE[f.line], Z = f.z + LANE[f.line], r = axis(f.line, f.x, f.z), o = broken(f.kind, f.line), y = LINE_Y[f.line];
+      if (f.kind === 'atasco') { const mesh = new THREE.Mesh(shared(`a:${f.line}`, () => geometry(o)), this.clean); mesh.position.set(X, 0, Z); mesh.rotation.y = r * PI / 2; this.scene.add(mesh); this.knocks.push({ mesh, x: X, z: Z, s: f.x * 1.7 + f.z }); } else list.push({ o, r, x: X, z: Z });
+      if (f.kind === 'corte') puff(30, 0, [X, y + 0.03, Z], f.x + f.z * 0.37); else if (f.kind === 'fuga') puff(34, 1, [X, y + 0.04, Z], r ? 0.1 : 0.45, r ? 0.45 : 0.1);
+      this.glows.push({ pos: [X, y + 0.3, Z], color: f.kind === 'corte' ? [0.9, 0.7, 0.4] : [0.8, 0.07, 0.03], k: f.kind === 'corte' ? () => (Math.sin(this.time * 47) * Math.sin(this.time * 13.1) > 0.25 ? 1 : 0.05) : () => (0.5 + 0.5 * Math.sin((this.time % 3600) * 7)) ** 3 });
+    }
+    if (list.length) { this.extra = new THREE.Mesh(geometry(merge(list)), this.paint); this.extra.frustumCulled = false; this.extra.renderOrder = -1; this.scene.add(this.extra); }
+    const g = this.puffs.geometry; g.dispose(); this.puffs.visible = idx.length > 0; if (idx.length) { const n = this.puffs.geometry = new THREE.BufferGeometry(); n.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); n.setAttribute('from', new THREE.Float32BufferAttribute(from, 3)); n.setAttribute('how', new THREE.Float32BufferAttribute(how, 4)); n.setIndex(idx); }
+  }
   workOf(id) { return this.works?.get(id) || 0; }
 
   // -------------------------------------------------------------- cuadro a cuadro
   update(dt, s = {}) {
-    const deck = this.deck; if (!deck) return; dt = clamp(dt, 0, 0.1); this.time = s.time ?? this.time + dt; const k = 1 - Math.exp(-dt * 9), T = this.time % 3600; this.u.uTime.value = T; const W = this.works ||= new Map(), st = this.state;
+    const deck = this.deck; if (!deck) return; dt = clamp(dt, 0, 0.1); if (this.mark(deck) !== this.sig || KINDS.some((l, i) => deck.nets(l) !== this.nets[i])) { this.key = ''; this.setDeck(deck, this.fit); } this.time = s.time ?? this.time + dt; const k = 1 - Math.exp(-dt * 9), T = this.time % 3600; this.u.uTime.value = T; const W = this.works ||= new Map(), st = this.state;
     this.sit = approach(this.sit, s.seated ? 1 : 0, 1 - Math.exp(-dt * 6)); const h = s.helm || {}; for (const a in this.helm) this.helm[a] = approach(this.helm[a], clamp(h[a] || 0, -1, 1), k);
     for (const m of deck.items) { // luz de estado y nivel de trabajo
-      const id = String(m.id), o = this.slots.get(id) * 4, M = MACH[m.kind], gone = FIT[m.kind] && this.fit[FIT[m.kind]] !== undefined && !this.fit[FIT[m.kind]], own = s.work?.[m.id] ?? (m.kind === 'reactor' ? 0.25 + 0.75 * Math.max(0, h.power || 0) : 0), to = gone ? 0 : +own, w = approach(W.get(id) || 0, to, 1 - Math.exp(-dt * 2.5)); W.set(id, w);
+      const id = String(m.id), o = this.slots.get(id) * 4, M = MACH[m.kind], gone = FIT[m.kind] && this.fit[FIT[m.kind]] !== undefined && !this.fit[FIT[m.kind]], own = s.work?.[m.id] ?? (m.kind === 'reactor' ? 0.25 + 0.75 * Math.max(0, h.power || 0) : 0), to = gone ? 0 : m.kind === 'bateria' ? clamp((m.kwh ?? 0) / 120, 0, 1) : +own, w = approach(W.get(id) || 0, to, 1 - Math.exp(-dt * 2.5)); W.set(id, w);
       const c = gone ? NEED.ghost : s.warn?.[m.id] ? NEED.bad : to > 0.01 || (M.fixed && m.kind !== 'reactor') ? NEED.ok : m.kind === 'reactor' ? NEED.ok : m.mode && m.mode !== 'off' ? NEED.wait : NEED.off, blink = c === NEED.bad ? 0.45 + 0.55 * (Math.sin(T * 6) > -0.2) : c === NEED.wait ? 0.7 + 0.3 * Math.sin(T * 2.5) : 1; for (let i = 0; i < 3; i++) st[o + i] = c[i] * blink; st[o + 3] = w;
     }
-    KINDS.forEach((l, r) => { for (let n = 0, N = Math.min(256, s.flow?.[l]?.length || 0), o = 256 * 4 * (r + 1) + 3; n < 256; n++, o += 4) st[o] = approach(st[o], n < N && s.flow[l][n] ? 1 : 0, k); }); this.stateTex.needsUpdate = true;
+    KINDS.forEach((l, r) => { for (let n = 0, N = Math.min(DEAD, s.flow?.[l]?.length || 0), o = 256 * 4 * (r + 1) + 3; n < 256; n++, o += 4) st[o] = approach(st[o], n < N && s.flow[l][n] ? 1 : 0, k); }); this.stateTex.needsUpdate = true;
     this.spin.forEach((p, i) => { p.v = approach(p.v, this.workOf(p.id), 1 - Math.exp(-dt * 1.2)); p.a = (p.a + p.v * 26 * dt) % (2 * PI); this.rotor.setMatrixAt(i, _m.makeRotationZ(p.a).premultiply(p.m)); }); if (this.spin.length) this.rotor.instanceMatrix.needsUpdate = true;
+    for (const o of this.movers) { o.t += this.workOf(o.id) * dt; for (const [m, move] of o.list) move(m, o.t); } this.puffs.material.uniforms.uTime.value = T % 600;
+    for (const o of this.knocks) { const p = (T * 1.9 + o.s) % 1, q = p < 0.3 ? Math.exp(-p * 16) * Math.sin(p * 95) : 0; o.mesh.position.set(o.x + q * 0.012, Math.abs(q) * 0.014, o.z + q * 0.009); }
     if (this.pilot) { // con el piloto de pie, la butaca corre hacia el tablero y deja el paso
-      const g = this.pilot, on = this.sit > 0.5; g.body.visible = on; for (const a of g.arms) a.up.visible = a.fore.visible = a.hand.visible = on; g.chair.position.z = -0.36 * (1 - this.sit);
+      const g = this.pilot, on = this.sit > 0.5; g.body.visible = on; for (const a of g.arms) a.skin.visible = a.hand.visible = on; g.chair.position.z = -0.36 * (1 - this.sit);
       this.cockpit.levers.forEach((l, i) => { const q = grip(this.helm, i, _g); l.position.copy(q.pos); l.quaternion.copy(q.quat); }); if (on) { g.pose(this.helm); g.body.rotation.z = -this.helm.roll * 0.02; }
       this.shown -= dt; if (this.shown <= 0 && s.screens && this.cabin !== false) { this.shown = 0.2; this.cockpit.draw(s.screens); }
     }
-    this.u.uDim.value = 1 - 0.5 * this.sit; this.carry(dt, s); this.planT -= dt; if (this.planT <= 0 && this.cabin !== false) { this.planT = 0.5; this.drawPlan(); }
+    this.u.uDim.value = 1 - 0.5 * this.sit; this.carry(dt, s); this.planT -= dt; if (this.planT <= 0 && this.cabin !== false) { this.planT = 1; if (s.page) this.page.show(s.page()); }
     for (const m of [this.frame.material, this.ghostMat, this.floorMat, this.volMat]) m.uniforms.uTime.value = T;
   }
   /** Manos y herramienta, con vaivén al caminar; al cambiar bajan y suben con la nueva */
@@ -613,19 +714,6 @@ export class Interior {
     const want = s.tool ? (TOOLS.includes(s.tool) ? s.tool : 'plano') : null, walk = clamp(s.walk || 0, 0, 1); this.bob = approach(this.bob, walk, 1 - Math.exp(-dt * 8)); this.step += dt * (4 + 5 * walk) * (walk > 0.02 ? 1 : 0);
     if (want !== this.tool) { this.swap = Math.min(1, this.swap + dt * 6); if (this.swap >= 1 || this.tool === undefined) { this.tool = want; if (!this.hands.has(want)) { const g = buildHands(want), m = adopt(g, this.clean); g.traverse((o) => o.geometry?.dispose()); this.hands.set(want, m); } this.hold.clear(); this.hold.add(this.hands.get(want)); } } else this.swap = Math.max(0, this.swap - dt * 5);
     this.sway = [Math.sin(this.step) * 0.011 * this.bob + Math.sin(this.time * 0.9) * 0.002, -Math.abs(Math.cos(this.step)) * 0.014 * this.bob - this.swap * 0.3 - this.sit * 0.4 + Math.sin(this.time * 1.3) * 0.002, Math.sin(this.step * 0.5) * 0.004 * this.bob];
-  }
-  drawPlan() {
-    const c = this.plan, x = c.getContext('2d'), d = this.deck, b = d.box, W = c.width, H = c.height, ink = '#ffc479', dim = '#8d7a5e'; x.fillStyle = '#0a0c0f'; x.fillRect(0, 0, W, H); x.textBaseline = 'alphabetic';
-    x.fillStyle = ink; x.font = `600 30px ${FONT}`; x.textAlign = 'left'; x.fillText('Plano de la nave', 24, 44); x.fillStyle = dim; x.font = `22px ${FONT}`; x.textAlign = 'right'; x.fillText(`${d.rooms.length} salas`, W - 24, 42); x.strokeStyle = '#3a3226'; x.beginPath(); x.moveTo(24, 60); x.lineTo(W - 24, 60); x.stroke();
-    const lx = b.z1 - b.z0, lz = b.x1 - b.x0, f = Math.min((W - 60) / lx, (H - 130) / lz), X = (z) => W / 2 + (z - (b.z0 + b.z1) / 2) * f, Z = (q) => 72 + (H - 130) / 2 - (q - (b.x0 + b.x1) / 2) * f, hex = (n) => `#${n.toString(16).padStart(6, '0')}`; // proa a la izquierda
-    const rect = (x0, z0, x1, z1) => [X(z0), Z(x1), (z1 - z0) * f, (x1 - x0) * f];
-    for (const r of d.rooms) { const q = rect(5 * r.i - 2.4, 5 * r.j - 0.4, 5 * r.i + 2.4, 5 * r.j + 4.4); x.globalAlpha = 0.26; x.fillStyle = hex(LOOK[r.type][0]); x.fillRect(...q); x.globalAlpha = 1; x.strokeStyle = hex(LOOK[r.type][0]); x.lineWidth = 3; x.strokeRect(...q); }
-    x.setLineDash([5, 5]); x.lineWidth = 1.5; x.strokeStyle = '#57708a'; for (const { i, j } of d.spots()) x.strokeRect(...rect(5 * i - 2.2, 5 * j - 0.2, 5 * i + 2.2, 5 * j + 4.2)); x.setLineDash([]);
-    x.fillStyle = '#0a0c0f'; for (const o of d.doors()) x.fillRect(...(o.dir ? rect(o.x - 0.7, o.z + 0.3, o.x + 0.7, o.z + 0.7) : rect(o.x + 0.3, o.z - 0.7, o.x + 0.7, o.z + 0.7)));
-    for (const l of KINDS) { x.strokeStyle = hex(LINE_C[l]); x.lineWidth = Math.max(1.5, f * 0.1); x.beginPath(); for (const [k, v] of d.lines[l]) { const [a, e] = at(k), o = LANE[l]; for (let n = 0; n < 2; n++) if (v & 1 << n) { x.moveTo(X(e + o), Z(a + o)); x.lineTo(X(e + o + DIRS[n][1]), Z(a + o + DIRS[n][0])); } } x.stroke(); }
-    for (const m of d.items) { const { tiles } = d.shape(m), xs = tiles.map((t) => t[0]), zs = tiles.map((t) => t[1]), o = this.slots.get(String(m.id)) * 4, fixed = MACH[m.kind].fixed; x.fillStyle = fixed ? '#6f6656' : `rgb(${[0, 1, 2].map((i) => Math.round(255 * Math.min(1, this.state[o + i] ** 0.5))).join()})`; x.fillRect(...rect(Math.min(...xs) - 0.38, Math.min(...zs) - 0.38, Math.max(...xs) + 0.38, Math.max(...zs) + 0.38)); }
-    if (this.eye) { x.fillStyle = '#fff'; x.beginPath(); x.arc(X(this.eye.z), Z(this.eye.x), 6, 0, 7); x.fill(); }
-    x.font = `20px ${FONT}`; x.textAlign = 'left'; let u = 24; for (const l of KINDS) { x.fillStyle = hex(LINE_C[l]); x.fillRect(u, H - 32, 24, 6); x.fillStyle = dim; x.fillText(MACH[l]?.name || { cable: 'Cable', cano: 'Caño', tubo: 'Tubo' }[l], u + 32, H - 22); u += 110; } x.textAlign = 'right'; x.fillText('Usar: ampliar y conectar', W - 24, H - 22); this.planTex.needsUpdate = true;
   }
 
   // -------------------------------------------------------------- vista previa y realce
@@ -643,7 +731,7 @@ export class Interior {
   }
   focus(f) {
     const item = f?.item && typeof f.item !== 'object' ? this.deck?.get(f.item) : f?.item, k = item ? `m${item.id}` : f?.tile ? `t${f.tile}` : f?.wall ? `w${f.wall.i},${f.wall.j},${f.wall.room.i},${f.wall.room.j}` : ''; if (k === this.focusKey) return; this.focusKey = k; const m = this.frame, b = m.scale; m.visible = !!k; this.u.uFocus.value = item ? this.slots.get(String(item.id)) || 0 : 0;
-    if (item) { const { tiles } = shape(item.kind, item.x, item.z, item.r), xs = tiles.map((t) => t[0]), zs = tiles.map((t) => t[1]), h = HEIGHT[item.kind] + 0.06; b.set(Math.max(...xs) - Math.min(...xs) + 0.96, h, Math.max(...zs) - Math.min(...zs) + 0.96); m.position.set((Math.max(...xs) + Math.min(...xs)) / 2, h / 2 + 0.005, (Math.max(...zs) + Math.min(...zs)) / 2); }
+    if (item) { const { tiles } = shape(item.kind, item.x, item.z, item.r), xs = tiles.map((t) => t[0]), zs = tiles.map((t) => t[1]), h = (HEIGHT[item.kind] || 1.4) + 0.06; b.set(Math.max(...xs) - Math.min(...xs) + 0.96, h, Math.max(...zs) - Math.min(...zs) + 0.96); m.position.set((Math.max(...xs) + Math.min(...xs)) / 2, h / 2 + 0.005, (Math.max(...zs) + Math.min(...zs)) / 2); }
     else if (f?.tile) { b.set(0.98, f.line === 'tubo' ? 0.36 : 0.2, 0.98); m.position.set(f.tile[0], b.y / 2 + 0.005, f.tile[1]); }
     else if (f?.wall) { const { i, j, room } = f.wall, a = i - room.i, c = j - room.j; b.set(a ? 0.2 : 1.56, 2.12, a ? 1.56 : 0.2); m.position.set(S * room.i + a * 2.38, 1.07, S * room.j + 2 + c * 2.38); }
     m.material.uniforms.uSize.value.copy(b); m.material.uniforms.uFill.value = f?.wall ? 0.06 : f?.tile ? 0.1 : 0.015;
@@ -662,11 +750,12 @@ export class Interior {
     const see = this.seen(eye); // de adelante hacia atrás, y las paredes al final: lo tapado no se pinta
     [this.machs, this.pipes, this.shells].forEach((store, n) => { for (const [id, o] of store) { const m = o.mesh, c = m.geometry.boundingSphere.center; m.visible = !see || see.has(id); m.renderOrder = -900 + Math.round(Math.hypot(c.x - eye.x, c.z - eye.z)) * 3 + n; } });
     this.cabin = this.cab.visible = this.screen.visible = !see || see.has('0,0'); if (this.cockpit) this.cockpit.panel.scale.setScalar(approach(1, Math.min(1, Math.tan(c.fov * PI / 360) * c.aspect * 0.86 * 0.96 / 0.6), this.sit)); // en ventana angosta, las tres pantallas entran igual
-    const U = this.u; U.uEye.value.copy(eye); U.uSun.value.copy(sunDir).normalize(); U.uSunK.value = light; const near = this.glows.map((g) => ({ g, d: Math.hypot(g.pos[0] - eye.x, g.pos[2] - eye.z) })).filter((o) => o.d < 22).sort((a, b) => a.d - b.d);
-    for (let i = 0; i < 4; i++) { const o = near[i]?.g; U.uDynP.value[i].set(...(o ? o.pos : [0, 0, 0]), o ? 1 : 0); if (o) U.uDynC.value[i].set(...o.color).multiplyScalar(o.k()); }
+    const U = this.u; U.uEye.value.copy(eye); U.uSun.value.copy(sunDir).normalize(); U.uSunK.value = light; const D = this.nearD ||= new Float64Array(4), G = this.nearG ||= [null, null, null, null]; D.fill(22); G.fill(null);
+    for (const g of this.glows) { const d = Math.hypot(g.pos[0] - eye.x, g.pos[2] - eye.z); let i = 3; if (d >= D[3]) continue; while (i > 0 && D[i - 1] > d) { D[i] = D[i - 1]; G[i] = G[i - 1]; i--; } D[i] = d; G[i] = g; } // las cuatro más cercanas
+    for (let i = 0; i < 4; i++) { const o = G[i], p = U.uDynP.value[i]; if (o) { p.set(o.pos[0], o.pos[1], o.pos[2], 1); U.uDynC.value[i].set(o.color[0], o.color[1], o.color[2]).multiplyScalar(o.k()); } else p.w = 0; }
     const auto = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth(); renderer.render(this.scene, c); let calls = renderer.info.render.calls;
     if (this.sit < 0.6 && this.sway) { const [x, y, z] = this.sway; this.hold.position.set(x, y, z).applyQuaternion(quat).add(eye); this.hold.quaternion.copy(quat); renderer.clearDepth(); renderer.render(this.top, c); calls += renderer.info.render.calls; } this.stats.calls = calls; renderer.autoClear = auto;
   }
-  dispose() { for (const s of [this.scene, this.top]) s.traverse((o) => o.geometry?.dispose()); this.paint.dispose(); this.clean.dispose(); for (const t of [this.stateTex, this.roomTex, this.shadeTex, this.planTex, this.u.uNoise.value]) t.dispose(); }
+  dispose() { for (const s of [this.scene, this.top]) s.traverse((o) => o.geometry?.dispose()); this.paint.dispose(); this.clean.dispose(); this.puffs.material.dispose(); for (const t of [this.stateTex, this.roomTex, this.shadeTex, this.planTex]) t.dispose(); }
 }
 const _g = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };

@@ -44,11 +44,13 @@ velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km.
 
 ### Sondas y recursos (`src/fleet.js`, `src/resources.js`)
 
-- Cada mundo tiene recursos según su suelo y su atmósfera. Están en su ficha, con para qué sirve cada uno.
+- Cada mundo tiene recursos según su suelo y su atmósfera, pero hay que descubrirlos: el **escáner** lo barre desde la órbita en unos dos
+  minutos y marca las vetas en el mapa y sobre el planeta. Sin escanear se ve solo el planeta. La sonda baja en la veta elegida, y las vetas se agotan.
 - Hay tres modelos de sonda: Chingolo, Benteveo y Carancho. Los tiempos de bajar, entrar, subir y encontrarse con la nave salen de la
   gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 horas de a bordo, de 4 a 8 minutos de juego. A veces la sonda consulta qué hacer.
 - Se las puede seguir con la cámara desde que se sueltan hasta que se acoplan, y mandarles órdenes: volver ya, cancelar, juntar otra cosa
   o soltar parte de la carga para hacer lugar.
+- **Módulos** intercambiables en el hangar: taladro pesado, bodega extra, escudo térmico y brazo mecánico. Las brocas se gastan.
 - Los recursos pagan salas, máquinas, mejoras y sondas nuevas. Vender todavía no existe.
 
 ### La nave por dentro (`src/deck.js`, `src/walker.js`, `src/astro.js`, `src/interior.js`)
@@ -57,10 +59,15 @@ La nave es un plano de salas de 5 × 5 m sobre una grilla. De ese plano salen el
 lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del asiento sos el astronauta y la nave sigue su viaje.
 
 - **Líneas**: el cable lleva energía desde un reactor o generador (120 kW como máximo), el tubo lleva sólidos desde la boca de carga y el
-  caño lleva un solo gas. Se tienden con un clic al principio y otro al final. Una máquina sin conectar no trabaja.
-- **Máquinas**: generador, electrolizador, fundidora, reactor Sabatier y cargador de sondas. Apagadas, prendidas o automáticas.
+  caño lleva un solo gas. Se tienden con un clic al principio y otro al final. Una máquina sin conectar no trabaja. Las llaves de paso cortan una línea.
+- **Producción** (`src/works.js`): la fundidora refina hematita, ilmenita, sílice, sulfatos o regolito, cada uno con su producto; el taller hace placas,
+  circuitos y bobinas; la impresora, brocas, filtros y sellos. También hay electrolizador, reactor Sabatier, cargador, generador y batería.
+- **Combustible**: el separador saca deuterio del hielo y lo manda al tanque; si no hay camino hasta la válvula, a la bodega. Con helio-3 rinde más.
+- **Calor**: las máquinas calientan la nave, que solo se enfría radiando (ley de Stefan-Boltzmann). Desde 45 °C trabajan menos. Los radiadores van en el techo de cada sala.
+- **Equilibrio** (`src/craft.js`): si el centro de masa no queda en línea con los motores, se pierde empuje o la proa se va sola. El plano muestra ambos puntos.
+- **Averías** (`src/faults.js`): cables quemados, fugas, tubos atascados y filtros tapados. Se arreglan caminando hasta ahí, mejor con repuestos.
 - **Ampliar**: desde una pared exterior o desde la computadora: sala de máquinas, bodega, motor, tanque, hangar o soporte vital.
-- **Computadora** (`src/computer.js`): plano, máquinas, bodega, sondas, puesto de Marte y mapa.
+- **Computadora** (`src/computer.js`): resumen con avisos, plano, tablero de producción, bodega, planeta y sondas, puesto de Marte y mapa.
 
 ## Cómo funciona la escala
 
@@ -82,19 +89,23 @@ lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del as
 | `tools/build_relief.py` | Descarga y conversión de mapas de altura |
 | `src/main.js` | Bucle, modos, selección, entrada |
 | `src/menu.js`, `src/prefs.js` | Menú, preferencias y partida guardada (en el navegador) |
-| `src/intro.js` | Despegue cinematográfico desde la Luna |
+| `src/intro.js` | Despegue cinematográfico desde la Luna, por encima de las montañas del recorrido |
+| `src/post.js`, `src/grime.js`, `src/sculpt.js` | Brillo de las luces, desgaste procedural y formas suaves de los modelos |
+| `src/page.js` | El monitor de la nave dibuja la misma página que abre la computadora |
+| `src/mouse.js` | Filtro de saltos falsos del mouse y captura sin aceleración |
 | `src/rules.js`, `src/flight.js`, `src/orbit.js` | Dónde se puede bajar, física del vuelo y órbitas |
 | `src/craft.js` | Motor, combustible, oxígeno y bodega, según las salas |
 | `src/deck.js` | Plano de la nave: salas, máquinas y líneas |
 | `src/walker.js`, `src/astro.js` | Caminar, mirar, usar y construir; armado inicial |
 | `src/interior.js` | Modelo del interior en primera persona |
-| `src/computer.js` | Computadora de a bordo y panel de cada máquina |
+| `src/computer.js`, `src/plano.js` | Computadora de a bordo, plano de la nave con sus vistas y panel de cada máquina |
 | `src/keys.js` | Controles reasignables |
 | `src/outpost.js`, `src/outpostView.js` | Puesto automático de Marte: producción y modelos |
 | `src/insertion.js` | Ponerse en órbita a mano |
-| `src/resources.js` | Recursos de cada mundo y lugares de extracción |
+| `src/resources.js` | Recursos de cada mundo, vetas y escáner |
 | `src/fleet.js`, `src/droneView.js` | Sondas: tiempos, viajes, consultas y modelo |
 | `src/works.js` | Producción de las máquinas de la nave y mejoras |
+| `src/faults.js` | Averías y arreglos |
 | `src/surface.js`, `src/gravity.js` | Aterrizar, despegar, posarse y girar con el mundo |
 | `src/relief.js`, `src/terrain.js`, `src/terrain.worker.js` | Alturas, malla y aspecto del suelo |
 | `src/geography.js`, `src/worlds.js` | Continentes, erosión, cráteres y carácter de cada mundo |
@@ -127,7 +138,7 @@ mismos para cada estrella); en todos los mundos, el detalle del suelo más fino 
 detallada de la Vía Láctea (modelo con barra y brazos según Reid et al. 2019); forma y colores
 de las nebulosas; estrellas de los cúmulos a más de 700 años luz.
 
-**Provisorio:** el motor, los consumos, los caudales de las máquinas, los costos y la riqueza de los recursos (tres niveles, según la composición conocida). La computadora de vuelo compensa la gravedad y no gasta combustible en hacerlo.
+**Provisorio:** el motor, los consumos, los caudales de las máquinas, los costos y la riqueza de los recursos (tres niveles, según la composición conocida). Las vetas, su tamaño y la cantidad de deuterio que da el hielo son del juego: el hielo real tiene unos 150 g por tonelada. La computadora de vuelo compensa la gravedad y no gasta combustible en hacerlo.
 
 **Límites conocidos:** 10.225 estrellas de HYG no tienen distancia confiable y se omiten. Las órbitas no incluyen
 perturbaciones: la Luna se desvía unos 6° al cabo de un año. Las estrellas simuladas del resto de la galaxia aún no se pueden visitar.

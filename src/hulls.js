@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Deck } from './deck.js';
 import { buildPilot } from './pilot.js';
+import { grime } from './grime.js';
 
 /**
  * Planos de salida: cada id es un plano de Deck. length: largo de ese plano sin ampliar (el real, con las salas que se sumen, está en model.spec)
@@ -17,26 +18,42 @@ export const HULLS = [
     text: 'Dieciocho salas, tres motores y tres hangares. Lenta al girar, la que más carga lleva.', compare: 'Más larga que un transbordador espacial (37 m)' },
 ];
 
-/** Placas del casco: tono variable y juntas finas, calculadas desde la posición en el modelo */
-export function plated(params, size) {
+/**
+ * Chapa del casco con uso: placas de tono y brillo variable, juntas con remaches, chorreado, polvo, rayones y pintura saltada, todo desde la posición en el modelo.
+ * size: placa en metros (0: sin placas) · soot: {value: [z donde empieza el hollín de los motores, cuánto tarda en taparlo]}, compartido
+ */
+export function plated(params, size, soot = CLEAN) {
   const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...params });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uPanel = { value: size };
+    s.uniforms.uPanel = { value: size }; s.uniforms.uGrime = { value: grime() }; s.uniforms.uSoot = soot;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position; vObjN = normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vObj; varying vec3 vObjN; uniform float uPanel;
-      float hh(vec3 p) { return fract(sin(dot(p, vec3(12.99, 78.23, 37.72))) * 43758.55); }`)
+      varying vec3 vObj; varying vec3 vObjN; uniform float uPanel; uniform sampler2D uGrime; uniform vec2 uSoot; float wRough, wMetal, wH;
+      float hh(vec3 p) { return fract(sin(dot(p, vec3(12.99, 78.23, 37.72))) * 43758.55); }
+      vec4 tri(vec3 q, vec3 w) { vec3 a = dFdx(q), b = dFdy(q); // las caras planas, que son casi todas, leen una sola vez
+    if (w.x > 0.96) return textureGrad(uGrime, q.zy, a.zy, b.zy); if (w.y > 0.96) return textureGrad(uGrime, q.xz, a.xz, b.xz); if (w.z > 0.96) return textureGrad(uGrime, q.xy, a.xy, b.xy);
+    return textureGrad(uGrime, q.zy, a.zy, b.zy) * w.x + textureGrad(uGrime, q.xz, a.xz, b.xz) * w.y + textureGrad(uGrime, q.xy, a.xy, b.xy) * w.z; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-      { vec3 an = abs(vObjN); vec2 p = an.x > an.y && an.x > an.z ? vObj.zy : an.y > an.z ? vObj.zx : vObj.xy;
-        p /= uPanel * vec2(1.6, 1.0); p.x += 0.5 * mod(floor(p.y), 2.0);
-        vec2 c = floor(p), f = fract(p), w = fwidth(p) * 0.9 + 0.01;
-        vec2 e = smoothstep(vec2(0.0), w, f) * smoothstep(vec2(0.0), w, 1.0 - f);
-        float fade = smoothstep(0.7, 0.15, max(fwidth(p.x), fwidth(p.y)));
-        diffuseColor.rgb *= mix(1.0, (0.9 + 0.1 * hh(c.xyx)) * mix(0.68, 1.0, e.x * e.y), fade); }`);
+      { vec3 an = abs(vObjN), w3 = an * an; w3 *= w3; w3 /= max(w3.x + w3.y + w3.z, 1e-4); float px = length(fwidth(vObj)), near = smoothstep(0.03, 0.004, px), seam = 0.0, tone = 1.0, own = 0.5;
+        if (uPanel > 0.0) { vec2 p = an.x > an.y && an.x > an.z ? vObj.zy : an.y > an.z ? vObj.zx : vObj.xy;
+          p /= uPanel * vec2(1.6, 1.0); p.x += 0.5 * mod(floor(p.y), 2.0);
+          vec2 c = floor(p), f = fract(p), w = fwidth(p) * 0.9 + 0.01, e = smoothstep(vec2(0.0), w, f) * smoothstep(vec2(0.0), w, 1.0 - f);
+          float fade = smoothstep(0.7, 0.15, max(fwidth(p.x), fwidth(p.y))); own = hh(c.xyx); seam = (1.0 - e.x * e.y) * fade; tone = mix(1.0, 0.84 + 0.16 * own, fade);
+          vec2 q = (0.5 - abs(f - 0.5)) * uPanel * vec2(1.6, 1.0), g = vec2(min(q.x, q.y), q.x < q.y ? p.y * uPanel : p.x * uPanel * 1.6); // remaches a 4 cm del borde, cada 12
+          float r = length(vec2(g.x - 0.04, (fract(g.y / 0.12) - 0.5) * 0.12)); seam = max(seam, 0.6 * smoothstep(0.011, 0.007, r) * near); wH = -0.004 * seam; }
+        vec4 A = tri(vObj * 0.11, w3), B = tri(vObj * 0.53 + 0.37, w3), F = tri(vObj * 2.9 + 0.71, w3); float g = A.r * 0.5 + B.r * 0.5, side = smoothstep(0.75, 0.3, an.y);
+        float drip = side * smoothstep(0.5, 0.78, texture2D(uGrime, vec2((an.x > an.z ? vObj.z : vObj.x) * 0.47, vObj.y * 0.045)).r) * smoothstep(0.3, 0.75, A.a + 0.3 * B.r), dust = smoothstep(0.15, -1.6, vObj.y) * smoothstep(0.3, 0.7, g + 0.15 * F.r);
+        float soot = smoothstep(uSoot.x, uSoot.x + uSoot.y, vObj.z + (g - 0.5) * 3.0), scr = B.b * smoothstep(0.4, 0.65, A.g + 0.4 * (A.r - 0.3)) * near, chip = near * smoothstep(0.55, 0.75, B.a * 0.45 + F.r * 0.4 + seam * 0.35 - 0.06) * step(metalness, 0.3);
+        diffuseColor.rgb *= tone * (1.0 - 0.36 * seam) * (0.74 + 0.42 * g + 0.08 * (F.g - 0.5)); diffuseColor.rgb *= 1.0 - 0.34 * drip; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.17, 0.14), 0.42 * dust); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.028, 0.026, 0.026), 0.72 * soot * (0.6 + 0.4 * B.r));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.31, 0.33), clamp(chip * 0.55 + scr * 0.3, 0.0, 0.7)); wRough = (g - 0.5) * 0.4 + (own - 0.5) * 0.14 + 0.2 * dust + 0.15 * soot - 0.15 * scr; wMetal = 0.5 * chip; wH += (B.r * 0.004 + F.g * 0.0006) * near; }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(roughness + wRough, 0.12, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = min(1.0, metalness + wMetal);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      { vec3 a = dFdx(-vViewPosition), b = dFdy(-vViewPosition); float k = length(a) / max(length(dFdx(vObj)), 1e-9); a /= k; b /= k; vec3 r1 = cross(b, normal), r2 = cross(normal, a); float det = dot(a, r1); normal = normalize(abs(det) * normal - sign(det) * (dFdx(wH) * r1 + dFdy(wH) * r2)); }`);
   };
   return m;
 }
+const CLEAN = { value: new THREE.Vector2(1e6, 1) };
 
 const plumeMaterial = () => new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uPower: { value: 0 }, uTime: { value: 0 } },
@@ -63,7 +80,7 @@ export class Kit {
   constructor() { this.parts = {}; }
   add(mat, geo, pos = [0, 0, 0], rot = [0, 0, 0], scale = [1, 1, 1]) {
     const g = geo.index ? geo.toNonIndexed() : geo;
-    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k) && !(k === 'color' && mat === 'skin')) g.deleteAttribute(k);
     g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...scale)));
     if (scale[0] * scale[1] * scale[2] < 0) throw new Error('escala negativa');
     (this.parts[mat] ||= []).push(g);
@@ -155,9 +172,9 @@ const wing = (pts, t, n = 2) => { // contorno en planta (x, z), con espesor
 };
 const flip = (pts) => pts.map(([x, z]) => [-x, z]);
 /** Radiador en planta (x, z) con caños y nervios, girado `tilt` alrededor de Z y corrido a (X, Y) */
-function radiator(k, pts, t, tilt, r, X = 0, Y = 0) {
+function radiator(k, pts, t, tilt, r, X = 0, Y = 0, mat = 'radiator') {
   const c = Math.cos(tilt), s = Math.sin(tilt), at = ([x, z], y = 0) => [X + x * c - y * s, Y + x * s + y * c, z];
-  k.add('radiator', wing(pts, t, 1), [X + t / 2 * s, Y - t / 2 * c, 0], [0, 0, tilt]);
+  k.add(mat, wing(pts, t, 1), [X + t / 2 * s, Y - t / 2 * c, 0], [0, 0, tilt]);
   pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; k.bar('metal', at(p), at(q), r, 6); k.add('metal', new THREE.SphereGeometry(r, 6, 5), at(p)); });
   const [a, b, d, e] = pts; // caños colectores entre la raíz y la punta
   for (const f of [0.25, 0.5, 0.75]) for (const v of [-1, 1]) k.bar('metal', at([a[0] + (e[0] - a[0]) * f, a[1] + (e[1] - a[1]) * f], v * t), at([b[0] + (d[0] - b[0]) * f, b[1] + (d[1] - b[1]) * f], v * t), r * 0.45, 4);
@@ -354,6 +371,16 @@ const BUILD = {
   },
 };
 
+/** Radiadores de sala (room.rad: 0, 1 o 2): alas paradas en el borde del techo, apenas abiertas; no salen de su módulo ni tocan lo que hay arriba */
+function coolers(k, f) {
+  const n = Math.min(2, f.r.rad | 0), cab = f.r.type === 'cabina', [a, b] = cab ? [2.35, 4.1] : [0.3, 3.85], first = f.R || !f.L ? 1 : -1;
+  for (const s of [first, -first].slice(0, n)) {
+    const X = f.x + s * 1.93, Y = TOP + 0.42, t = Math.PI / 2 - s * 0.17, c = Math.cos(t), S = Math.sin(t), A = f.z + a, B = f.z + b, H = 1.95; radiator(k, [[0, A], [H, A + 0.16], [H, B - 0.16], [0, B]], 0.05, t, 0.034, X, Y, 'cooler');
+    for (let i = 1; i < 7; i++) { const z = A + (B - A) * i / 7; k.bar('metal', [X + c * 0.05, Y + S * 0.05, z], [X + c * (H - 0.05), Y + S * (H - 0.05), z], 0.02, 5); }
+    for (const z of [A + 0.35, B - 0.35]) k.box('dark', 0.24, 0.12, 0.3, X, TOP + 0.05, z).bar('metal', [X, TOP + 0.05, z], [X, Y, z], 0.045, 8).add('accent', cyl(0.075, 0.075, 0.2, 14), [X, Y, z], [Math.PI / 2, 0, 0]); k.bar('metal', [X, Y - 0.12, A + 0.35], [X, Y - 0.12, B - 0.35], 0.032, 8);
+  }
+}
+
 /** Caños por el techo: corren por el borde de cada columna y cruzan de costado donde hay salas pegadas */
 function pipes(k, deck) {
   const bracket = (x, z) => k.box('dark', 0.5, 0.12, 0.12, x, TOP + 0.05, z), Y = TOP + 0.14;
@@ -398,7 +425,7 @@ function clamp(k, [x, y, z]) {
   for (const s of [-1, 1]) k.box('accent', 0.14, 0.4, 0.34, x + s * 0.62, y - 0.02, z, [0, 0, s * 0.35]).box('dark', 0.24, 0.1, 0.36, x + s * 0.5, y - 0.2, z).box('lit', 0.1, 0.05, 0.1, x + s * 0.62, -0.53, z + 0.6);
 }
 
-const COLD = new THREE.Color(0xb9bcc2), HOT = new THREE.Color(0x4a2f2a);
+const PALE = new THREE.Color(0xc9ccd1), COLD = new THREE.Color(0xb9bcc2), HOT = new THREE.Color(0x4a2f2a);
 export const PARTS = ['motor', 'tanque', 'oxigeno', 'bodega', 'cabina'];
 let astronaut = null; // un solo piloto para todas las naves: armarlo de nuevo en cada ampliación sería tirar tiempo
 /** Piloto a escala real que solo se dibuja de cerca: a más de 60 m no llega a verse por el vidrio */
@@ -409,17 +436,18 @@ function seat() {
 }
 
 /**
- * Nave armada a partir de su plano: cada sala de `deck` es un módulo. Devuelve un grupo (en metros) con update(potencia, tiempo, patas),
+ * Nave armada a partir de su plano: cada sala de `deck` es un módulo. Devuelve un grupo (en metros) con update(potencia, tiempo, patas), heat (0 a 1: temperatura de los radiadores de sala; sin definir, sale de la potencia),
  * las piezas desmontables (parts, anchors, setPart, highlight), docks (acoples de sondas), engines y dispose()
  */
 export function buildHull(id, deck = new Deck(id)) {
-  const std = (p) => new THREE.MeshStandardMaterial(p), panel = 0.8;
+  const std = (p) => new THREE.MeshStandardMaterial(p), panel = 0.8, soot = { value: new THREE.Vector2(1e6, 1) }, skin = (p, size = panel) => plated(p, size, soot);
   const mats = {
-    hull: plated({ color: 0xd9d7d0, roughness: 0.55, metalness: 0.15 }, panel), accent: plated({ color: 0xe0801f, roughness: 0.55, metalness: 0.1 }, panel),
-    gold: plated({ color: 0xb98a3a, roughness: 0.35, metalness: 0.35 }, panel * 0.6), dark: std({ color: 0x2a2c31, roughness: 0.7, metalness: 0.2 }),
-    keel: plated({ color: 0x5a5e67, roughness: 0.65, metalness: 0.1, emissive: 0x14161b }, panel), metal: std({ color: 0x8b8f96, roughness: 0.45, metalness: 0.35 }), nozzle: std({ color: 0x4a4644, roughness: 0.4, metalness: 0.4, side: THREE.DoubleSide }),
-    glass: std({ color: 0x9fc4d8, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), oxy: plated({ color: 0x8fb9cf, roughness: 0.4, metalness: 0.15 }, panel),
+    hull: skin({ color: 0xd9d7d0, roughness: 0.55, metalness: 0.15 }), accent: skin({ color: 0xe0801f, roughness: 0.55, metalness: 0.1 }, panel),
+    gold: skin({ color: 0xb98a3a, roughness: 0.35, metalness: 0.35 }, panel * 0.6), dark: skin({ color: 0x2a2c31, roughness: 0.7, metalness: 0.2 }, 0),
+    keel: skin({ color: 0x5a5e67, roughness: 0.65, metalness: 0.1, emissive: 0x14161b }, panel), metal: skin({ color: 0x8b8f96, roughness: 0.42, metalness: 0.45 }, 0), nozzle: skin({ color: 0x4a4644, roughness: 0.4, metalness: 0.5 }, 0),
+    glass: std({ color: 0x9fc4d8, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), oxy: skin({ color: 0x8fb9cf, roughness: 0.4, metalness: 0.15 }, panel),
     inner: std({ color: 0x4b4f57, roughness: 0.85, emissive: 0x8a6a48, emissiveIntensity: 0.28, side: THREE.DoubleSide }), radiator: plated({ color: 0xb9bcc2, roughness: 0.7, metalness: 0.05, emissive: 0xff3a0c, emissiveIntensity: 0 }, 0.5),
+    cooler: plated({ color: 0xc9ccd1, roughness: 0.6, metalness: 0.1, emissive: 0xff4a14, emissiveIntensity: 0 }, 0.5),
     lit: new THREE.MeshBasicMaterial({ color: 0xffdf9e }), screen: new THREE.MeshBasicMaterial({ color: 0x5fb4c8 }), hot: new THREE.MeshBasicMaterial({ color: 0x000000 }),
   };
   fine = deck.rooms.length > 18 ? 0.5 : deck.rooms.length > 10 ? 0.65 : 1;
@@ -427,7 +455,7 @@ export function buildHull(id, deck = new Deck(id)) {
   const model = ([x, y, z]) => new THREE.Vector3(x - cx, y - 1.3, z - cz), frames = new Map(deck.rooms.map((r) => [r, frame(deck, r)]));
   for (const [r, f] of frames) {
     f.back = frames.get(deck.room(r.i, r.j + 1)); f.right = frames.get(deck.room(r.i + 1, r.j)); const n = seen[r.type] || 0; seen[r.type] = n + 1;
-    if (r.type !== 'cabina') { shell(kit, f); walls(kit, f); } BUILD[r.type](kit, P, f, n, deck);
+    if (r.type !== 'cabina') { shell(kit, f); walls(kit, f); } BUILD[r.type](kit, P, f, n, deck); coolers(kit, f);
     if (r.type === 'hangar' || (r.type === 'bodega' && !n)) {
       for (const s of [-1, 1]) clamps.push([f.x + s * 1.27, -0.75, f.z + 2 + s * 1.25]);
       if (r.type === 'hangar') { for (const s of [-1, 1]) kit.box('accent', 0.14, 0.05, 4, f.x + s * 2.0, f.deep - 0.02, f.z + 2).box('accent', 3.9, 0.05, 0.14, f.x, f.deep - 0.02, f.z + 2 + s * 1.95); kit.box('metal', 0.06, 0.05, 3.8, f.x, f.deep - 0.02, f.z + 2); }
@@ -449,7 +477,7 @@ export function buildHull(id, deck = new Deck(id)) {
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); let q = pins[0], d = Infinity; for (const c of pins) { const e = (c.x - x) ** 2 + (c.z - z) ** 2; if (e < d) { d = e; q = c; } } m[i * 3] = (q.x - x) * 0.85; m[i * 3 + 1] = (q.y - p.getY(i)) * 0.94; }
     o.geometry.morphAttributes.position = [new THREE.BufferAttribute(m, 3)]; o.geometry.morphTargetsRelative = true; o.updateMorphTargets();
   }
-  const engines = P.motor.engines.map(([x, y, z, r]) => ({ x: x - cx, y: y - 1.3, z: z - cz, r }));
+  const engines = P.motor.engines.map(([x, y, z, r]) => ({ x: x - cx, y: y - 1.3, z: z - cz, r })); if (engines.length) soot.value.set(Math.min(...engines.map((e) => e.z)) - 8.5, 7);
   const plume = plumeMaterial(), jets = engines.map(({ x, y, z, r }) => { // un chorro por motor; comparten material
     const len = r * 9, g = new THREE.CylinderGeometry(r * 0.1, r * 0.74, len, 20, 8, true);
     g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from({ length: g.attributes.uv.array.length }, (_, i) => (i % 2 ? 1 - (g.attributes.position.getY((i - 1) / 2) + len / 2) / len : 0)), 2));
@@ -483,6 +511,7 @@ export function buildHull(id, deck = new Deck(id)) {
     plume.uniforms.uPower.value = power; plume.uniforms.uTime.value = time; for (const j of jets) j.visible = power > 0.002;
     mats.hot.color.setRGB(0.04 + power * 0.75, 0.025 + power * 0.8, 0.02 + power);
     mats.radiator.emissiveIntensity = 0.4 * power; mats.radiator.color.copy(COLD).lerp(HOT, Math.min(1, power * 3)); // al rojo cuando trabaja
+    const heat = group.heat ?? 0.12 + 0.5 * power; mats.cooler.emissiveIntensity = 0.42 * heat * heat + 0.05 * heat; mats.cooler.color.copy(PALE).lerp(HOT, Math.min(1, heat * 1.5)); // temperatura de los radiadores de sala, de 0 a 1
     lights[1].visible = time % 1.6 < 0.09;
   };
   group.dispose = () => { pilot.removeFromParent(); group.traverse((o) => o.geometry?.dispose()); for (const m of [...Object.values(mats), ...lens.values(), plume, lamp]) m.dispose(); };

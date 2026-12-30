@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { buildHull } from '/src/hulls.js';
 import { Deck, ROOMS } from '/src/deck.js';
 import { buildPilot } from '/src/pilot.js';
+import { DroneView } from '/src/droneView.js';
 import { Cockpit } from '/src/cockpit.js';
 
 const $ = (id) => document.getElementById(id), PIEZAS = ['motor', 'tanque', 'oxigeno', 'bodega', 'cabina'];
@@ -27,8 +28,14 @@ $('sondas').onchange = () => ver(cual, plano || undefined);
 /** Suma salas [tipo, i, j] al plano que se está viendo; devuelve las que no entraron */
 export function sumar(...salas) { const no = salas.filter((s) => !plano.addRoom(...s)); ver(cual, plano); return no; }
 
+/** Sonda suelta, posada y con las alas abiertas; mods: módulos comprados */
+function sonda(model, mods) {
+  const D = new DroneView(new THREE.Scene()), v = D.view({ id: 1, model, mods }, D.kind(model)), u = v.mat.userData.u; u.uA.value[4] = 1; u.uAmb.value.setRGB(0.1, 0.096, 0.09); u.uSun.value.setRGB(2.8, 2.8, 2.8); for (const m of [v.shield, v.flame, v.plasma, v.chute]) m.visible = false;
+  const g = new THREE.Group(); v.g.scale.setScalar(1); g.add(v.g); g.spec = { length: D.kind(model).S * 1.6, width: 0 }; g.update = (p, t) => { u.uSpin.value = t * 3; }; g.dispose = () => v.mat.dispose(); return g;
+}
 export function ver(que, deck = null) {
   if (modelo) { mundo.remove(modelo); modelo.dispose(); modelo = null; }
+  if (que.startsWith('sonda:')) { const [, model, mods = ''] = que.split(':'); cual = que; plano = null; $('ampliar').hidden = true; mundo.add(modelo = sonda(model, mods ? mods.split(',') : [])); return; }
   cual = que; $('que').value = que; plano = ['primera', 'tercera', 'piloto'].includes(que) ? null : deck || new Deck(que); $('ampliar').hidden = !plano;
   if (que === 'primera' || que === 'tercera') { cabina ||= new Cockpit(); $('datos').textContent = ''; return; }
   const t = performance.now(); modelo = plano ? buildHull(que, plano) : buildPilot(); const ms = performance.now() - t; mundo.add(modelo); if (plano) lugares();

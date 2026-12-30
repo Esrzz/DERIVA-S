@@ -1,6 +1,6 @@
 // Sistemas de la nave: motor, combustible, oxígeno y bodega. Provisorio, pero con cuentas reales.
 // El motor se inspira en el estudio Daedalus (1978): fusión por pulsos de deuterio y helio-3, con escape a 10.000 km/s.
-import { Deck } from './deck.js';
+import { Deck, RADIATOR, S } from './deck.js';
 
 export const G0 = 0.00980665; // km/s²
 export const ENGINE = { name: 'Fusión por pulsos', ve: 10000, cap: 5000 };
@@ -10,14 +10,30 @@ const ROOM = { dry: 2.5, fuel: { motor: 10, tanque: 12 }, hold: { bodega: 6 }, o
 const MAX_G = 1.5; // lo que aguanta la tripulación
 /** Datos de una nave según las salas de su plano y las mejoras puestas */
 export function specOf(deck, up = {}) {
-  const sum = (o) => Object.entries(o).reduce((a, [t, v]) => a + v * deck.count(t), 0), dry = ROOM.dry * deck.rooms.length * (up.casco ? 0.8 : 1), fuel = sum(ROOM.fuel), push = sum(ROOM.push) * (up.motor ? 1.3 : 1);
+  const sum = (o) => Object.entries(o).reduce((a, [t, v]) => a + v * deck.count(t), 0), dry = ROOM.dry * deck.rooms.length * (up.casco ? 0.8 : 1) + 0.09 * deck.rooms.reduce((a, r) => a + (r.rad || 0), 0), fuel = sum(ROOM.fuel), push = sum(ROOM.push) * (up.motor ? 1.3 : 1);
   return { dry, fuel, hold: sum(ROOM.hold), o2: sum(ROOM.o2) * (up.tanque ? 2 : 1), slots: sum(ROOM.slots), push, g: Math.min(MAX_G, push / (dry + fuel)) };
+}
+const GIMBAL = 0.14; // rad que puede inclinar el chorro cada motor
+/**
+ * Centro de masa y de empuje, en baldosas de cubierta. Con el peso a un costado, los motores del otro lado bajan la potencia para no hacer girar la nave.
+ * f: parte del empuje que queda · skew: giro que no se llega a compensar (rad, positivo a la derecha)
+ */
+export function balance(deck, { fuel = 0, load = 0, up = {} } = {}) {
+  const full = Object.entries(ROOM.fuel).reduce((a, [t, v]) => a + v * deck.count(t), 0) || 1, hold = ROOM.hold.bodega * deck.count('bodega') || 1; let m = 0, x = 0, z = 0;
+  for (const r of deck.rooms) { const w = ROOM.dry * (up.casco ? 0.8 : 1) + 0.09 * (r.rad || 0) + fuel * (ROOM.fuel[r.type] || 0) / full + load * (ROOM.hold[r.type] || 0) / hold; m += w; x += w * S * r.i; z += w * (S * r.j + 2); }
+  x /= m; z /= m; const E = deck.rooms.filter((r) => r.type === 'motor').map((r) => ({ x: S * r.i, z: S * r.j + 4, k: 1 })); if (!E.length) return { com: [x, z], thrust: [x, z], f: 0, skew: 0, all: 0 };
+  const T = () => E.reduce((a, e) => a + e.k, 0), X = () => E.reduce((a, e) => a + e.k * e.x, 0) / T(), all = X(), back = E.reduce((a, e) => a + e.z, 0) / E.length, room = Math.tan(GIMBAL) * Math.max(1, back - z);
+  for (const e of [...E].sort((a, b) => Math.abs(b.x - x) - Math.abs(a.x - x))) { // baja primero el motor más lejano del lado que sobra
+    const off = X() - x; if (Math.abs(off) <= room) break; if ((e.x - x) * off <= room * Math.abs(off)) continue;
+    const lim = x + Math.sign(off) * room, rest = E.filter((o) => o !== e), w = rest.reduce((a, o) => a + o.k, 0), wx = rest.reduce((a, o) => a + o.k * o.x, 0); if (!w) continue; e.k = Math.min(1, Math.max(0, (lim * w - wx) / (e.x - lim)));
+  }
+  const off = X() - x, left = Math.sign(off) * Math.max(0, Math.abs(off) - room); return { com: [x, z], thrust: [X(), back], f: T() / E.length, skew: -Math.atan(left / Math.max(1, back - z)), all };
 }
 const HULL_IDS = ['colibri', 'hornero', 'condor'];
 export const PARTS = ['motor', 'tanque', 'oxigeno'];
 
 export class Craft {
-  constructor(hull = 'colibri') { this.hull = hull; this.crew = 1; this.up = {}; this.deck = new Deck(hull); this.fill(); }
+  constructor(hull = 'colibri') { this.hull = hull; this.crew = 1; this.up = {}; this.temp = 21; this.au = 1; this.break = 0; this.deck = new Deck(hull); this.fill(); }
   /** Datos de la nave: cambian al sumar salas o mejoras */
   get spec() {
     const u = this.up, key = `${this.deck.rooms.length}|${this.deck.version}|${!!u.tanque}${!!u.motor}${!!u.casco}`; if (key === this.key && this.of === this.deck) return this.cache;
@@ -32,18 +48,36 @@ export class Craft {
   get ready() { return PARTS.every((p) => this.fit[p]) && this.fuel > this.spec.fuel * 0.99 && this.o2 > this.spec.o2 * 0.99; }
   /** Cuánto puede cambiar de velocidad con lo que queda (ecuación de Tsiolkovski), km/s */
   get dv() { return ENGINE.ve * Math.log(this.mass / (this.mass - this.fuel)); }
+  /** Equilibrio con la carga de ahora */
+  get balance() { const k = `${this.deck.version}|${this.fuel.toFixed(1)}|${this.load.toFixed(1)}|${!!this.up.casco}`; if (k !== this.bKey || this.bOf !== this.deck) { this.bKey = k; this.bOf = this.deck; this.bal = balance(this.deck, this); } return this.bal; }
+  /** kW que la nave larga al espacio con esa temperatura (ley de Stefan-Boltzmann), menos lo que le da el Sol */
+  cooling(T = this.temp) { const n = this.deck.rooms.length; return (n * 45 + RADIATOR.kw * this.deck.rooms.reduce((a, r) => a + (r.rad || 0), 0)) * ((T + 273) / 323) ** 4 - n * 2 / Math.max(0.1, this.au) ** 2; }
+  /** h horas con esos kW de calor adentro. Por debajo de 21 °C, las persianas se cierran */
+  warm(h, kw) { this.temp = Math.max(21, Math.min(90, this.temp + (kw + 10 - this.cooling()) * h / (1.5 * this.deck.rooms.length))); }
+  /** Parte del trabajo que permite la temperatura: baja desde 45 °C y a 60 °C se corta */
+  get cool() { return Math.min(1, Math.max(0, (60 - this.temp) / 15)); }
+  /**
+   * Pasa deuterio al tanque: hasta d toneladas, o lo que haya en la bodega. Con helio-3 (una parte cada tres) nada se pierde; solo, rinde el 70 %.
+   * Devuelve las toneladas que subió el tanque
+   */
+  refuel(d = null) {
+    const own = d === null, was = this.fuel; let D = own ? this.cargo.deuterio || 0 : d, room = Math.max(0, this.spec.fuel - this.fuel); const he = this.cargo.helio3 || 0, mix = Math.min(he / 0.25, D / 0.75, room);
+    this.fuel += mix; D -= mix * 0.75; room -= mix; this.cargo.helio3 = he - mix * 0.25; const n = Math.min(D * 0.7, room); this.fuel += n; D -= n / 0.7;
+    if (own) this.cargo.deuterio = D; for (const r of ['deuterio', 'helio3']) if (!(this.cargo[r] > 1e-6)) delete this.cargo[r]; return this.fuel - was;
+  }
   /** El empuje es fijo: cuanto más pesa la nave, menos acelera */
-  get accel() { return this.fit.motor && this.fuel > 0 ? Math.min(MAX_G, this.spec.push / this.mass) * G0 : 0; }
+  get accel() { return this.fit.motor && this.fuel > 0 ? Math.min(MAX_G, this.spec.push * this.balance.f / this.mass) * G0 : 0; }
   /** Empuje, en kN */
   get thrust() { return this.spec.push * G0 * 1000; }
   get days() { return this.o2 / (O2_DAY * this.crew); }
-  burn(dv) { this.fuel = Math.max(0, this.fuel - this.mass * (1 - Math.exp(-dv / ENGINE.ve))); }
+  burn(dv) { this.fuel = Math.max(0, this.fuel - this.mass * (1 - Math.exp(-dv * (1 + 3 * Math.abs(this.balance.skew)) / ENGINE.ve))); } // torcida, los chorros chicos gastan de más
   breathe(sec) { this.o2 = Math.max(0, this.o2 - sec / 86400 * O2_DAY * this.crew); }
   store(what, t) { const n = Math.max(0, Math.min(t, this.spec.hold - this.load)); if (!n) return 0; this.cargo[what] = (this.cargo[what] || 0) + n; return n; }
   /** Electrólisis: una tonelada de agua da 889 kg de oxígeno */
   iceToO2() { const kg = Math.min(this.spec.o2 - this.o2, (this.cargo.hielo || 0) * 889); this.o2 += kg; this.cargo.hielo = (this.cargo.hielo || 0) - kg / 889; return kg; }
-  save() { return { hull: this.hull, fit: this.fit, fuel: this.fuel, o2: this.o2, cargo: this.cargo, up: this.up, deck: this.deck.save() }; }
+  save() { return { hull: this.hull, fit: this.fit, fuel: this.fuel, o2: this.o2, cargo: this.cargo, up: this.up, temp: this.temp, break: this.break, deck: this.deck.save() }; }
   restore(o) {
+    this.temp = +o?.temp || 21; this.break = +o?.break || 0;
     if (!o || !HULL_IDS.includes(o.hull)) { this.up = {}; return this.fill(); }
     const old = !o.deck, { generador, bodega, ...up } = { ...o.up }; this.up = up; this.hull = o.hull; this.deck = new Deck(o.deck || o.hull); this.fill();
     if (old) { // partida anterior a las salas: todo queda conectado, y las mejoras pasan a ser piezas

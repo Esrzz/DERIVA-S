@@ -91,6 +91,7 @@ function inferLook(rand, r, T) {
 
 const _v = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
 
+const _far = new THREE.Vector3();
 export class Body {
   constructor(o) {
     Object.assign(this, o); // id, name, parent, radius, orbit, look, ring, spin, info
@@ -328,16 +329,20 @@ export class System {
     });
   }
   updateOrbits(cam, pixAngle, show, level, world) {
+    this.turn = (this.turn || 0) + 1; let k = 0;
     const c = new THREE.Vector3(), p = { x: 0, y: 0, z: 0 };
-    for (const { body, line } of this.lines) {
-      body.parent.upos.sub(cam, c);
+    for (const l of this.lines) {
+      const { body, line } = l; body.parent.upos.sub(cam, c); k++;
       const px = body.orbit.a / Math.max(c.length(), 1) / pixAngle; // tamaño en pantalla
       // Resalta las órbitas de la escala actual y atenúa las demás
       const focus = !level ? 1 : level === 1 ? (body.parent === world ? 2.2 : 0.35) : level === 2 && !body.isMoon ? 1.5 : 0.7;
       const alpha = show * focus * clamp((px - 8) / 30, 0, 1) * (body.isMoon ? 0.4 * clamp((9000 - px) / 6000, 0, 1) : 0.55);
       line.visible = alpha > 0.01;
-      if (!line.visible) continue;
+      if (!line.visible) { l.c = null; continue; }
       line.material.uniforms.uAlpha.value = alpha;
+      // Los vértices se rehacen por turnos, o apenas el astro se corrió medio píxel; mientras tanto la línea solo se traslada
+      if (l.c && (this.turn + k) % 8 && Math.abs(body.orbit.E - l.E) * body.orbit.a < 0.4 * pixAngle * body.upos.sub(cam, _far).length()) { line.position.copy(c).sub(l.c); continue; }
+      l.c = (l.c || new THREE.Vector3()).copy(c); l.E = body.orbit.E; line.position.set(0, 0, 0);
       const a = line.geometry.attributes.position.array, n = a.length / 3;
       for (let i = 0; i < n; i++) {
         body.orbit.pointAtE(body.orbit.E + ORBIT_STEPS[i], p);

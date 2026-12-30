@@ -14,6 +14,7 @@ export const captions = (ship, date, place) => [
   [40, 46.5, 'Primera misión: Marte.'],
   [50, 55, 'Tomá el control.'],
 ];
+const SWEEP = [IGNITION + 8, DURATION + 6];
 const look = (dir, up) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), dir, up));
 const V = (...a) => new THREE.Vector3(...a);
 
@@ -24,16 +25,34 @@ export function climb(t) {
   return 0.02 * (Math.exp(Math.log(TOP / 0.02 + 1) * (1 - (1 - x) ** 1.5)) - 1);
 }
 
+/** Hacia dónde sale: eje del giro alrededor del mundo y cuánto recorre */
+function course(up0, moon) {
+  const gap = up0.angleTo(moon), to = moon.clone().normalize(), ahead = to.addScaledVector(up0, -to.dot(up0));
+  if (ahead.lengthSq() < 1e-4) ahead.set(0, 1, 0).addScaledVector(up0, -up0.y);
+  return { ahead: ahead.normalize(), side: ahead.clone().cross(up0).normalize(), sweep: 0.62 * Math.min(1, gap / 0.62) };
+}
+/** Cuánto más alto hay que ir en cada instante para pasar por encima de las montañas del recorrido. ground(dir): radio del suelo ahí. Devuelve una función del tiempo, sin escalones */
+export function clearing(up0, r0, moon, ground) {
+  const { side, sweep, ahead } = course(up0, moon), D = 0.25, n = Math.ceil(DURATION / D) + 1, need = new Float64Array(n), d = V();
+  for (let i = 0; i < n; i++) {
+    const t = i * D, a = sweep * smooth(...SWEEP, t), high = climb(t); if (!a || high > 25) continue;
+    const margin = 1.2 * smooth(0, 6, a * r0); let top = 0;
+    for (const w of [-0.4, 0, 0.4]) { d.copy(up0).applyAxisAngle(side, -a).addScaledVector(side, w / r0).normalize(); top = Math.max(top, ground(d)); }
+    need[i] = Math.max(0, top + margin - r0 - high);
+  }
+  const pass = (list, w, f) => list.map((_, i) => f(list.subarray(Math.max(0, i - w), i + w + 1))), mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
+  const wide = pass(pass(pass(need, 12, (l) => Math.max(...l)), 6, mean), 6, mean);
+  return (t) => { const x = Math.min(n - 1.001, Math.max(0, t / D)), i = Math.floor(x); return (wide[i] + (wide[i + 1] - wide[i]) * (x - i)) * smooth(IGNITION, IGNITION + 3, t); };
+}
+
 /** up: vertical de la plataforma · r0: su distancia al centro · moon: posición del destino desde el mundo de partida. */
-export function pose(t, up0, r0, moon, out = { rel: V(), quat: new THREE.Quaternion() }) {
+export function pose(t, up0, r0, moon, extra = () => 0, out = { rel: V(), quat: new THREE.Quaternion() }) {
   // Avanza hacia el destino, para que el mundo de partida no lo tape
-  const gap = up0.angleTo(moon), ahead0 = moon.clone().normalize().addScaledVector(up0, -moon.clone().normalize().dot(up0));
-  if (ahead0.lengthSq() < 1e-4) ahead0.set(0, 1, 0).addScaledVector(up0, -up0.y);
-  const side = ahead0.normalize().clone().cross(up0).normalize(), sweep = 0.62 * Math.min(1, gap / 0.62);
+  const { ahead: ahead0, side, sweep } = course(up0, moon);
   const at = (time) => {
-    const a = -sweep * smooth(IGNITION + 6, DURATION + 6, time), up = up0.clone().applyAxisAngle(side, a), fwd = ahead0.clone().applyAxisAngle(side, a);
+    const a = -sweep * smooth(...SWEEP, time), up = up0.clone().applyAxisAngle(side, a), fwd = ahead0.clone().applyAxisAngle(side, a);
     const pitch = 0.04 + 0.05 * smooth(IGNITION + 1.5, IGNITION + 8, time) - 0.4 * smooth(IGNITION + 10, IGNITION + 24, time);
-    return { up, rel: up.clone().multiplyScalar(r0 + climb(time)), cruise: look(fwd.multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch)), up) };
+    return { up, rel: up.clone().multiplyScalar(r0 + climb(time) + extra(time)), cruise: look(fwd.multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch)), up) };
   };
   const now = at(t), end = at(DURATION);
   const turn = end.cruise.clone().invert().multiply(look(moon.clone().sub(end.rel).normalize(), end.up)); // siempre el mismo giro: no puede dar saltos

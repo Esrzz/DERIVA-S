@@ -23,12 +23,15 @@ export class Helm {
     quat.multiply(_q.setFromEuler(_e.set(_r.x, _r.y, _r.z, 'YXZ'))).normalize();
   }
 }
-/** Gira hacia `to` sin pasar el giro máximo. Devuelve el ángulo que falta */
-export function turnTo(quat, to, dt, hull, v) {
-  const left = quat.angleTo(to);
-  if (left > 1e-6) quat.rotateTowards(to, Math.min(turnRate(hull, v), left * 1.8 + 0.002) * dt);
+/** Gira hacia `to`: arranca y termina suave, sin pasar el giro máximo por `gentle`. Devuelve el ángulo que falta */
+export function turnTo(quat, to, dt, hull, v, gentle = 1) {
+  const left = quat.angleTo(to), top = turnRate(hull, v) * gentle; quat.busy = true;
+  quat.rate = Math.min((quat.rate || 0) + top * dt / 0.9, top, left * 1.8 * Math.min(1, 0.5 + gentle / 2) + 0.002);
+  if (left > 1e-6) quat.rotateTowards(to, quat.rate * dt);
   return left;
 }
+/** Al final de cada paso: el que dejó de girar solo vuelve a arrancar de cero */
+export function rested(quat) { if (!quat.busy) quat.rate = 0; quat.busy = false; }
 
 /** Cuánto corre el reloj: 1 junto a un mundo, hasta drive.warp en espacio abierto */
 export const warpAt = (drive, clearance) => (drive.real ? clamp(1.6 * Math.sqrt(Math.max(clearance, 0)), 1, drive.warp) : 1);

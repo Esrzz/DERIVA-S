@@ -109,16 +109,20 @@ export const HELP = `
   <h3>A pie, por la nave</h3>
   <dl><dt>[W] [A] [S] [D]</dt><dd>Caminar. [Shift] corre. El mouse mira: clic para capturarlo, <kbd>Esc</kbd> para soltarlo</dd>
   <dt>[F]</dt><dd>Usar lo que tenés enfrente: sentarte a pilotar, la computadora, una máquina, o ampliar la nave desde una pared exterior</dd>
-  <dt>[B]</dt><dd>Construir. <kbd>1</kbd> a <kbd>9</kbd> o la rueda eligen; clic coloca; [R] gira; clic derecho cancela</dd></dl>
+  <dt>[B]</dt><dd>Construir. <kbd>1</kbd> a <kbd>9</kbd> o la rueda eligen; clic coloca; [R] gira; clic derecho cancela. La llave de paso corta o abre una línea</dd></dl>
   <p>Una máquina necesita cable hasta un generador y, según lo que haga, tubo (sólidos) o caño (gases) hasta la boca de carga o el tanque de oxígeno. Las líneas se tienden con un clic al principio y otro al final. Un caño lleva un solo gas.</p>
+  <p>Cada máquina da calor: si la nave pasa de 45 °C trabajan menos, y a 60 °C se paran. Los radiadores se agregan a cada sala desde el plano. Con el uso se queman cables, se atascan tubos y se tapan filtros: una marca roja te lleva hasta la avería y [F] la arregla. Con repuestos queda bien; sin ellos dura poco.</p>
+  <h3>Minerales y combustible</h3>
+  <p>Desde la órbita, el escáner de la computadora barre el mundo y marca las vetas (**). Ahí bajan las sondas, y cada veta se agota. La fundidora saca metal, titanio, silicio o azufre según el mineral; el taller hace placas, circuitos y bobinas; la impresora, repuestos. El separador saca deuterio del hielo (**) y lo manda al tanque por caño, o a la bodega. Con helio-3 de la Luna o de los planetas gigantes rinde más.</p>
+  <p>Si las salas quedan más pesadas de un lado, los motores del otro bajan la potencia y la proa se va sola al acelerar. El plano de la computadora lo muestra en la vista Peso; las otras vistas filtran energía, tubos, caños o calor.</p>
   <h3>Pilotar</h3>
   <dl><dt>[W] [A] [S] [D]</dt><dd>Acelerar, frenar ([S]) y corregir hacia los costados. Al soltar, seguís por inercia</dd>
   <dt>[Espacio] [C]</dt><dd>Subir y bajar</dd><dt>[Q] [E]</dt><dd>Rolar</dd><dt>[W] [W]</dt><dd>Dos toques dejan el motor fijo</dd><dt>[Shift]</dt><dd>Doble aceleración</dd><dt><kbd>Rueda</kbd></dt><dd>Potencia del motor</dd>
   <dt>[R]</dt><dd>Apuntar al destino</dd><dt>[G]</dt><dd>Piloto automático. En la historia se desbloquea con tu primera órbita a mano en Marte</dd><dt>[X]</dt><dd>Aterrizar o despegar</dd>
-  <dt>[T] [Tab]</dt><dd>Marcar lo que está en la mira, o pasar al siguiente destino</dd><dt>[V]</dt><dd>Primera o tercera persona</dd><dt>[H]</dt><dd>Asistencia. Apagada, caés con la gravedad real</dd><dt>[F]</dt><dd>Levantarte del asiento. La nave sigue su viaje</dd><dt><kbd>Flechas</kbd></dt><dd>Girar sin mouse</dd></dl>
+  <dt>[T] [Tab]</dt><dd>Marcar lo que está en la mira, o pasar al siguiente destino</dd><dt>[V]</dt><dd>Primera o tercera persona</dd><dt>[H]</dt><dd>Asistencia. Apagada, caés con la gravedad real</dd><dt>[F]</dt><dd>Levantarte del asiento. La nave sigue su viaje</dd><dt><kbd>Clic derecho</kbd> [Z]</dt><dd>Apretado: mirar alrededor sin girar la nave. El botón se elige en Ajustes</dd><dt><kbd>Flechas</kbd></dt><dd>Girar sin mouse</dd></dl>
   <p>Cerca de un mundo la computadora limita la velocidad y te pone en órbita. En viaje el reloj corre más rápido: hasta diez horas por cada minuto tuyo. El motor es fusión por pulsos, inspirado en el estudio Daedalus: llega a 5.000 km/s y gasta según la ecuación del cohete.</p>
   <h3>Pantallas</h3>
-  <dl><dt>[M]</dt><dd>Computadora: plano, máquinas, bodega y sondas</dd><dt>[F2]</dt><dd>Mapa. Arrastrar gira, la rueda acerca de metros a millones de años luz, clic elige y doble clic acerca</dd><dt><kbd>/</kbd></dt><dd>Buscar en el mapa</dd><dt><kbd>Retroceso</kbd></dt><dd>Volver a la vista anterior del mapa</dd>
+  <dl><dt>[M]</dt><dd>Computadora: avisos, plano, producción, bodega, planeta y sondas</dd><dt>[F2]</dt><dd>Mapa. Arrastrar gira, la rueda acerca de metros a millones de años luz, clic elige y doble clic acerca</dd><dt><kbd>/</kbd></dt><dd>Buscar en el mapa</dd><dt><kbd>Retroceso</kbd></dt><dd>Volver a la vista anterior del mapa</dd>
   <dt>[I]</dt><dd>Ficha completa</dd><dt>[P]</dt><dd>Pausa</dd><dt>[O] [L] [N] [J]</dt><dd>Órbitas, nombres, nebulosas y asteroides</dd><dt><kbd>Esc</kbd></dt><dd>Cerrar o abrir el menú</dd></dl>
   <p>Todas las teclas se cambian en Ajustes, Controles.</p>
   <h3>Datos</h3>

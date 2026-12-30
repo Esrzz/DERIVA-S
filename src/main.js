@@ -10,22 +10,26 @@ import { FreeCam } from './freecam.js';
 import { Labels, renderInfo, setupSearch, HELP } from './hud.js';
 import { DeepSky } from './deepsky.js';
 import { Quality } from './quality.js';
+import { Bloom } from './post.js';
 import { clamp, smooth, galToLy, starPhysics } from './util.js';
 import { dist, speed, con, fmt, hours } from './format.js';
 import { Menu } from './menu.js';
 import { Cockpit } from './cockpit.js';
 import { tripPlan, range, avoid, Autopilot, stopDistance } from './autopilot.js';
 import { turnTo, warpAt } from './flight.js';
+import { Steady, lock } from './mouse.js';
 import { Computer } from './computer.js';
 import { Walker } from './walker.js';
 import { Astro, STEPS, TOOLS, wiredGen, wiredElectro } from './astro.js';
 import { Interior } from './interior.js';
-import { Deck, MACH, ROOMS } from './deck.js';
+import { Deck, MACH, ROOMS, RADIATOR } from './deck.js';
 import { translate, keyText, nameOf, keyOf, ACTIONS, bind, resetKeys } from './keys.js';
 import { Outpost } from './outpost.js';
-import { Fleet, DRONES, PHASES, CALLS, telemetry, sum } from './fleet.js';
+import { Fleet, DRONES, MODS, PHASES, CALLS, telemetry, sum } from './fleet.js';
 import { UPGRADES, pay, rates, run } from './works.js';
-import { GOODS } from './resources.js';
+import { GOODS, goodName, sitesOf } from './resources.js';
+import { FAULTS, wear, place as placeOf, what } from './faults.js';
+import { setSeen } from './facts.js';
 import { G0 } from './craft.js';
 import { gmOf } from './gravity.js';
 import { Insertion } from './insertion.js';
@@ -104,6 +108,7 @@ async function start() {
   let jd = Date.now() / 86400000 + 2440587.5;
   let rate = 1, paused = false, mode = 'menu', selected = null, aligning = false;
   let tutorial = false, done = {}, post = new Outpost(), fleet = new Fleet(), watch = 0; // historia: armado inicial, misiones cumplidas, puesto en Marte, sondas y la que se sigue con la cámara
+  setSeen((t) => fleet.survey.done(t) >= 1);
   const pilotOn = () => rules.explore || !!done.orbit; // el piloto automático se gana con la primera órbita a mano
   const manual = new Insertion(); let cruised = false, pinned = false, tapW = 0, rest = false; // pinned: motor fijo, sin sostener W
   const show = prefs.show;
@@ -198,7 +203,8 @@ async function start() {
   /** Panel chico frente a una máquina o una pared */
   function showBox(box) { if (box) document.exitPointerLock?.(); pc.show(box); }
   const menus = () => pc.open || !!pc.box;
-  const place = () => { const out = !rules.explore && !tutorial; return { tutorial, steps: astro.step, moon: atHome(), mars: surface.landed && surface.body === dest, base: out && (post.built > 0 || (surface.landed && surface.body === dest)), away: out && !atHome() }; };
+  const place = () => { const out = !rules.explore && !tutorial; return { tutorial, steps: astro.step, moon: atHome(), mars: surface.landed && surface.body === dest, base: out && (post.built > 0 || (surface.landed && surface.body === dest)), away: out && !atHome(), goal: pc.open && !tutorial && !rules.explore ? goal() : null }; };
+  const goal = () => { const o = objective(), s = o?.steps.find(([, ok]) => !ok); return s ? [o.title, s[0]] : null; };
   /** Del asiento a la cubierta y de vuelta */
   function standUp() { if (walk.on) return; walk.stand(0, 2.45, Math.PI); document.body.dataset.walk = 'on'; aligning = pinned && !pilotOn(); /* a mano, la computadora sostiene el rumbo */ refreshInfo(); }
   function sit() {
@@ -385,7 +391,7 @@ async function start() {
     if (/^(F\d+|Tab|Space|Alt)/.test(e.code)) { if (!(busy && ['Tab', 'Space'].includes(e.code))) e.preventDefault(); }
     if (code === 'Escape') { e.preventDefault(); if (e.repeat) return; return escape(); }
     if (code === 'F2') { if (!e.repeat) setMode(mode === 'ship' ? 'free' : 'ship'); return; }
-    if (code === 'KeyM' && !e.repeat) return mode === 'free' ? setPc(true, 'nave') : setPc(!pc.open);
+    if (code === 'KeyM' && !e.repeat) return mode === 'free' ? setPc(true, 'resumen') : setPc(!pc.open);
     if (busy) { if (code === 'KeyF' && !e.repeat) { showBox(null); setPc(false); } return; } // con una pantalla abierta, el teclado recorre los botones
     if (code === 'Tab' && mode === 'ship') { if (!e.repeat && !walk.on) nextTarget(e.shiftKey ? -1 : 1); return; }
     if (e.code.startsWith('Arrow') && document.activeElement?.matches('input, select')) return;
@@ -438,11 +444,12 @@ async function start() {
   drawShow();
   $('mouse').value = prefs.mouse; $('mouse').oninput = (e) => { prefs.mouse = +e.target.value; savePrefs(); };
   $('mouse').addEventListener('pointerup', (e) => e.target.blur());
+  $('gaze').value = String(prefs.gaze); $('gaze').onchange = (e) => { prefs.gaze = +e.target.value; e.target.blur(); savePrefs(); };
   $('invert').checked = prefs.invert; $('invert').onchange = (e) => { prefs.invert = e.target.checked; e.target.blur(); savePrefs(); };
   /** Escape cierra lo que esté más arriba; si no hay nada, abre el menú */
   function escape() {
     if (!$('settings').hidden) { $('settings').hidden = true; return $('setBtn').setAttribute('aria-expanded', false); }
-    if (watch) { follow(0); return setPc(true, 'sondas'); }
+    if (watch) { follow(0); return setPc(true, 'planeta'); }
     if (pc.box) return showBox(null); if (pc.open) return setPc(false); if (mode === 'ship' && astro.cancel()) return; openMenu();
   }
   // Controles: clic en una acción y después la tecla nueva
@@ -550,14 +557,15 @@ async function start() {
   const findBody = (ref) => (ref && ref[0] < cat.n ? getSystem(ref[0]).bodies.find((b) => b.id === ref[1]) : null);
 
   /** Pone la nave en un instante del despegue de la Luna */
-  let site = null, prepared = 0;
+  let site = null, prepared = 0, path = null; // path: cuánto subir de más para esquivar montañas
   const home = body('moon'), dest = body('mars'), inBody = (b, v) => v.applyQuaternion(b.quat.clone().invert());
   const toDest = () => dest.upos.sub(home.upos, new THREE.Vector3());
   const pickSite = () => bestSite(inBody(home, sol.star.upos.sub(home.upos, new THREE.Vector3()).normalize()), inBody(home, toDest().normalize()));
   function placeIntro(t) {
     const up = new THREE.Vector3(...site.dir).applyQuaternion(home.quat), r0 = home.radius + (home.relief ? home.relief.ground(...site.dir) : 0) + surface.legs;
-    const p = intro.pose(t, up, r0, toDest());
-    surface.reset(); orbit.stop(); freed = null; surface.alt = intro.climb(t); surface.gear = 1 - smooth(0.4, 4, surface.alt);
+    const clear = !home.relief ? undefined : path?.site === site && path.relief === home.relief ? path.f : (path = { site, relief: home.relief, f: intro.clearing(up, r0, toDest(), (d) => { const v = inBody(home, d.clone()); return home.radius + home.relief.ground(v.x, v.y, v.z) + surface.legs; }) }).f;
+    const p = intro.pose(t, up, r0, toDest(), clear);
+    surface.reset(); orbit.stop(); freed = null; surface.alt = intro.climb(t) + (clear?.(t) || 0); surface.gear = 1 - smooth(0.4, 4, surface.alt);
     ship.place(home, p.rel); ship.quat.copy(p.quat); ship.body.copy(p.body); ship.level = null; ship.roll = 0;
     ship.power = p.power; ship.shake = ship.calm ? 0 : p.shake * 0.0026;
     return p;
@@ -574,7 +582,7 @@ async function start() {
     ship.craft.restore(saved.craft || { hull: ship.hull.id, fuel: Infinity }); ship.refit(); ship.craft.fuel = Math.min(ship.craft.fuel, ship.craft.spec.fuel); if (!saved.craft) ship.craft.fill();
     ship.showParts(); tutorial = !!saved.tutorial; done = saved.done || {}; if (saved.post) post.restore(saved.post);
     if (saved.fleet) { fleet = new Fleet(saved.fleet); walk.restore(saved.walk); document.body.dataset.walk = walk.on ? 'on' : ''; }
-    else if (!rules.explore && !tutorial) { done.launch = true; if (done.mars || r !== home) done.orbit = true; starter(); } // partida anterior a las sondas: no se pierde el piloto automático
+    else if (!rules.explore && !tutorial) { done.launch = true; if (done.mars) done.probe = true; if (done.mars || r !== home) done.orbit = true; starter(); } // partida anterior a las sondas: no se pierde el piloto automático
     if (done.mars) done.orbit = true;
     surface.restore(saved.surface);
     if (r && saved.orbit) { orbit.start(ship, r); orbit.n.fromArray(saved.orbit).normalize(); orbit.look = false; }
@@ -637,31 +645,44 @@ async function start() {
     toss: ({ id }) => { const d = drone(id), r = id.slice(id.indexOf('-') + 1), t = fleet.drop(d, r, d.body ? bodyOf(d.body) : null, ship.craft.up); if (t) hint(`${d.name} soltó ${fmt(t * 1000, 0)} kg de ${GOODS[r].name.toLowerCase()}`, 4000); save(); },
     dig: ({ id, v }) => { const d = drone(id); if (fleet.dig(d, v, bodyOf(d.body), ship.craft.up)) hint(`${d.name} ahora junta ${GOODS[v].name.toLowerCase()}`, 4000); save(); },
     mode: ({ id, v }) => { const m = ship.craft.deck.get(id); m.mode = v; m.run = false; wired(); }, level: ({ id, v }) => { ship.craft.deck.get(id).level = +v; save(); }, first: ({ id }) => { ship.craft.deck.first(+id); save(); },
-    wire: ({ id }) => { const D = ship.craft.deck, left = D.wire(D.get(id), false, rules.explore ? { cargo: { metal: 1 } } : ship.craft); if (left.length) hint(`No pude unir: ${left.map((l) => (l.line === 'cable' ? 'energía' : GOODS[l.res].name.toLowerCase())).join(', ')}. Despejá el piso o hacelo a mano`, 6000); wired(); },
+    wire: ({ id }) => { const D = ship.craft.deck, m = D.get(id), left = D.wire(m, D.links(m).every((l) => l.ok || l.opt), rules.explore ? { cargo: { metal: 1 } } : ship.craft); if (left.length) hint(`No pude unir: ${left.map((l) => (l.line === 'cable' ? 'energía' : goodName(l.res).toLowerCase())).join(', ')}. Despejá el piso o hacelo a mano`, 6000); wired(); },
     take: ({ id }) => { astro.take(ship.craft.deck.get(id)); if (pc.box) showBox(null); pc.pick = null; save(); },
-    room: ({ type, i, j }) => { const c = ship.craft, D = c.deck; if (D.canRoom(type, +i, +j) || (!rules.explore && !pay(c, ROOMS[type].cost))) return; D.addRoom(type, +i, +j); ship.refit(); done.grown = true; pc.pick = null; if (pc.box) showBox(null); hint(`Sala nueva, ${ROOMS[type].name.toLowerCase()}: ${ROOMS[type].text}`, 5000); save(); },
+    room: ({ type, i, j }) => { const c = ship.craft, D = c.deck; if (D.canRoom(type, +i, +j) || (!rules.explore && !pay(c, ROOMS[type].cost))) return; D.addRoom(type, +i, +j); ship.refit(); done.grown = true; pc.pick = null; if (pc.box) showBox(null); hint(`${ROOMS[type].name}, lista: ${ROOMS[type].text}`, 5000); save(); },
     dropRoom: ({ i, j }) => {
       const c = ship.craft, D = c.deck, r = D.room(+i, +j); if (!r || D.canDropRoom(r)) return; if (r.type === 'bodega' && c.load > c.spec.hold - 6) return hint('Primero hacé lugar: la carga no entra en lo que queda', 4000); if (r.type === 'hangar' && fleet.list.length > c.spec.slots - 2) return hint('Hay sondas en ese hangar', 4000);
-      D.dropRoom(r); let lost = 0; if (!rules.explore && !r.base) for (const [k, t] of Object.entries(ROOMS[r.type].cost)) lost += t - c.store(k, t); if (lost > 1e-6) hint(`La bodega está llena: se perdieron ${fmt(lost * 1000, 0)} kg de materiales`, 6000); c.fuel = Math.min(c.fuel, c.spec.fuel); c.o2 = Math.min(c.o2, c.spec.o2); ship.refit(); pc.pick = null; save();
+      D.dropRoom(r); let lost = 0; if (!rules.explore) for (const [k, t] of Object.entries(RADIATOR.cost)) lost += t * (r.rad || 0) - c.store(k, t * (r.rad || 0)); if (!rules.explore && !r.base) for (const [k, t] of Object.entries(ROOMS[r.type].cost)) lost += t - c.store(k, t); if (lost > 1e-6) hint(`La bodega está llena: se perdieron ${fmt(lost * 1000, 0)} kg de materiales`, 6000); c.fuel = Math.min(c.fuel, c.spec.fuel); c.o2 = Math.min(c.o2, c.spec.o2); ship.refit(); pc.pick = null; save();
     },
     upgrade: ({ id }) => { const c = ship.craft; if (c.up[id] || (!rules.explore && !pay(c, UPGRADES[id].cost))) return; c.up[id] = true; done.upgrade = true; hint(`${UPGRADES[id].name}: ${UPGRADES[id].text}`, 5000); save(); },
     drone: ({ id }) => { const c = ship.craft; if (fleet.list.length >= c.spec.slots || (!rules.explore && !pay(c, DRONES[id].cost))) return; fleet.add(id); hint(`${fleet.list.at(-1).name} listo en el hangar`, 4000); save(); },
+    recipe: ({ id, v }) => { ship.craft.deck.get(id).recipe = v; save(); },
+    valve: ({ line, x, z }) => { ship.craft.deck.valve(line, +x, +z); save(); },
+    refuel: () => { const n = ship.craft.refuel(); hint(n > 1e-4 ? `El tanque subió ${fmt(n, n < 1 ? 2 : 1)} t` : 'El tanque está lleno', 4000); save(); },
+    rad: ({ i, j, v }) => {
+      const c = ship.craft, r = c.deck.room(+i, +j), n = +v - (r?.rad || 0); if (!r || !n || +v > RADIATOR.max) return; const cost = Object.fromEntries(Object.entries(RADIATOR.cost).map(([k, t]) => [k, t * Math.abs(n)]));
+      if (!rules.explore) { if (n > 0) { if (!pay(c, cost)) return hint('Faltan materiales para el radiador', 3000); } else for (const k in cost) c.store(k, cost[k]); } r.rad = +v; c.deck.touch(); ship.refit(); save();
+    },
+    mod: ({ id, v }) => { const no = fleet.fit(fleet.get(id), v, ship.craft, rules.explore); if (no) hint(no, 3000); save(); },
+    scan: () => { const b = orbit.body; if (!b || !orbit.settled) return hint('El escáner funciona con la nave en órbita', 4000); fleet.survey.on = b.id; save(); },
     dump: ({ id }) => { delete ship.craft.cargo[id]; save(); },
     rescue: () => { setPc(false); rescue('Te remolcaron hasta la Luna. Pasaron 3 días y perdiste la carga'); },
-  }, { get craft() { return ship.craft; }, get fleet() { return fleet; }, get post() { return post; }, body: () => (orbit.body && orbit.settled ? orbit.body : null), bodyOf, get free() { return rules.explore; }, get wired() { return !!done.wired || !!done.probe; } });
+  }, { get craft() { return ship.craft; }, get fleet() { return fleet; }, get post() { return post; }, body: () => (orbit.body && orbit.settled ? orbit.body : null), bodyOf, get free() { return rules.explore; }, get wired() { return !!done.wired || !!done.probe; }, get target() { return selected?.kind === 'body' ? selected : null; } });
   const probes = new DroneView(scene);
   const docked = () => (orbit.body && orbit.settled ? orbit.body.id : '');
   function sendProbe(o) {
     const d = fleet.get(o.drone), b = orbit.body; if (!b || !orbit.settled) return hint('Las sondas salen con la nave en órbita', 4000);
-    if (!fleet.launch(d, b, o, ship.craft.up)) return; d.at = [b.system.idx, b.id]; done.sent = true; save();
+    if (!fleet.launch(d, b, o, ship.craft.up, ship.craft)) return; d.at = [b.system.idx, b.id]; done.sent = true; save();
   }
   /** Sondas y taller: siguen el reloj del juego, estés donde estés */
+  const lapOf = (b) => 2 * Math.PI * Math.sqrt(orbitRadius(b) ** 3 / gmOf(b)) / 3600;
   function industry(h) {
+    const star = active?.star; ship.craft.au = star ? star.upos.sub(ship.pos, tmp).length() / AU / Math.sqrt(star.lum || 1) : 1e3;
+    if (docked() && fleet.survey.on) { const b = orbit.body, all = fleet.survey.run(h, b, lapOf(b)); if (all.length) { done.scan = true; hint(fleet.survey.done(b) >= 1 ? `${b.name}: escaneo completo, ${sitesOf(b).length} lugares para tus sondas` : `Escáner: ${all[0].name}`, 5000); if (fleet.survey.done(b) >= 1) refreshInfo(); save(); } }
     run(h, ship.craft, fleet); fleet.run(h, docked(), ship.craft, ship.craft.up, bodyOf);
     for (const [e, d] of fleet.events.splice(0)) {
       if (e === 'sale') hint(`${d.name} en camino ${con('a', d.world)}: ${d.site}`, 5000);
       if (e === 'entrada') { if (!done[`baja-${d.body}`] && orbit.body?.id === d.body) { done[`baja-${d.body}`] = true; slow = d.id; } hint(d.body === 'mars' ? 'Siete minutos de terror: la sonda baja sola y no la podés ayudar' : `${d.name} empieza el descenso`, 6000); }
       if (e === 'trabajo') hint(`${d.name} se posó en ${d.site}. Empieza a juntar ${GOODS[d.res].name.toLowerCase()}`, 6000);
+      if (e === 'agotada') hint(`${d.name} no salió: ya no queda ${GOODS[d.order.res].name.toLowerCase()} en ${d.site}. Elegile otra veta`, 8000);
       if (e === 'espera') hint(`${d.name} te espera en órbita ${con('de', d.world)}`, 6000);
       if (e === 'vuelve') { const l = fleet.log[0], got = Object.entries(l.bag); if (got.length) done.back = true; hint(got.length ? `${l.name} volvió con ${got.map(([r, t]) => `${fmt(t * 1000, 0)} kg de ${GOODS[r].name.toLowerCase()}`).join(' y ')}${d.cargo ? '. La bodega está llena: parte quedó en la sonda' : ''}` : `${l.name} volvió vacía`, 8000); if (watch === d.id) setTimeout(() => { if (watch === d.id && d.phase === 'nave') follow(0); }, 3500); }
       save();
@@ -699,12 +720,12 @@ async function start() {
       return { title: 'Volá a Marte a mano', steps: [['Despegá de la Luna', !landed], ['Apuntá a Marte: [R]', !landed && (fast || off < 0.05)], ['Acelerá: [W] dos veces deja el motor fijo', fast || near], ['La computadora frena al acercarte', near]],
         go: atHome() ? ['Despegar ([X])', () => { take(); launch(); refreshInfo(); }] : off > 0.05 && !aligning ? ['Apuntar a Marte ([R])', () => { take(); aligning = true; }] : null, note: landed ? '' : hid ? `${con('', hid.name).replace(/^./, (x) => x.toUpperCase())} tapa a Marte. Rodeala o esperá a que asome` : fast && off > 0.05 ? 'Marte se mueve: volvé a apuntar cada tanto' : walk.on ? 'El motor sigue fijo y la computadora sostiene el rumbo. Tenés unos minutos para unir el electrolizador ([B]).' : pinned ? 'Mientras viajás podés levantarte ([F]) y adelantar trabajo en la nave.' : '' };
     }
-    if (!done.probe && !done.mars) {
+    if (!done.probe && !done.electro) { // aterrizar antes de tiempo no saltea esta parte
       const d = fleet.out[0], kg = (c.cargo.metal || 0) * 1000, D = c.deck, gen = wiredGen(D), built = D.items.some((x) => x.kind === 'generador'), here = orbit.body === m, el = D.items.find((x) => x.kind === 'electro'), wire = !!done.wired || wiredElectro(D), miss = el ? D.links(el).filter((l) => !l.ok && !l.opt) : [], smelt = built || kg >= 25, horno = D.items.find((x) => x.kind === 'horno');
-      const out = !!done.sent && (!!done.back || fleet.out.length > 0), steps = [['Lanzá la Chingolo: computadora, Sondas', out], [wire || !miss.length ? 'Uní el electrolizador' : `Uní el electrolizador: ${{ cable: 'cable', tubo: 'tubo de hielo', cano: 'caño de oxígeno' }[miss[0].line]} (${4 - miss.length} de 3)`, wire], ['Ponelo en Automática', !!done.rule], [`Conectá la fundidora: ${fmt(Math.min(25, smelt ? 25 : kg), 0)} de 25 kg de metal`, smelt], ['Construí un generador y unilo a un cable', gen], ['Recibí la carga de la sonda', !!done.back]], now = steps.findIndex(([, ok]) => !ok);
-      const how = [done.sent && !out ? 'La sonda volvió vacía: mandala otra vez.' : '', { cable: '[B] y elegí Cable. Un clic en un cable ya tendido y otro al lado del electrolizador.', tubo: '[B] y elegí Tubo. Un clic en la entrada de hielo de la máquina y otro junto a la boca de carga.', cano: '[B] y elegí Caño. Un clic en la salida de oxígeno de la máquina y otro junto al tanque de la cabina.' }[miss[0]?.line] || '', 'Parate enfrente y usalo con [F].', horno && D.ready(horno) ? 'Prendela con [F]. El reactor da 60 kW: no alcanza para todo a la vez.' : 'Necesita cable y dos tubos: uno para el regolito y otro para el metal.', '[B] y elegí Generador. Después, cable.', ''][now] || '';
-      return { title: 'Tu nave, a trabajar', steps, go: !here && !done.back ? (auto.target || orbit.body || surface.landed || rising ? travel(m) : ['Volver a la órbita ([G])', () => { take(); if (setTarget(m)) engage(); }]) : now === 0 ? tab('sondas', 'Preparar la sonda') : now > 0 && now < 5 && !walk.on ? ['Levantarte ([F])', () => { setPc(false); standUp(); }] : null,
-        note: how || (d ? `${d.name}: ${PHASES[d.phase].toLowerCase()}${d.phase === 'espera' ? '' : `, ${fleet.left(d) < 1 / 60 ? 'llegando' : `vuelve en ${hours(fleet.left(d))}`}`}` : ''), at: [null, 'electro', 'electro', 'horno', null, null][now] };
+      const out = !!done.sent && (!!done.back || fleet.out.length > 0), seen = !!done.scan || out || fleet.survey.found(m).length > 0, steps = [['Escaneá Marte: computadora, Planeta', seen], ['Lanzá la Chingolo a una de las vetas', out], [wire || !miss.length ? 'Uní el electrolizador' : `Uní el electrolizador. Falta: ${miss.map((l) => ({ cable: 'cable', tubo: 'tubo de hielo', cano: 'caño de oxígeno' })[l.line]).join(', ').replace(/, ([^,]*)$/, ' y $1')}`, wire], ['Ponelo en Automática', !!done.rule], [`Conectá la fundidora: ${fmt(Math.min(25, smelt ? 25 : kg), 0)} de 25 kg de metal`, smelt], ['Construí un generador y unilo a un cable', gen], ['Recibí la carga de la sonda', !!done.back]], now = steps.findIndex(([, ok]) => !ok);
+      const how = [fleet.survey.on ? `Barriendo la superficie: ${fmt(fleet.survey.done(m) * 100, 0)} %` : 'El escáner mira el suelo desde la órbita y marca dónde hay más de cada mineral.', done.sent && !out ? 'La sonda volvió vacía: mandala otra vez.' : '', { cable: '[B] y elegí Cable. Un clic en un cable ya tendido y otro al lado del electrolizador.', tubo: '[B] y elegí Tubo. Un clic en la entrada de hielo de la máquina y otro junto a la boca de carga.', cano: '[B] y elegí Caño. Un clic en la salida de oxígeno de la máquina y otro junto al tanque de la cabina.' }[miss[0]?.line] || '', 'Parate enfrente y usalo con [F].', horno && D.ready(horno) ? 'Prendela con [F]. El reactor da 60 kW: no alcanza para todo a la vez.' : 'Necesita cable y dos tubos: uno para el mineral que entra y otro para el metal que sale.', '[B] y elegí Generador. Después, cable.', ''][now] || '';
+      return { title: 'Tu nave, a trabajar', steps, go: !here && !done.back ? (landed && there ? ['Volver a la órbita ([X])', () => { take(); launch(); refreshInfo(); }] : auto.target || orbit.body || landed || rising ? travel(m) : ['Volver a la órbita ([G])', () => { take(); if (setTarget(m)) engage(); }]) : now < 2 ? tab('planeta', now ? 'Preparar la sonda' : 'Abrir el escáner') : now < 6 && !walk.on ? ['Levantarte ([F])', () => { setPc(false); standUp(); }] : null,
+        note: how || (d ? `${d.name}: ${PHASES[d.phase].toLowerCase()}${d.phase === 'espera' ? '' : `, ${fleet.left(d) < 1 / 60 ? 'llegando' : `vuelve en ${hours(fleet.left(d))}`}`}` : ''), at: [null, null, 'electro', 'electro', 'horno', null, null][now] };
     }
     if (!done.mars) return { title: 'Aterrizá en Marte', steps: [['Volvé a la órbita de Marte', ship.ref === m], ['Aterrizá', false]], go: travel(m) };
     if (!done.electro) {
@@ -713,15 +734,21 @@ async function start() {
     }
     if (!done.home) {
       const full = Object.keys(done.haul || {}).some((r) => c.cargo[r] > 0.001);
-      return { title: 'Primera entrega', steps: [...(there || full ? [] : [['Volvé a Marte', false]]), ['Cargá lo que produjo el puesto', full], ['Llevalo a la Luna', false]], go: full ? travel(home) : there ? open : travel(m), note: full ? 'La base paga la primera entrega con titanio y silicio.' : '' };
+      return { title: 'Primera entrega', steps: [...(there || full ? [] : [['Volvé a Marte', false]]), ['Cargá lo que produjo el puesto', full], ['Llevalo a la Luna', false]], go: full ? travel(home) : there ? open : travel(m), note: full ? 'La base paga la primera entrega con titanio, silicio y nitrógeno.' : '' };
     }
-    return { title: 'Hacé crecer tu nave', steps: [['Sumá una sala: computadora, Nave', !!done.grown], ['Instalá una mejora: computadora, Bodega', !!done.upgrade], ['Traé titanio, silicio o azufre con una sonda', ['titanio', 'silicio', 'azufre'].some((r) => c.cargo[r] > 0.01) || !!done.grown]].slice(0, 3), note: done.grown && done.upgrade ? 'Cada mundo tiene recursos distintos. Elegí el próximo en el mapa ([F2]).' : '' };
+    const D = c.deck, shop = D.items.some((x) => x.kind === 'taller');
+    return { title: 'Hacé crecer tu nave', steps: [['Construí un Taller de piezas ([B])', shop || !!done.shop], ['Fabricá placas con metal', !!done.plates], ['Sumá una sala: computadora, Nave, Ampliar', !!done.grown], ['Instalá una mejora: computadora, Bodega', !!done.upgrade]], note: done.grown && done.upgrade ? 'Cada mundo tiene recursos distintos. Elegí el próximo en el mapa ([F2]).' : shop ? '' : 'Cuesta 120 kg de metal y 5 de silicio, que sale de fundir sílice.' };
   }
   let missionKey = '', missionGo = null;
+  /** Lista corta: lo hecho en un renglón, el paso actual y los dos que siguen */
+  function stepList(steps, now) {
+    const li = (c, t) => `<li class="${c}">${t}</li>`, done = steps.filter(([, ok]) => ok), rest = steps.filter(([, ok], i) => !ok && i !== now);
+    return (done.length > 1 ? li('done', `${done.length} de ${steps.length} pasos listos`) : done.map(([t]) => li('done', t)).join('')) + (now >= 0 ? li('now', steps[now][0]) : '') + rest.slice(0, 2).map(([t]) => li('', t)).join('') + (rest.length > 2 ? li('more', `y ${rest.length - 2} más`) : '');
+  }
   function drawMission() {
     const o = mode === 'ship' || (mode === 'free' && tutorial) ? objective() : null; missionGo = o?.go?.[1] || null;
     const now = o ? o.steps.findIndex(([, ok]) => !ok) : -1, busy = o && !o.go && (auto.target || rising || surface.lift > 0 || surface.lander || orbit.body) ? flightStatus() : '';
-    const html = keyText(o ? `<strong>${o.title}</strong>${o.steps.length ? `<ol>${o.steps.map(([t, ok], i) => `<li class="${ok ? 'done' : i === now ? 'now' : ''}">${t}</li>`).join('')}</ol>` : ''}${o.note || busy ? `<p>${o.note || busy}</p>` : ''}${o.go ? `<button>${o.go[0]}</button>` : ''}` : '');
+    const html = keyText(o ? `<strong>${o.title}</strong>${o.steps.length ? `<ol>${stepList(o.steps, now)}</ol>` : ''}${o.note || busy ? `<p>${o.note || busy}</p>` : ''}${o.go ? `<button>${o.go[0]}</button>` : ''}` : '');
     if (html === missionKey || missionHeld) return;
     const focused = $('mission').contains(document.activeElement);
     missionKey = html; $('mission').innerHTML = html; $('mission').hidden = !html; if (focused) $('mission').querySelector('button')?.focus({ preventScroll: true });
@@ -817,10 +844,16 @@ async function start() {
   let drag = null, chase = 1; // chase: distancia de la cámara que sigue a una sonda
   let noLock = false; // el navegador no deja capturar el mouse: se mira arrastrando y el clic coloca igual
   const locked = () => document.pointerLockElement === canvas;
+  // Mirar alrededor sin girar la nave: con un botón del mouse (Ajustes) o con la tecla
+  const steady = new Steady(); let gazing = false; const stopGaze = () => { gazing = false; };
+  canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); if (e.button === prefs.gaze) gazing = true; });
+  addEventListener('mouseup', (e) => { if (e.button === prefs.gaze) stopGaze(); }); addEventListener('blur', stopGaze);
+  document.addEventListener('pointerlockchange', () => { steady.reset(performance.now()); if (!locked()) stopGaze(); });
+  const gaze = () => mode === 'ship' && !walk.on && !menus() && !watch && !pc.outside && (gazing || !!keys.KeyZ);
   const turn = (dx, dy) => {
     if (mode === 'menu' || mode === 'cine') return;
     dx *= prefs.mouse; dy *= prefs.mouse * (prefs.invert && mode === 'ship' ? -1 : 1);
-    if (mode === 'ship') { if (watch || pc.outside) return pc.rotate(dx, dy); if (menus()) return; if (walk.on) return walk.look(dx, dy); if (auto.target) return; ship.steer(dx * 0.0022, dy * 0.0022); if (Math.hypot(dx, dy) > 2) aligning = false; }
+    if (mode === 'ship') { if (watch || pc.outside) return pc.rotate(dx, dy); if (menus()) return; if (walk.on) return walk.look(dx, dy); if (gaze()) return ship.glance(dx * 0.003, dy * 0.003); if (auto.target) return; ship.steer(dx * 0.0022, dy * 0.0022); if (Math.hypot(dx, dy) > 2) aligning = false; }
     else free.rotate(dx * 0.005, dy * 0.005);
   };
   canvas.addEventListener('pointerdown', (e) => {
@@ -830,12 +863,12 @@ async function start() {
     if (pc.box) return showBox(null);
     if (mode === 'ship' && !pc.open && !watch && e.pointerType === 'mouse') {
       // Si el navegador no permite capturar el puntero, arrastrar funciona igual.
-      try { canvas.requestPointerLock()?.catch?.(() => { noLock = true; }); } catch { noLock = true; }
+      try { if (!locked()) lock(canvas).catch(() => { noLock = true; }); } catch { noLock = true; }
     } else canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   addEventListener('pointermove', (e) => {
-    if (locked()) return turn(e.movementX, e.movementY);
+    if (locked()) { const m = steady.filter(e.movementX, e.movementY, performance.now()); return m && turn(...m); }
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -895,7 +928,7 @@ async function start() {
   }
 
   // ----------------------------------------------------------- etiquetas
-  const labels = new Labels((t) => { if (mode === 'free' && t !== ship) tap(t); else if (t !== ship) setTarget(t); });
+  const labels = new Labels((t) => { if (t.vein !== undefined) { if (orbit.body === t.body) pc.trip.site = t.vein; else if (mode === 'free') select(t.body); return setPc(true, 'planeta'); } if (mode === 'free' && t !== ship) tap(t); else if (t !== ship) setTarget(t); });
   const tmp = new THREE.Vector3();
   const properTargets = proper.map((i) => ({ i, t: null }));
   function collectLabels() {
@@ -957,6 +990,11 @@ async function start() {
       if (it.hl) it.pri += 1000;
     }
     if (mode === 'free' && level < 5) items.push({ target: ship, name: 'Tu nave', cls: 'ship', view: ship.mesh.position.clone(), pri: 250 });
+    const v0 = mode === 'ship' ? orbit.body : world, veins = v0 && v0.kind === 'body' && !surface.landed && !watch ? fleet.survey.found(v0) : [];
+    if (veins.length && v0.px > 60) veins.forEach((s, i) => { // vetas del escáner, sobre el mundo
+      const main = s.main, view = new THREE.Vector3(...s.dir).applyQuaternion(v0.quat).multiplyScalar(v0.radius * 1.002).add(v0.view); if (view.dot(v0.view) > v0.view.lengthSq() - v0.radius * v0.radius * 1.004) return;
+      items.push({ target: (s.pin ||= { vein: i, body: v0 }), name: `${GOODS[main].name}${s.pure ? ' pura' : ''}`, cls: 'vein', view, level, hl: true, pri: 700 });
+    });
     if (selected && selected !== ship) {
       const it = items.find((i) => i.target === selected || (selected.starIdx != null && i.target.starIdx === selected.starIdx));
       if (it) { it.pri = 2000; it.cls += ' sel'; }
@@ -967,7 +1005,7 @@ async function start() {
 
   // --------------------------------------------------------------- bucle
   let pixAngle = 0.001, W = 0, H = 0;
-  const quality = new Quality(() => resize());
+  const quality = new Quality(() => resize()), bloom = new Bloom(renderer);
   $('quality').value = quality.choice;
   $('quality').onchange = (e) => { quality.set(e.target.value); e.target.blur(); };
   function resize() {
@@ -1000,11 +1038,16 @@ async function start() {
     }
     if (!atHome()) c.breathe(sec);
     industry(sec / 3600);
+    if (mode === 'ship' && done.wired && flight() && !training() && !surface.lander && !(surface.lift > 0) && !rising) {
+      const f = wear(c, dt); if (f) { const S = FAULTS[f.kind]; hint(`${what(c.deck, f)}. ${S.text}. ${walk.on ? 'Seguí la marca para arreglarlo' : 'Levantate ([F]) y seguí la marca'}`, 10000); save(); }
+    }
     if (surface.landed && surface.body === dest) done.mars = true;
+    if (!done.shop && c.deck.items.some((x) => x.kind === 'taller')) done.shop = true; if (!done.plates && c.cargo.placas > 0.01) done.plates = true;
     if (atHome() && done.electro && !done.home && done.haul) { // la base se queda con lo que trajiste del puesto y lo paga
       let t = 0; for (const r in done.haul) { const n = Math.min(done.haul[r], c.cargo[r] || 0); if (n > 0) { t += n; c.cargo[r] -= n; if (c.cargo[r] < 1e-6) delete c.cargo[r]; } }
-      if (t > 0.001) { done.home = true; const ti = c.store('titanio', 0.2), si = c.store('silicio', 0.15); hint(`Primera entrega: dejaste ${fmt(t * 1000, 0)} kg. La base te pagó con ${fmt(ti * 1000, 0)} kg de titanio y ${fmt(si * 1000, 0)} kg de silicio`, 10000); save(); }
+      if (t > 0.001) { done.home = true; const ti = c.store('titanio', 0.2), si = c.store('silicio', 0.15), ni = c.store('nitrogeno', 0.05); done.nitro = true; hint(`Primera entrega: dejaste ${fmt(t * 1000, 0)} kg. La base te pagó con ${fmt(ti * 1000, 0)} kg de titanio, ${fmt(si * 1000, 0)} de silicio y ${fmt(ni * 1000, 0)} de nitrógeno: lo que pide una Benteveo`, 10000); save(); }
     }
+    if (atHome() && done.home && !done.nitro) { done.nitro = true; if (c.store('nitrogeno', 0.05) > 0) { hint('La base te mandó 50 kg de nitrógeno: lo que pide una sonda Benteveo', 8000); save(); } } // entregas hechas antes de que se pagara
     if (!c.o2) return rescue('Te quedaste sin oxígeno. El equipo de rescate te llevó a la Luna: pasaron 3 días y perdiste la carga');
     if (sceneT > alarm && !surface.landed && !training() && (c.o2 < c.spec.o2 * 0.15 || !c.fuel)) { alarm = sceneT + 25; hint(!c.fuel ? 'Sin combustible: vas a la deriva. Podés pedir rescate desde la computadora ([M])' : `Queda oxígeno para ${fmt(c.days, 1)} días`, 7000); }
   }
@@ -1062,13 +1105,14 @@ async function start() {
     if (pinned) input = { ...input, KeyW: true };
     if (orbit.body && ['KeyW', 'KeyA', 'KeyD', 'KeyC', 'Space'].some((k) => input[k])) { hint(`Saliste de la órbita ${con('de', orbit.body.name)}: volás a mano`, 3500); leaveOrbit(); }
     ship.helm.turn(dt, ship.quat, ship.hull, orbit.body ? 0 : ship.speed);
+    if (input.KeyW && !walk.on && !auto.target && !orbit.body && !surface.landed && !rules.explore) { const k = ship.craft.balance.skew; if (k) ship.quat.multiply(_look.setFromEuler(_turn.set(0, -k * 0.5 * dt, 0))); } // peso a un costado: la proa se va sola
     approach();
     if (surface.lander && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].some((k) => input[k])) { surface.lander = null; hint('Tomaste el control', 2000); refreshInfo(); }
     const order = surface.lift > 0 ? surface.climb(dt) : auto.target ? auto.update(ship, sys ? sys.bodies : [], clearance) : null;
     if (order && !order.hold && surface.body && surface.alt < surface.body.radius * 0.06) order.dir.lerp(surface.up, 0.9 * smooth(0.06, 0.004, surface.alt / surface.body.radius)).normalize(); // salir hacia arriba
     if (auto.target && !order) { const t = auto.target; auto.stop(); if (!rules.explore || !['body', 'star'].includes(t.kind)) ship.vel.set(0, 0, 0); hint(`Llegaste ${con('a', t.name)}`, 5000); refreshInfo(); }
     if (!dt) { /* en pausa */ } else if (orbit.body) {
-      if (orbit.update(dt, ship, canLand(orbit.body) ? surface.floor(orbit.body) : limitRadius(orbit.body))) { const b = orbit.body; hint(mode === 'free' ? `Tu nave quedó en órbita ${con('de', b.name)}. [F2] para volver a ella` : `En órbita ${con('de', b.name)}, a ${dist(ship.rel.length() - b.radius)} · [W] para salir${canLand(b) && pilotOn() ? ' · [X] para aterrizar' : ''}`, 7000); save(); }
+      if (orbit.update(dt, ship, canLand(orbit.body) ? surface.floor(orbit.body) : limitRadius(orbit.body))) { const b = orbit.body; hint(mode === 'free' ? `Tu nave quedó en órbita ${con('de', b.name)}. [F2] para volver a ella` : `En órbita ${con('de', b.name)}, a ${dist(ship.rel.length() - b.radius)}${walk.on ? '' : ` · [W] para salir${canLand(b) && pilotOn() ? ' · [X] para aterrizar' : ''}`}`, 7000); save(); }
     } else if (training() && walk.on) { if (!called) { called = true; hint('Llegaste a Marte: sentate a pilotar', 9000); }
     } else if (training()) { called = false;
       if (manual.update(dt, ship, input, dest)) { done.orbit = rest = true; aligning = false; manual.reset(); orbit.start(ship, dest); hint('¡Estás en órbita! Piloto automático desbloqueado: [G] viaja solo y [X] aterriza solo', 10000); refreshInfo(); save(); }
@@ -1124,14 +1168,14 @@ async function start() {
       } else if (mode === 'menu') { ship.power += (0.12 - ship.power) * Math.min(1, dt * 2); ship.speed = 0; ship.bank.set(0, 0, 0); }
       ship.parked = !!surface.landed; ship.legs = surface.gear;
       if (mode === 'menu' && surface.landed) surface.settle(dt, {}, false);
-      ship.settle(dt);
+      ship.gaze.on = gaze(); ship.relax(now); ship.settle(dt);
       probes.tick({ ship, fleet, bodyOf, time: sceneT, jd });
       if (mode === 'ship' && watch && fleet.get(watch)?.phase !== 'nave' && probes.cameraFrom(cam, camera, fleet.get(watch), pc.yaw, pc.pitch, chase)) { /* sigue a la sonda */ }
       else if (mode === 'ship' && (pc.outside || watch)) ship.cameraManage(cam, camera, pc.yaw, pc.pitch, camera.aspect > 0.9 ? 0.15 : 0, 1.5);
       else if (mode === 'menu') {
         ship.cameraAround(cam, camera, sceneT, camera.aspect);
       } else if (mode === 'ship' && walk.on) ship.cameraWalk(cam, camera, walk.eye(ship.calm), walk.yaw, walk.pitch);
-      else { const T = mode === 'ship' && training() ? 0.52 : 0; ship.tilt = (ship.tilt || 0) + (T - (ship.tilt || 0)) * (1 - Math.exp(-dt * 1.2)); ship.cameraFrom(cam, camera); }
+      else { const T = mode === 'ship' && training() ? 0.52 : 0; ship.tiltV = (ship.tiltV || 0) + ((T - (ship.tilt || 0)) * 1.4 - (ship.tiltV || 0) * 2.4) * Math.min(dt, 0.1); ship.tilt = Math.max(0, (ship.tilt || 0) + ship.tiltV * Math.min(dt, 0.1)); /* entra y sale suave */ ship.cameraFrom(cam, camera); }
     } else {
       if (own && flight()) {
         ship.pos.toLy(camLy); const near = cat.nearest(camLy), sys = near.dist < NEAR_SYSTEM && !passing(near) ? getSystem(near.idx) : null;
@@ -1232,24 +1276,24 @@ async function start() {
     renderer.render(sky, camera);
     renderer.render(scene, camera);
     if (!indoors()) return;
-    const afoot = mode === 'ship' && walk.on, frame = afoot ? ship.frame() : camera.quaternion.clone().multiply(_look.setFromEuler(_turn.set(SEAT_LOOK, 0, 0))), inv = frame.clone().invert(), drill = mode === 'ship' && training() && manual.info, t = mode === 'cine' ? dest : selected, at = t && t !== ship ? t.upos.sub(ship.pos, new THREE.Vector3()) : null;
+    const afoot = mode === 'ship' && walk.on, frame = afoot ? ship.frame() : camera.quaternion.clone().multiply(ship.head(_look).invert()), inv = frame.clone().invert(), drill = mode === 'ship' && training() && manual.info, t = mode === 'cine' ? dest : selected, at = t && t !== ship ? t.upos.sub(ship.pos, new THREE.Vector3()) : null;
     const v = (drill ? pointer(new THREE.Vector3()) : at)?.clone().applyQuaternion(inv), d = new Date((jd - 2440587.5) * 86400000);
-    const c = ship.craft, state = { ...(rules.explore ? {} : { fuel: c.fuel / c.spec.fuel, o2: c.o2 / c.spec.o2, fuelText: `${fmt(c.fuel, 1)} t`, o2Text: `${fmt(c.days, 1)} días`, accel: ship.power > 0.02 ? c.accel / G0 * Math.min(1, ship.power) : 0, warp: ship.warp }), speed: ship.speed, power: ship.power, ref: ship.ref?.name, alt: altitude(), status: flightStatus(), alert: danger() && `Peligro: muy cerca ${con('de', danger())}. Soltá los mandos`, back: rules.explore || mode === 'cine' ? null : shownBack, target: surface.landed && surface.body === t ? '' : t?.name, targetDist: at ? Math.max(0, at.length() - (t.kind === 'body' ? t.radius : 0)) : 0,
+    const c = ship.craft, state = { ...(rules.explore ? {} : { fuel: c.fuel / c.spec.fuel, o2: c.o2 / c.spec.o2, fuelText: `${fmt(c.fuel, 1)} t`, o2Text: `${fmt(c.days, 1)} días`, accel: ship.power > 0.02 ? c.accel / G0 * Math.min(1, ship.power) : 0, warp: ship.warp }), speed: ship.speed, power: ship.power, ref: ship.ref?.name, alt: altitude(), status: flightStatus(), alert: danger() && `Peligro: muy cerca ${con('de', danger())}. Soltá los mandos` || (c.deck.faults[0] ? `Avería: ${what(c.deck, c.deck.faults[0])}` : ''), back: rules.explore || mode === 'cine' ? null : shownBack, target: surface.landed && surface.body === t ? '' : t?.name, targetDist: at ? Math.max(0, at.length() - (t.kind === 'body' ? t.radius : 0)) : 0,
       aim: v && { x: v.x, y: v.y, ang: Math.atan2(Math.hypot(v.x, v.y), -v.z) }, date: isNaN(d) ? '' : d.toLocaleDateString('es-AR', { dateStyle: 'medium' }) };
     const D = c.deck, H = ship.helm.spin, dt = clamp(sceneT - shownT, 0, 0.1), w = rates(c, fleet.need()), k = afoot || mode === 'cine' ? {} : keys;
     interior.setDeck(D, c.fit);
     const flows = (kind) => { const on = D.grid(kind).map(() => false); for (const m of D.items) if (w.k[m.id] > 0) for (const l of D.links(m)) if (l.line === kind && l.ok) on[l.net] = true; return on; };
-    interior.update(dt, { time: sceneT, seated: !afoot, walk: walk.pace, tool: afoot ? walk.tool : null, warn: w.why, work: w.k, flow: { cable: flows('cable'), cano: flows('cano'), tubo: flows('tubo') }, screens: state,
+    interior.update(dt, { time: sceneT, seated: !afoot, walk: walk.pace, tool: afoot ? walk.tool : null, page: afoot && !pc.open ? () => pc.html() : null, warn: w.why, work: w.k, flow: { cable: flows('cable'), cano: flows('cano'), tubo: flows('tubo') }, screens: state,
       helm: { x: clamp(-H.y * 1.4 + (k.KeyD ? 0.6 : 0) - (k.KeyA ? 0.6 : 0), -1, 1), y: clamp(H.x * 1.4, -1, 1), roll: clamp(-H.z * 1.4, -1, 1), power: ship.power } });
     const p = afoot ? astro.p : null; interior.preview(!p ? null : p.kind === 'machine' ? p : p.kind === 'line' ? { ...p, line: p.line } : null);
-    interior.focus(!afoot || p?.kind === 'machine' ? null : astro.t?.wall ? (astro.spotAt(astro.t.wall) && !walk.tool ? { wall: astro.t.wall } : null) : astro.t?.item ? { item: astro.t.item } : p?.kind === 'quitar' && p.tile ? { tile: p.tile, line: p.line } : null);
-    interior.render(renderer, camera, afoot ? _eye.fromArray(walk.eye(ship.calm)) : interior.seat, afoot ? _look.setFromEuler(_turn.set(walk.pitch, walk.yaw, 0, 'YXZ')) : _look.setFromEuler(_turn.set(-SEAT_LOOK, 0, 0)), ship.sunDir.clone().applyQuaternion(inv), Math.max(ship.light, 0.05));
+    interior.focus(!afoot || p?.kind === 'machine' ? null : astro.t?.wall ? (astro.spotAt(astro.t.wall) && !walk.tool ? { wall: astro.t.wall } : null) : astro.t?.item ? { item: astro.t.item } : (p?.kind === 'quitar' || p?.kind === 'llave') && p.tile ? { tile: p.tile, line: p.line } : null);
+    interior.render(renderer, camera, afoot ? _eye.fromArray(walk.eye(ship.calm)) : interior.seat, afoot ? _look.setFromEuler(_turn.set(walk.pitch, walk.yaw, 0, 'YXZ')) : ship.head(_look), ship.sunDir.clone().applyQuaternion(inv), Math.max(ship.light, 0.05));
     shownT = sceneT;
   }
 
   /** Marca el destino en pantalla, o señala hacia dónde girar si queda afuera */
   function drawTarget() {
-    $('cross').style.transform = `translateY(${-sight().toFixed(1)}px)`;
+    $('cross').style.transform = `translateY(${-sight().toFixed(1)}px)`; $('cross').style.opacity = ship.gaze.yaw || ship.gaze.pitch ? 0 : 1;
     const el = $('target'), t = selected;
     el.hidden = pc.open || walk.on || !!watch || !(mode === 'ship' || (mode === 'cine' && introT > 28 && introT < intro.OUTSIDE)) || !t || t === ship || (mode === 'ship' && surface.landed && surface.body === t);
     if (el.hidden) return;
@@ -1290,7 +1334,7 @@ async function start() {
   }
   /** Pregunta de una sonda */
   function drawCall() {
-    const d = (mode === 'ship' || mode === 'free') && !tutorial && !rules.explore ? fleet.call : null, hand = walk.on && walk.tool, key = d ? `${d.id}-${d.n}-${!!hand}` : ''; if (key === callKey) return; callKey = key;
+    const d = (mode === 'ship' || mode === 'free') && !tutorial ? fleet.call : null, hand = walk.on && walk.tool, key = d ? `${d.id}-${d.n}-${!!hand}` : ''; if (key === callKey) return; callKey = key;
     $('call').hidden = !d; if (d) { const c = CALLS[d.call]; $('call').innerHTML = `<strong>${d.name}: ${c.title}</strong><p>${c.text(d)}</p><div><button class="on" data-yes="1">${c.yes}${hand ? '' : ' (1)'}</button><button data-yes="">${c.no}${hand ? '' : ' (2)'}</button></div>`; document.exitPointerLock?.(); }
   }
   $('call').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; fleet.answer(!!b.dataset.yes); b.blur(); save(); };
@@ -1300,14 +1344,22 @@ async function start() {
   }
   /** Marca a pie: qué equipo hay que usar ahora */
   function drawWay() {
-    const el = $('way'), o = mode === 'ship' && walk.on && !menus() && !watch && !walk.tool ? (tutorial ? [STEPS[astro.step]?.at || 'puesto', STEPS[astro.step]?.text || 'Sentate a pilotar'] : objective()?.at) : null, kind = Array.isArray(o) ? o[0] : o, m = kind && ship.craft.deck.items.find((x) => x.kind === kind);
-    el.hidden = !m || astro.t?.item === m; if (el.hidden) return;
-    const e = walk.eye(true), v = new THREE.Vector3(...astro.spot(m)).sub(new THREE.Vector3(...e)), d = Math.hypot(v.x, v.z); v.applyQuaternion(_look.setFromEuler(_turn.set(walk.pitch, walk.yaw, 0, 'YXZ')).invert());
+    const D = ship.craft.deck, bad = !tutorial && mode === 'ship' && walk.on && !menus() && !watch && !astro.job ? D.faults[0] : null;
+    const el = $('way'), o = bad ? null : mode === 'ship' && walk.on && !menus() && !watch && !walk.tool ? (tutorial ? [STEPS[astro.step]?.at || 'puesto', STEPS[astro.step]?.text || 'Sentate a pilotar'] : objective()?.at) : null, kind = Array.isArray(o) ? o[0] : o, m = kind && ship.craft.deck.items.find((x) => x.kind === kind);
+    el.classList.toggle('bad', !!bad); el.hidden = bad ? astro.fault(astro.t) === bad : !m || astro.t?.item === m; if (el.hidden) return; const [bx, bz] = bad ? placeOf(D, bad) : [];
+    const e = walk.eye(true), v = new THREE.Vector3(...(bad ? [bx, bad.item !== undefined ? 1.4 : 0.15, bz] : astro.spot(m))).sub(new THREE.Vector3(...e)), d = Math.hypot(v.x, v.z); v.applyQuaternion(_look.setFromEuler(_turn.set(walk.pitch, walk.yaw, 0, 'YXZ')).invert());
     const f = H / 2 / Math.tan(camera.fov * Math.PI / 360), z = Math.max(0.1, Math.abs(v.z)); let x = v.x / z * f, y = -v.y / z * f; const off = v.z > 0 || Math.abs(x) > W / 2 - 60; if (off) { x = Math.sign(x || 1) * (W / 2 - 70); y = 0; } y = clamp(y, 90 - H / 2, H / 2 - 160);
-    el.style.transform = `translate(${(W / 2 + x).toFixed(1)}px,${(H / 2 + y).toFixed(1)}px)`; el.dataset.off = off ? (x < 0 ? 'l' : 'r') : ''; const t = `${Array.isArray(o) ? o[1] : MACH[kind].name} · ${fmt(d, 0)} m`; if (el.lastElementChild.textContent !== t) el.lastElementChild.textContent = t;
+    el.style.transform = `translate(${(W / 2 + x).toFixed(1)}px,${(H / 2 + y).toFixed(1)}px)`; el.dataset.off = off ? (x < 0 ? 'l' : 'r') : ''; const t = `${bad ? what(D, bad) : Array.isArray(o) ? o[1] : MACH[kind].name} · ${fmt(d, 0)} m`; if (el.lastElementChild.textContent !== t) el.lastElementChild.textContent = t;
   }
   /** Teclas útiles en este momento, y la sonda que se está siguiendo */
-  let barKey = '', watchKey = '';
+  let barKey = '', watchKey = '', vitalKey = '';
+  /** A pie no se ve el tablero: tanques, bodega y energía, abajo a la izquierda */
+  function drawVital() {
+    const on = mode === 'ship' && walk.on && !tutorial && !rules.explore && !menus() && !watch, el = $('vital'); el.hidden = !on; if (!on) return;
+    const c = ship.craft, sp = c.spec, r = rates(c, fleet.need()), cap = r.nets.reduce((a, n) => a + Math.min(n.supply + n.extra, 120), 0), row = (n, v, k, low) => `<div class="${low ? 'low' : ''}"><span>${n}</span><i><b style="width:${(clamp(k, 0, 1) * 100).toFixed(0)}%"></b></i><em>${v}</em></div>`;
+    const h = row('Combustible', `${fmt(c.fuel, 1)} t`, c.fuel / sp.fuel, c.fuel < sp.fuel * 0.2) + row('Oxígeno', `${fmt(c.days, 0)} días`, c.o2 / sp.o2, c.o2 < sp.o2 * 0.2) + row('Bodega', `${fmt(c.load, 1)} de ${fmt(sp.hold, 0)} t`, c.load / sp.hold, c.load > sp.hold * 0.98) + row('Energía en uso', `${fmt(r.load, 0)} de ${fmt(cap, 0)} kW`, cap ? r.load / cap : 0, cap > 0 && r.load > cap * 0.98) + (c.temp > 35 ? row('Temperatura', `${fmt(c.temp, 0)} °C`, (c.temp - 15) / 45, c.temp > 45) : '');
+    if (h !== vitalKey) el.innerHTML = vitalKey = h;
+  }
   function drawBar() {
     const l = mode === 'free' ? [['F2', 'Volver a la nave'], ['KeyM', 'Computadora']] : mode !== 'ship' || menus() || watch ? [] : walk.on ? (walk.tool ? [] : [['KeyF', 'Usar'], ...(tutorial ? [] : [['KeyB', 'Construir']]), ['KeyM', 'Computadora'], ['F2', 'Mapa']]) : [['KeyF', 'Levantarse'], ['KeyV', ship.view === 'chase' ? 'Cabina' : 'Tercera persona'], ...(pilotOn() ? [['KeyG', auto.target ? 'Cortar piloto' : 'Piloto automático']] : [['KeyR', 'Apuntar']]), ['KeyM', 'Computadora'], ['F2', 'Mapa']];
     const html = l.map(([c, t]) => `<span><kbd>${nameOf(keyOf(c))}</kbd>${t}</span>`).join(''); if (html !== barKey) $('bar').innerHTML = barKey = html;
@@ -1317,7 +1369,7 @@ async function start() {
   }
   const kgs = (b) => (sum(b) > 1e-6 ? Object.entries(b).map(([r, t]) => `${fmt(t * 1000, 0)} kg de ${GOODS[r].name.toLowerCase()}`).join(', ') : 'Sin carga'); let watchHeld = false;
   $('watch').onpointerdown = () => { watchHeld = true; }; addEventListener('pointerup', () => setTimeout(() => { watchHeld = false; }, 0));
-  $('watch').onclick = (e) => { const w = e.target.closest('button')?.dataset.w; if (w === 'pc') { follow(0); setPc(true, 'sondas'); } if (w === 'back') { const t = fleet.recall(fleet.get(watch)); if (t) hint(t, 5000); save(); } if (w === 'stop') follow(0); };
+  $('watch').onclick = (e) => { const w = e.target.closest('button')?.dataset.w; if (w === 'pc') { follow(0); setPc(true, 'planeta'); } if (w === 'back') { const t = fleet.recall(fleet.get(watch)); if (t) hint(t, 5000); save(); } if (w === 'stop') follow(0); };
   const paceName = (x) => (x >= 595 ? '1 min = 10 h' : x > 58 && x < 62 ? '1 min = 1 h' : `tiempo ×${fmt(x, 0)}`);
   function hud(now) {
     updateLevel(now);
@@ -1339,7 +1391,7 @@ async function start() {
     if ($('tdist') && selected) $('tdist').textContent = mode === 'ship' && surface.body === selected ? (surface.landed ? 'Estás en la superficie' : dist(Math.max(0, surface.alt))) : dist(Math.max(0, selected.upos.sub(ship.pos, tmp).length() - (!['body', 'star'].includes(selected.kind) ? 0 : selected.radius)));
     if (!paused) $('rate').textContent = clockName();
     $('speed').disabled = !rules.explore && flight();
-    drawBar(); drawMission(); shownBack = rules.explore || tutorial ? null : backHome();
+    drawBar(); drawVital(); drawMission(); shownBack = rules.explore || tutorial ? null : backHome();
     if (mode === 'ship') {
       const ref = ship.ref, c = ship.craft, tank = (n, v, t) => `<div class="tank${v < 0.2 ? ' low' : ''}"><span>${n}</span><i><b style="width:${v * 100}%"></b></i><em>${t}</em></div>`, st = flightStatus(), more = orbit.settled && orbit.body ? keyText(' · [W] para salir') : surface.landed ? keyText(' · [X] para despegar') : auto.target || orbit.body || surface.lander || rising || surface.lift > 0 ? '' : ` · potencia ${Math.round(ship.throttle * 100)} % · máx. ${speed(ship.vmax || 0)}`;
       $('nav').innerHTML = `<div class="big">${speed(ship.speed || 0)}</div>${surface.landed || orbit.body ? '' : `<div class="bar"><b style="width:${ship.throttle * 100}%"></b></div>`}<div>${st}${more}</div><div>${ref ? `${surface.landed ? (surface.landed.water ? 'Sobre el agua, en ' : 'En la superficie ') : `${dist(altitude())} `}` : 'Espacio interestelar'}<span></span></div>${surface.g > 1e-7 && ref.kind !== 'star' ? `<div>Gravedad ${fmt(surface.g * 1000, surface.g < 1e-5 ? 4 : 2)} m/s²${surface.assist ? '' : ' · sin asistencia'}</div>` : ''}${rules.explore ? '' : tank('Combustible', c.fuel / c.spec.fuel, `${fmt(c.fuel, 1)} t`) + tank('Oxígeno', c.o2 / c.spec.o2, `${fmt(c.days, 1)} días`) + (shownBack ? `<div class="home${shownBack.ok ? '' : ' low'}">${shownBack.name}: ${shownBack.text}</div>` : '')}<div class="path"></div>`;
@@ -1360,13 +1412,13 @@ async function start() {
     step(dt, now / 1000, mode === 'menu' ? Math.min(elapsed, elapsed / rate) : rate <= 1 ? elapsed : Math.min(elapsed, 1));
     for (const k of released) keys[k] = false;
     released.clear();
-    render();
+    render(); if (quality.level === 'alta') bloom.render(renderer);
     hud(now);
   }
   interior.setDeck(ship.craft.deck, ship.craft.fit); // la primera vez tarda: se arma durante la carga
   await Promise.race([Promise.all([renderer.compileAsync(interior.scene, camera), renderer.compileAsync(interior.top, camera)]), new Promise((r) => setTimeout(r, 6000))]);
   drawTime(); openMenu(); started = true;
-  if (import.meta.env.DEV) window.deriva = { probes, get post() { return post; }, build, objective, rules, orbit, approach, rescue, get done() { return done; }, get fleet() { return fleet; }, astro, walk, pc, setPc, standUp, sit, interior, follow, get watch() { return watch; }, manual, training, sendProbe, get aligning() { return aligning; }, set aligning(v) { aligning = v; }, set pinned(v) { pinned = v; }, get tutorial() { return tutorial; }, set tutorial(v) { tutorial = v; }, cat, auto, terrain, surface, base, landing, parkOnPad, placeIntro, SITES: MOON_SITES, set site(s) { site = s; }, get day() { return day; }, set jd(x) { jd = x; }, menu, intro, cockpit, engage, setTarget, openMenu, startIntro, endIntro, setView, prefs, get mode() { return mode; }, get introT() { return introT; }, set introT(t) { introT = t; }, ship, free, goTo, goBack, tap, trail, deep, quality, galaxy, setMode, keys, select, starTarget, getSystem, body, frame, renderer, camera, cam, local, milkyWay, pick,
+  if (import.meta.env.DEV) window.deriva = { bloom, probes, get post() { return post; }, build, objective, rules, orbit, approach, rescue, get done() { return done; }, get fleet() { return fleet; }, astro, walk, pc, setPc, standUp, sit, interior, follow, get watch() { return watch; }, manual, training, sendProbe, get aligning() { return aligning; }, set aligning(v) { aligning = v; }, set pinned(v) { pinned = v; }, get tutorial() { return tutorial; }, set tutorial(v) { tutorial = v; }, cat, auto, terrain, surface, base, landing, parkOnPad, placeIntro, SITES: MOON_SITES, set site(s) { site = s; }, get day() { return day; }, set jd(x) { jd = x; }, menu, intro, cockpit, engage, setTarget, openMenu, startIntro, endIntro, setView, prefs, get mode() { return mode; }, get introT() { return introT; }, set introT(t) { introT = t; }, ship, free, goTo, goBack, tap, trail, deep, quality, galaxy, setMode, keys, select, starTarget, getSystem, body, frame, renderer, camera, cam, local, milkyWay, pick,
     get active() { return active; }, get selected() { return selected; }, get jd() { return jd; }, get level() { return level; }, get world() { return world; }, set rate(r) { setRate(r); },
     /** Avanza la simulación sin depender del refresco de pantalla (pruebas) */
     advance(sec) { for (let t = 0; t < sec; t += 1 / 30) step(1 / 30, performance.now() / 1000); render(); hudT = 0; hud(performance.now()); } };
