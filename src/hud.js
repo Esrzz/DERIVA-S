@@ -106,23 +106,21 @@ export function setupSearch(find, onPick) {
 
 export const HELP = `
   <h2>DERIVA</h2>
+  <h3>A pie, por la nave</h3>
+  <dl><dt>[W] [A] [S] [D]</dt><dd>Caminar. [Shift] corre. El mouse mira: clic para capturarlo, <kbd>Esc</kbd> para soltarlo</dd>
+  <dt>[F]</dt><dd>Usar lo que tenés enfrente: sentarte a pilotar, la computadora, una máquina, o ampliar la nave desde una pared exterior</dd>
+  <dt>[B]</dt><dd>Construir. <kbd>1</kbd> a <kbd>9</kbd> o la rueda eligen; clic coloca; [R] gira; clic derecho cancela</dd></dl>
+  <p>Una máquina necesita cable hasta un generador y, según lo que haga, tubo (sólidos) o caño (gases) hasta la boca de carga o el tanque de oxígeno. Las líneas se tienden con un clic al principio y otro al final. Un caño lleva un solo gas.</p>
   <h3>Pilotar</h3>
-  <dl><dt><kbd>Mouse</kbd></dt><dd>Girar. Clic para capturar el puntero, <kbd>Esc</kbd> para soltarlo</dd>
-  <dt><kbd>W A S D</kbd></dt><dd>Acelerar, frenar (<kbd>S</kbd>) y corregir hacia los costados. Al soltar, seguís por inercia; no hay marcha atrás</dd>
-  <dt><kbd>Espacio</kbd> <kbd>C</kbd></dt><dd>Subir y bajar</dd><dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>Rolar</dd>
-  <dt><kbd>W</kbd> <kbd>W</kbd></dt><dd>Dos toques dejan el motor fijo, sin sostener la tecla</dd><dt><kbd>Shift</kbd></dt><dd>Doble aceleración</dd><dt><kbd>Rueda</kbd></dt><dd>Potencia del motor</dd>
-  <dt><kbd>T</kbd></dt><dd>Marcar como destino lo que está en la mira</dd><dt><kbd>Tab</kbd></dt><dd>Pasar al siguiente planeta o luna cercana. En Gestión recorre los botones</dd>
-  <dt><kbd>G</kbd></dt><dd>Piloto automático hacia el destino. Al llegar te deja en órbita. Acelerar te devuelve el control. En la historia se desbloquea con tu primera órbita a mano en Marte</dd><dt><kbd>R</kbd></dt><dd>Solo apuntar al destino</dd>
-  <dt><kbd>X</kbd></dt><dd>Aterrizar o despegar. En la historia solo se puede en la Luna y en Marte</dd><dt><kbd>H</kbd></dt><dd>Encender o apagar la asistencia. Apagada, caés con la gravedad real de cada mundo</dd>
-  <dt><kbd>V</kbd></dt><dd>Cambiar entre tercera persona y cabina</dd><dt><kbd>I</kbd></dt><dd>Abrir o cerrar la ficha completa</dd><dt><kbd>Flechas</kbd></dt><dd>Girar sin mouse</dd></dl>
-  <p>Cuanto más rápido vas, menos podés girar. Cerca de un mundo la computadora limita la velocidad y te pone en órbita. En viaje el reloj corre más rápido: hasta diez horas por cada minuto tuyo.</p>
-  <p>El motor es provisorio: fusión por pulsos, inspirado en el estudio Daedalus. Acelera a 1 g y llega a 5.000 km/s. El combustible sigue la ecuación del cohete y las órbitas usan la gravedad real. La computadora compensa la gravedad durante el viaje.</p>
-  <h3>Mapa</h3>
-  <dl><dt><kbd>Arrastrar</kbd></dt><dd>Girar alrededor del foco</dd><dt><kbd>Rueda</kbd></dt><dd>Acercar o alejar, de metros a millones de años luz</dd>
-  <dt><kbd>Clic</kbd></dt><dd>Seleccionar y ver su ficha, sin moverte</dd><dt><kbd>Doble clic</kbd></dt><dd>Viajar hacia el astro</dd><dt><kbd>Retroceso</kbd></dt><dd>Volver a la vista anterior</dd><dt><kbd>W A S D</kbd></dt><dd>Desplazar la vista</dd></dl>
-  <h3>General</h3>
-  <dl><dt><kbd>Esc</kbd></dt><dd>Menú (si el puntero está capturado, primero lo suelta)</dd><dt><kbd>F</kbd></dt><dd>Pasar de la nave al mapa. El piloto automático sigue mientras mirás</dd><dt><kbd>M</kbd></dt><dd>Gestión de la nave: motor, combustible, oxígeno, bodega, taller y sondas</dd><dt><kbd>/</kbd></dt><dd>Buscar</dd><dt><kbd>P</kbd></dt><dd>Pausar o reanudar</dd>
-  <dt><kbd>O</kbd> <kbd>L</kbd> <kbd>B</kbd></dt><dd>Órbitas, etiquetas, asteroides y cometas</dd></dl>
+  <dl><dt>[W] [A] [S] [D]</dt><dd>Acelerar, frenar ([S]) y corregir hacia los costados. Al soltar, seguís por inercia</dd>
+  <dt>[Espacio] [C]</dt><dd>Subir y bajar</dd><dt>[Q] [E]</dt><dd>Rolar</dd><dt>[W] [W]</dt><dd>Dos toques dejan el motor fijo</dd><dt>[Shift]</dt><dd>Doble aceleración</dd><dt><kbd>Rueda</kbd></dt><dd>Potencia del motor</dd>
+  <dt>[R]</dt><dd>Apuntar al destino</dd><dt>[G]</dt><dd>Piloto automático. En la historia se desbloquea con tu primera órbita a mano en Marte</dd><dt>[X]</dt><dd>Aterrizar o despegar</dd>
+  <dt>[T] [Tab]</dt><dd>Marcar lo que está en la mira, o pasar al siguiente destino</dd><dt>[V]</dt><dd>Primera o tercera persona</dd><dt>[H]</dt><dd>Asistencia. Apagada, caés con la gravedad real</dd><dt>[F]</dt><dd>Levantarte del asiento. La nave sigue su viaje</dd><dt><kbd>Flechas</kbd></dt><dd>Girar sin mouse</dd></dl>
+  <p>Cerca de un mundo la computadora limita la velocidad y te pone en órbita. En viaje el reloj corre más rápido: hasta diez horas por cada minuto tuyo. El motor es fusión por pulsos, inspirado en el estudio Daedalus: llega a 5.000 km/s y gasta según la ecuación del cohete.</p>
+  <h3>Pantallas</h3>
+  <dl><dt>[M]</dt><dd>Computadora: plano, máquinas, bodega y sondas</dd><dt>[F2]</dt><dd>Mapa. Arrastrar gira, la rueda acerca de metros a millones de años luz, clic elige y doble clic acerca</dd><dt><kbd>/</kbd></dt><dd>Buscar en el mapa</dd><dt><kbd>Retroceso</kbd></dt><dd>Volver a la vista anterior del mapa</dd>
+  <dt>[I]</dt><dd>Ficha completa</dd><dt>[P]</dt><dd>Pausa</dd><dt>[O] [L] [N] [J]</dt><dd>Órbitas, nombres, nebulosas y asteroides</dd><dt><kbd>Esc</kbd></dt><dd>Cerrar o abrir el menú</dd></dl>
+  <p>Todas las teclas se cambian en Ajustes, Controles.</p>
   <h3>Datos</h3>
   <p>Estrellas: <a href="https://www.astronexus.com/projects/hyg" target="_blank" rel="noopener">HYG v4.1</a>, de David Nash (CC BY-SA 4.0), convertida a coordenadas eclípticas y ampliada con estrellas del NASA Exoplanet Archive.
   Exoplanetas: NASA Exoplanet Archive. Órbitas, asteroides y cometas: NASA/JPL (Horizons y SBDB). Cúmulos: catálogos de Dias (abiertos) y Harris (globulares), vía NASA HEASARC. Mapas: NASA SVS, Blue Marble y USGS Astrogeology.</p>

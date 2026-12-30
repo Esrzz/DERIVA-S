@@ -1,15 +1,20 @@
 // Naves. Geometría en metros, a escala real; adelante es −Z.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Deck } from './deck.js';
+import { buildPilot } from './pilot.js';
 
-/** turn: respuesta del casco al girar · thrust: respuesta del motor · speed: factor de velocidad máxima */
+/**
+ * Planos de salida: cada id es un plano de Deck. length: largo de ese plano sin ampliar (el real, con las salas que se sumen, está en model.spec)
+ * turn: respuesta del casco al girar · thrust: respuesta del motor · speed: factor de velocidad máxima
+ */
 export const HULLS = [
-  { id: 'colibri', name: 'Colibrí', role: 'Exploradora', length: 17, ground: 2.6, crew: 2, turn: 6, thrust: 4.5, speed: 1,
-    text: 'Chica y muy ágil. Ideal para acercarse a lunas y asteroides.', compare: 'El doble de largo que una cápsula Crew Dragon (8 m)' },
-  { id: 'hornero', name: 'Hornero', role: 'Nave de trabajo', length: 37, ground: 5.2, crew: 6, turn: 3.2, thrust: 3, speed: 1.15,
-    text: 'Tanques, brazos robóticos y lugar para carga. Equilibrada.', compare: 'Tan larga como un transbordador espacial (37 m)' },
-  { id: 'condor', name: 'Cóndor', role: 'Larga distancia', length: 109, ground: 21.5, crew: 24, turn: 1.6, thrust: 1.9, speed: 1.4,
-    text: 'Anillo habitable giratorio y grandes radiadores. Lenta al girar, la más rápida en línea recta.', compare: 'Tan grande como la Estación Espacial Internacional (109 m)' },
+  { id: 'colibri', name: 'Colibrí', role: 'Exploradora', length: 28.6, ground: 4.9, crew: 2, turn: 6, thrust: 4.5, speed: 1,
+    text: 'Cuatro salas en fila y un motor. Chica y muy ágil, fácil de ampliar.', compare: 'Más de tres veces el largo de una cápsula Crew Dragon (8 m)' },
+  { id: 'hornero', name: 'Hornero', role: 'Nave de trabajo', length: 28.6, ground: 4.9, crew: 6, turn: 3.2, thrust: 3, speed: 1.15,
+    text: 'Nueve salas: dos motores, dos bodegas, tanque y hangar. Equilibrada.', compare: 'Tan larga como la Colibrí y tres salas de ancho. Un transbordador espacial mide 37 m' },
+  { id: 'condor', name: 'Cóndor', role: 'Larga distancia', length: 43.6, ground: 4.9, crew: 24, turn: 1.6, thrust: 1.9, speed: 1.4,
+    text: 'Dieciocho salas, tres motores y tres hangares. Lenta al girar, la que más carga lleva.', compare: 'Más larga que un transbordador espacial (37 m)' },
 ];
 
 /** Placas del casco: tono variable y juntas finas, calculadas desde la posición en el modelo */
@@ -148,263 +153,338 @@ const wing = (pts, t, n = 2) => { // contorno en planta (x, z), con espesor
   const s = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
   return new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: true, bevelSize: t * 0.35, bevelThickness: t * 0.35, bevelSegments: n }).rotateX(-Math.PI / 2);
 };
-const mirror = (pts) => pts.map(([x, z]) => [-x, z]).reverse();
-
-/** Radiador en planta (x, z) con caños y nervios; y0/tilt lo ubican girado alrededor de Z */
-function radiator(k, pts, t, tilt, r) {
-  const c = Math.cos(tilt), s = Math.sin(tilt), at = ([x, z], y = 0) => [x * c - y * s, x * s + y * c, z];
-  k.add('radiator', wing(pts, t, 1), [t / 2 * s, -t / 2 * c, 0], [0, 0, tilt]);
-  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; k.bar('metal', at(p), at(q), r, 6); if (r < 0.1) k.add('metal', new THREE.SphereGeometry(r, 6, 5), at(p)); });
+const flip = (pts) => pts.map(([x, z]) => [-x, z]);
+/** Radiador en planta (x, z) con caños y nervios, girado `tilt` alrededor de Z y corrido a (X, Y) */
+function radiator(k, pts, t, tilt, r, X = 0, Y = 0) {
+  const c = Math.cos(tilt), s = Math.sin(tilt), at = ([x, z], y = 0) => [X + x * c - y * s, Y + x * s + y * c, z];
+  k.add('radiator', wing(pts, t, 1), [X + t / 2 * s, Y - t / 2 * c, 0], [0, 0, tilt]);
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; k.bar('metal', at(p), at(q), r, 6); k.add('metal', new THREE.SphereGeometry(r, 6, 5), at(p)); });
   const [a, b, d, e] = pts; // caños colectores entre la raíz y la punta
   for (const f of [0.25, 0.5, 0.75]) for (const v of [-1, 1]) k.bar('metal', at([a[0] + (e[0] - a[0]) * f, a[1] + (e[1] - a[1]) * f], v * t), at([b[0] + (d[0] - b[0]) * f, b[1] + (d[1] - b[1]) * f], v * t), r * 0.45, 4);
 }
-const flip = (pts) => pts.map(([x, z]) => [-x, z]);
 
-// Cada nave reparte su geometría en k (estructura) y P (piezas desmontables: motor, tanque, oxigeno, bodega, cabina).
-function colibri(k, _, P) {
-  // Módulo de mando: cono presurizado con puerto de acople
-  k.skin('dark', [[0.5, -8.42], [0.5, -8.5], [0.62, -8.5], [0.62, -8.2], [0.74, -8.16], [0.74, -7.9]]).tube('metal', 0.5, 0.5, -8.4, -8.34).ring('metal', 0.3, 0.025, -8.41);
-  for (let i = 0; i < 3; i++) { const a = Math.PI / 2 + i * 2.0944; k.box('metal', 0.06, 0.2, 0.2, Math.cos(a) * 0.55, Math.sin(a) * 0.55, -8.4, [0, 0, a - Math.PI / 2]); }
-  k.skin('hull', [[0.74, -7.9], [1.55, -5.2], [1.6, -5], [1.6, -3]], 0, 0, 56).skin('gold', [[1.6, -3], [1.32, -2.6], [0, -2.6]], 0, 0, 56).skin('accent', [[1.6, -3.42], [1.625, -3.4], [1.625, -3.12], [1.6, -3.1]], 0, 0, 56).skin('accent', [[0.875, -7.5], [0.9, -7.5], [0.95, -7.33], [0.92, -7.33]], 0, 0, 56);
-  // Puesto de pilotaje: parabrisas facetado sobre el cono
-  const m = ([x, y, z]) => [-x, y, z], A = [0.42, 1.06, -7], B = [0.5, 1.95, -5.5], C = [1.12, 1.15, -5.5], D = [0.55, 1.95, -3.9], E = [1.2, 1.18, -3.7], F = [0.45, 1.57, -3], O = [0, 0.9, -4.8];
-  const inner = (p) => p.map((v, i) => O[i] + (v - O[i]) * 0.985), bars = (list, r) => { for (const [p, q] of list) { k.bar('dark', p, q, r, 8); k.add('dark', new THREE.SphereGeometry(r, 8, 6), p).add('dark', new THREE.SphereGeometry(r, 8, 6), q); } };
-  k.pane('hull', [B, m(B), m(D), D], O).pane('hull', [D, m(D), m(F), F], O);
-  const panes = [[A, m(A), m(B), B]];
-  for (const f of [(p) => p, m]) {
-    k.pane('hull', [D, E, F].map(f), O); for (const [p, q] of [[A, C], [C, E], [E, F]]) k.pane('hull', [p, q, [q[0], q[1] - 0.4, q[2]], [p[0], p[1] - 0.4, p[2]]].map(f), O); // zócalo hasta el casco
-    panes.push([A, C, B].map(f), [C, E, D, B].map(f));
-    bars([[A, B], [B, C], [A, C], [B, D], [C, E], [D, E], [D, F], [E, F]].map((l) => l.map(f)), 0.045);
-    k.bar('metal', f([0.62, 2.02, -5.2]), f([0.65, 2.02, -4.1]), 0.022).bar('metal', f([0.62, 2.02, -5.2]), f([0.55, 1.93, -5.2]), 0.022).bar('metal', f([0.65, 2.02, -4.1]), f([0.57, 1.93, -4.1]), 0.022);
+// ------------------------------------------------------------------ módulos
+// Todo se arma en coordenadas de cubierta (piso en y = 0, proa hacia −z) y al final se corre al centro de la nave.
+let fine = 1; // las naves grandes llevan curvas con menos lados
+const sides = (n) => (fine < 1 && n > 12 ? Math.round(n * fine / 2) * 2 : n);
+const cyl = (a, b, h, n) => new THREE.CylinderGeometry(a, b, h, sides(n)), pill = (r, h, c, n) => new THREE.CapsuleGeometry(r, h, fine < 1 ? c >> 1 : c, sides(n));
+const ball = (r, w, h, ...o) => new THREE.SphereGeometry(r, sides(w), fine < 1 ? Math.max(6, Math.round(h * 0.7)) : h, ...o), tor = (R, r, a, b, arc) => new THREE.TorusGeometry(R, r, fine < 1 ? Math.min(a, 5) : a, sides(b), arc);
+const OUT = 0.14, IN = -0.05, TOP = 3.1, WALL = 2.5; // cuánto sobresale una cara libre, cuánto se retira una junta, techo
+const pose = (g, m) => { g.setAttribute('position', new THREE.Float32BufferAttribute(m, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(m.length / 3 * 2), 2)); g.computeVertexNormals(); return g; };
+/** Cuerpo por niveles: [y, x0, x1, z0, z1]. cut: ochava de cada esquina (−−, +−, ++, −+) */
+function prism(k, mat, levels, cut = [0, 0, 0, 0], caps = 3) {
+  const rings = levels.map(([y, x0, x1, z0, z1]) => [[x0, z0 + cut[0]], [x0 + cut[0], z0], [x1 - cut[1], z0], [x1, z0 + cut[1]], [x1, z1 - cut[2]], [x1 - cut[2], z1], [x0 + cut[3], z1], [x0, z1 - cut[3]]].map(([x, z]) => [x, y, z])), pos = [];
+  const tri = (a, b, c) => { const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]; if (Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) > 1e-7) pos.push(...a, ...b, ...c); };
+  for (let i = 1; i < rings.length; i++) for (let j = 0; j < 8; j++) { const n = (j + 1) % 8, A = rings[i - 1], B = rings[i]; tri(A[j], B[j], B[n]); tri(A[j], B[n], A[n]); }
+  for (let j = 1; j < 7; j++) { if (caps & 1) tri(rings[0][0], rings[0][j], rings[0][j + 1]); if (caps & 2) { const R = rings.at(-1); tri(R[0], R[j + 1], R[j]); } }
+  return k.add(mat, pose(new THREE.BufferGeometry(), pos));
+}
+/** Cuerpo de costillas: medias secciones [[x, y], …] a distintas z, espejadas */
+function loft(k, mat, rings, from) {
+  for (let i = 1; i < rings.length; i++) for (let j = 1; j < rings[i][1].length; j++) for (const s of [1, -1]) {
+    const [za, A] = rings[i - 1], [zb, B] = rings[i], p = [[s * A[j - 1][0], A[j - 1][1], za], [s * A[j][0], A[j][1], za], [s * B[j][0], B[j][1], zb], [s * B[j - 1][0], B[j - 1][1], zb]];
+    k.pane(mat, p.slice(0, 3), from); k.pane(mat, [p[0], p[2], p[3]], from);
   }
-  bars([[A, m(A)], [B, m(B)], [D, m(D)], [[0, 1.06, -7], [0, 1.95, -5.5]], [F, m(F)]], 0.045); k.pane('hull', [A, m(A), [-0.42, 0.66, -7], [0.42, 0.66, -7]], O).pane('hull', [F, m(F), [-0.45, 1.1, -3], [0.45, 1.1, -3]], O);
-  for (const p of panes) { k.pane('dark', p.map(inner), O); P.cabina.pane('glass', p, O); }
-  P.cabina.box('metal', 0.5, 0.05, 0.16, 0, 1.99, -5.3).box('lit', 0.34, 0.06, 0.03, 0, 1.99, -5.39); // luces de acople
-  // Escotilla, pasamanos, propulsores de maniobra y vientre aislado
-  k.add('dark', new THREE.CylinderGeometry(0.5, 0.5, 0.06, 28), [-1.58, 0.02, -4.2], [0, 0, Math.PI / 2]).add('hull', new THREE.CylinderGeometry(0.42, 0.42, 0.06, 28), [-1.61, 0.02, -4.2], [0, 0, Math.PI / 2]).add('glass', new THREE.CylinderGeometry(0.13, 0.13, 0.04, 20), [-1.635, 0.14, -4.2], [0, 0, Math.PI / 2]).bar('accent', [-1.67, -0.2, -4.36], [-1.67, -0.2, -4.04], 0.025);
-  for (const s of [-1, 1]) {
-    for (const z of [-4.85, -3.62]) k.bar('accent', [s * 1.68, -0.45, z], [s * 1.68, 0.5, z], 0.02).bar('accent', [s * 1.68, -0.45, z], [s * 1.5, -0.45, z], 0.02).bar('accent', [s * 1.68, 0.5, z], [s * 1.5, 0.5, z], 0.02);
-    k.rcs(s * 1.32, -0.98, -4.6, 0.26, s).box('dark', 0.2, 0.1, 1.3, s * 0.72, -1.42, -4.2);
+}
+const HOOP = { cabina: 'accent', sala: 'metal', bodega: 'accent', motor: 'dark', tanque: 'gold', hangar: 'accent', soporte: 'oxy' };
+const DOCKED = (r) => r.type === 'bodega' || r.type === 'hangar';
+/** Contexto de una sala: centro, vecinos y medidas de sus cuatro caras. L, R, F, B: true si la cara está libre */
+function frame(deck, r) {
+  const x = 5 * r.i, z = 5 * r.j, has = (a, b) => !!deck.room(r.i + a, r.j + b);
+  const f = { r, x, z, L: !has(-1, 0), R: !has(1, 0), F: !has(0, -1), B: !has(0, 1), deep: DOCKED(r) ? -0.42 : -0.72 };
+  /** Contorno a cierta altura: e lo que se mete en cada cara libre, s en cada junta */
+  f.at = (y, e, s = e * 0.3) => [y, x - WALL - (f.L ? OUT - e : IN - s), x + WALL + (f.R ? OUT - e : IN - s), z - 0.5 - (f.F ? OUT - e : IN - s), z + 4.5 + (f.B ? OUT - e : IN - s)];
+  f.cut = [f.L && f.F, f.R && f.F, f.R && f.B, f.L && f.B].map((v) => (v ? 0.28 : 0));
+  f.sides = [[-1, f.L], [1, f.R]].filter((s) => s[1]).map((s) => s[0]);
+  return f;
+}
+
+/** Cáscara presurizada común: panza oscura, paredes, techo biselado y aros en las puntas */
+function shell(k, f, z0 = null) {
+  const { x, z, deep } = f, cab = z0 !== null, lv = (y, e, s) => { const l = f.at(y, e, s); if (cab) l[3] = z0; return l; }, cut = cab ? [0, 0, f.cut[2], f.cut[3]] : f.cut;
+  prism(k, 'keel', [lv(deep, 0.6, 0.12), lv(-0.28, 0.12, 0.04), lv(-0.02, 0.05, 0.03)], cut);
+  const prow = (l, d) => { if (f.F && !cab) l[3] -= d; return l; }; // frente libre: una cuña baja que corta el polvo
+  prism(k, 'hull', [prow(lv(0, 0, 0), 0.05), prow(lv(0.75, 0, 0), 0.4), prow(lv(1.5, 0, 0), 0.34), lv(2.4, 0, 0), lv(2.78, 0.2, 0.05), lv(TOP, 0.62, 0.18)], cut, 2);
+  // Aros: siguen el perfil en las dos puntas del módulo y tapan las juntas de las placas
+  const hoop = (a, b) => {
+    const p = (y, e, s, o = 0.06) => { const l = f.at(y, e, s); l[3] = a; l[4] = b; if (f.L) l[1] -= o; if (f.R) l[2] += o; return l; };
+    prism(k, HOOP[f.r.type], [p(0.02, 0, 0), p(2.42, 0, 0), p(2.82, 0.2, 0.05), p(TOP + 0.07, 0.6, 0.16)]);
+    prism(k, 'dark', [p(deep - 0.05, 0.58, 0.12), p(-0.3, 0.1, 0.04), p(0, 0.02, 0.02)]);
+  };
+  if (!cab) hoop(z - 0.28, z - 0.06); hoop(z + 4.06, z + 4.28);
+  for (const s of f.sides) if (!cab) for (const [u, y, r, m] of [[2.6, -0.34, 0.07, 'metal'], [2.46, -0.52, 0.05, 'dark']]) k.bar(m, [x + s * u, y, z - (f.F ? 0.15 : 0.5)], [x + s * u, y, z + (f.B ? 4.15 : 4.5)], r, 8); // caños de la quilla
+  const joint = (i, j, a, b) => prism(k, 'dark', [[deep + 0.1, 0.62], [-0.28, 0.26], [0, 0.1, 0.05], [0.75, 0.1, 0.4], [1.5, 0.1, 0.34], [2.4, 0.1], [2.77, 0.3], [TOP - 0.17, 0.72]].map(([y, e, d = 0]) => { const l = f.at(y, i === 1 && y >= 0 && y < 2.8 ? e - 0.13 : e, 0); if (i === 1 && f.F && f.right?.F) l[3] -= d; l[i] = a; l[j] = b; return l; }));
+  // Juntas con las salas de atrás y del costado: fuelle hundido y trabas
+  if (!f.B) {
+    joint(3, 4, z + 4.35, z + 4.65);
+    for (const u of [-1, 1]) k.box('metal', 0.34, 0.1, 0.5, x + u * 1.2, TOP, z + 4.5);
+    for (const s of f.sides) if (f.back && (s < 0 ? f.back.L : f.back.R)) for (const y of [0.35, 2.15]) k.box('metal', 0.1, 0.26, 0.46, x + s * 2.64, y, z + 4.5).box('dark', 0.13, 0.12, 0.14, x + s * 2.65, y, z + 4.5);
   }
-  k.add('glass', new THREE.CylinderGeometry(0.26, 0.26, 0.05, 24), [1.59, 0.1, -4.2], [0, 0, Math.PI / 2]).add('dark', new THREE.TorusGeometry(0.28, 0.04, 8, 24), [1.6, 0.1, -4.2], [0, Math.PI / 2, 0]);
-  // Columna de reticulado entre la cabina y el marco de empuje, con las cunas de cada pieza a la vista
-  k.tube('metal', 1.18, 1.18, -2.6, -2.44).truss('metal', 0.42, -2.45, 3.2, 0.942, 0.045).tube('metal', 1.22, 1.22, 3.18, 3.34).ring('dark', 1.22, 0.07, 3.26).ring('dark', 1.18, 0.06, -2.52);
-  for (const s of [-1, 1]) {
-    for (const z of [-1.35, 2.15]) { // media luna que abraza al tanque
-      k.add('dark', new THREE.TorusGeometry(0.79, 0.05, 8, 20, Math.PI), [s * 1.32, 0.1, z], [0, 0, s * Math.PI / 2]);
-      for (const y of [-0.4, 0.4]) k.bar('metal', [s * 0.42, y, z], [s * 0.72, 0.1 + y * 1.15, z], 0.04);
+  if (!f.R) { joint(1, 2, x + 2.35, x + 2.65); for (const u of [0.9, 3.1]) k.box('metal', 0.5, 0.1, 0.34, x + 2.5, TOP, z + u); }
+}
+/** Ojo de buey sobre una pared lateral */
+function porthole(k, s, x, y, z) {
+  const r = [0, 0, Math.PI / 2];
+  k.add('dark', cyl(0.4, 0.4, 0.1, 24), [x + s * 0.02, y, z], r).add('metal', tor(0.34, 0.055, 8, 24), [x + s * 0.08, y, z], [0, Math.PI / 2, 0]).add('lit', cyl(0.28, 0.28, 0.12, 24), [x + s * 0.02, y, z], r);
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; k.box('dark', 0.05, 0.045, 0.045, x + s * 0.14, y + Math.sin(a) * 0.34, z + Math.cos(a) * 0.34); }
+}
+/** Costados libres: ojos de buey y, en el medio, el panel por donde se amplía la nave */
+function walls(k, f) {
+  for (const s of f.sides) {
+    const X = f.x + s * (WALL + OUT), z = f.z + 2, B = f.r.type === 'bodega';
+    for (const u of [1, 3]) porthole(k, s, X, 1.5, f.z + u);
+    k.box('dark', 0.06, 2.24, 1.12, X, 1.16, z).box('hull', 0.1, 2.06, 0.94, X, 1.16, z); // tapa abulonada
+    for (const v of [-1, 1]) { for (const y of [0.14, 2.18]) k.box('accent', 0.13, 0.16, 0.26, X + s * 0.01, y, z + v * 0.38); k.bar('metal', [X + s * 0.1, 0.75, z + v * 0.3], [X + s * 0.1, 1.55, z + v * 0.3], 0.022); }
+    k.box('dark', 0.12, 0.05, 0.7, X, 1.16, z);
+    if (B) for (const y of [0.1, 2.3]) k.box('dark', 0.12, 0.12, 4, X, y, z).box('metal', 0.15, 0.05, 4, X, y, z); // correderas del portón
+    for (const u of [0.55, 3.45]) if (B) k.box('accent', 0.08, 0.5, 0.72, X, 0.45, f.z + u).box('dark', 0.1, 0.08, 0.6, X, 0.45, f.z + u); else { k.box('dark', 0.07, 0.42, 0.62, X, 0.48, f.z + u); for (let i = 0; i < 3; i++) k.box('metal', 0.09, 0.04, 0.54, X + s * 0.01, 0.36 + i * 0.12, f.z + u); }
+  }
+  if (f.F) { // frente libre: faros y pasamanos
+    for (const u of [-1.5, 1.5]) k.box('dark', 0.7, 0.26, 0.2, f.x + u, 1.12, f.z - 0.98).box('lit', 0.52, 0.12, 0.05, f.x + u, 1.12, f.z - 1.08);
+    k.box('accent', 1.6, 0.16, 0.12, f.x, 1.12, f.z - 0.99).bar('metal', [f.x - 1.1, 1.95, f.z - 0.93], [f.x + 1.1, 1.95, f.z - 0.93], 0.028); for (const u of [-1.1, 0, 1.1]) k.bar('metal', [f.x + u, 1.95, f.z - 0.93], [f.x + u, 1.95, f.z - 0.72], 0.022);
+  }
+  if (f.B && f.r.type !== 'motor') {
+    const Z = f.z + 4.5 + OUT, { x } = f;
+    if (f.r.type === 'bodega') { // portón de carga
+      k.box('dark', 3.5, 2.34, 0.08, x, 1.2, Z).box('accent', 3.2, 2.1, 0.14, x, 1.2, Z); for (let i = 0; i < 7; i++) k.box('dark', 3.1, 0.05, 0.18, x, 0.3 + i * 0.3, Z); for (const u of [-1.68, 1.68]) k.box('metal', 0.14, 2.4, 0.2, x + u, 1.2, Z); k.box('lit', 0.5, 0.07, 0.12, x, 2.46, Z + 0.02);
+    } else { // esclusa, escalera y rejillas
+      const r = [Math.PI / 2, 0, 0]; k.add('dark', cyl(0.86, 0.86, 0.12, 28), [x, 1.15, Z], r).add('hull', cyl(0.72, 0.72, 0.2, 28), [x, 1.15, Z], r).ring('metal', 0.79, 0.05, Z + 0.07, x, 1.15, 28, 6).add('lit', cyl(0.16, 0.16, 0.22, 16), [x, 1.4, Z], r).bar('accent', [x - 0.25, 0.85, Z + 0.14], [x + 0.25, 0.85, Z + 0.14], 0.03);
+      for (const s of [-1, 1]) { k.box('dark', 0.8, 0.7, 0.08, x + s * 1.6, 0.6, Z); for (let i = 0; i < 4; i++) k.box('metal', 0.7, 0.05, 0.12, x + s * 1.6, 0.36 + i * 0.16, Z); }
+      for (let i = 0; i < 6; i++) k.bar('metal', [x + 1.35, 1.2 + i * 0.3, Z + 0.16], [x + 1.85, 1.2 + i * 0.3, Z + 0.16], 0.022); for (const u of [1.35, 1.85]) k.bar('metal', [x + u, 1.1, Z + 0.16], [x + u, 2.8, Z + 0.16], 0.026);
     }
-    k.bar('dark', [s * 0.45, -0.58, -1.75], [s * 0.45, -0.58, 2.35], 0.045, 8);
-    for (const z of [-1.5, 0.3, 2.1]) k.bar('metal', [s * 0.42, -0.42, z], [s * 0.45, -0.58, z], 0.045).box('accent', 0.16, 0.1, 0.2, s * 0.45, -0.61, z);
-    // Brazos del marco de empuje: tren de aterrizaje, propulsores y luces de posición
-    k.bar('metal', [s * 0.9, 0.25, 3.26], [s * 2.35, -0.3, 3.3], 0.07, 10).bar('metal', [s * 0.9, -0.5, 3.26], [s * 2.35, -0.55, 3.3], 0.09, 10).box('hull', 0.46, 0.62, 1.05, s * 2.5, -0.45, 3.3).box('dark', 0.5, 0.08, 1.09, s * 2.5, -0.45, 3.3).box('dark', 0.34, 0.1, 0.8, s * 2.5, -0.78, 3.3).rcs(s * 2.76, -0.12, 3.3, 0.22, s);
   }
-  k.box('dark', 0.98, 0.05, 2.75, 0, 0.49, -0.85); for (const x of [-0.41, 0.41]) for (const z of [-1.75, -0.85, 0.05]) k.add('metal', new THREE.TorusGeometry(0.22, 0.035, 6, 18), [x, 0.56, z], [Math.PI / 2, 0, 0]);
-  k.box('hull', 0.95, 0.42, 1.2, 0, 0.67, 1.35).box('dark', 1, 0.05, 1.24, 0, 0.7, 1.35); for (let i = 0; i < 5; i++) k.box('metal', 0.7, 0.05, 0.05, 0, 0.9, 0.95 + i * 0.2);
-  k.bar('metal', [0, 0.42, 2.55], [0, 1.75, 2.55], 0.05, 10).bar('metal', [0, 0.42, 3.05], [0, 1.2, 2.55], 0.03).add('hull', new THREE.SphereGeometry(1.1, 32, 8, 0, 6.2832, 0, 0.72), [0, 2.75, 2.1], [Math.PI - 0.42, 0, 0]).add('dark', new THREE.SphereGeometry(0.08, 12, 8), [0, 2.35, 2.27]).bar('metal', [0, 1.72, 2.55], [0, 2.35, 2.27], 0.02);
-  k.lights = [[-2.76, 0.12, 3.3, 0xff3020], [2.76, 0.12, 3.3, 0x30ff60], [0, 0.98, 1.35, 0xffffff]];
-
-  // Tanques de deuterio y helio-3
-  for (const s of [-1, 1]) {
-    P.tanque.add('gold', new THREE.CapsuleGeometry(0.73, 3.3, 10, 32), [s * 1.32, 0.1, 0.4], [Math.PI / 2, 0, 0]);
-    for (const z of [-1.35, 2.15]) P.tanque.ring('metal', 0.745, 0.028, z, s * 1.32, 0.1, 32, 6);
-    P.tanque.tube('hull', 0.75, 0.75, -0.35, 0.55, s * 1.32, 0.1, 40).tube('accent', 0.757, 0.757, 0.12, 0.3, s * 1.32, 0.1, 40).tube('metal', 0.16, 0.2, -2.12, -1.9, s * 1.32, 0.1, 16).tube('metal', 0.2, 0.14, 2.7, 2.95, s * 1.32, 0.1, 16).bar('metal', [s * 1.32, 0.1, 2.9], [s * 0.7, 0.1, 3.2], 0.05, 8);
-  }
-  // Oxígeno: seis botellones a presión con su colector
-  for (const x of [-1, 1]) for (const z of [-1.75, -0.85, 0.05]) P.oxigeno.add('oxy', new THREE.SphereGeometry(0.36, 28, 18), [x * 0.41, 0.93, z]).add('metal', new THREE.TorusGeometry(0.363, 0.018, 6, 28), [x * 0.41, 0.93, z], [Math.PI / 2, 0, 0]).add('metal', new THREE.CylinderGeometry(0.05, 0.07, 0.1, 10), [x * 0.41, 1.32, z]).bar('metal', [x * 0.41, 1.35, z], [0, 1.35, z], 0.02);
-  P.oxigeno.bar('metal', [0, 1.35, -1.75], [0, 1.35, 0.45], 0.03, 8).bar('metal', [0, 1.35, 0.45], [0, 0.6, 0.6], 0.03, 8).box('accent', 0.16, 0.16, 0.16, 0, 1.35, 0.42);
-  P.bodega.crate(1.5, 1.02, 3.9, 0, -1.17, 0.3);
-  // Motor: escudo de radiación, cámara, tobera magnética y dos radiadores
-  P.motor.skin('dark', [[0, 3.36], [1.1, 3.36], [1.1, 3.56], [0.86, 3.72], [0, 3.72]]).fusion(1.7, 3.6, 8.5);
-  const w = [[1.95, 3.95], [4.6, 5.1], [4.6, 7.9], [1.95, 7.35]];
-  for (const s of [-1, 1]) {
-    radiator(P.motor, s > 0 ? w : flip(w), 0.07, s * 0.1, 0.045);
-    P.motor.bar('metal', [s * 0.7, 0, 3.6], [s * 1.95, s * 0.02 + 0.18, 4.05], 0.07, 10).bar('metal', [s * 1.6, 0, 7.25], [s * 1.95, 0.19, 7.2], 0.06, 10).bar('metal', [s * 1.35, 0, 6.6], [s * 1.95, 0.19, 5.6], 0.045, 8);
-  }
-  P.anchors = { motor: [0, 1.3, 6.4], tanque: [1.7, 0.75, 0.6], oxigeno: [0, 1.35, -0.85], bodega: [0.75, -1.2, 0.3], cabina: [0, 1.5, -6.2] };
 }
 
-function hornero(k, _, P) {
-  k.skin('dark', [[0.8, -18.4], [0.8, -18.5], [0.98, -18.5], [0.98, -18], [1.15, -17.9], [1.15, -17.5]]).tube('metal', 0.8, 0.8, -18.38, -18.3).ring('metal', 0.5, 0.04, -18.4);
-  k.skin('hull', [[1.15, -17.5], [2.55, -15.3], [2.6, -15], [2.6, -9.9]], 0, 0, 64).skin('gold', [[2.6, -9.9], [1.9, -9.1], [0, -9.1]], 0, 0, 64).tube('accent', 2.63, 2.63, -10.7, -10.2, 0, 0, 64).tube('dark', 2.62, 2.62, -12.95, -12.85, 0, 0, 64).ring('dark', 2.6, 0.05, -15, 0, 0, 64);
-  // Ventanal del puente sobre el cono, con sus marcos
-  const cone = (a, z, up = 0) => { const r = 1.15 + (z + 17.5) / 2.2 * 1.4 + up; return [Math.sin(a) * r, Math.cos(a) * r, z - up * 0.6]; };
-  for (let i = 0; i < 7; i++) {
-    const a = (i - 3.5) * 0.36, b = a + 0.36; k.pane('dark', [cone(a, -17.1, 0.015), cone(b, -17.1, 0.015), cone(b, -15.55, 0.015), cone(a, -15.55, 0.015)], [0, 0, -14]);
-    P.cabina.pane('glass', [cone(a, -17.1, 0.05), cone(b, -17.1, 0.05), cone(b, -15.55, 0.05), cone(a, -15.55, 0.05)], [0, 0, -14]);
-    k.bar('metal', cone(a, -17.1, 0.05), cone(b, -17.1, 0.05), 0.05).bar('metal', cone(a, -15.55, 0.05), cone(b, -15.55, 0.05), 0.05);
-    k.bar('metal', cone(a, -17.1, 0.05), cone(a, -15.55, 0.05), 0.05); if (i === 6) k.bar('metal', cone(b, -17.1, 0.05), cone(b, -15.55, 0.05), 0.05);
-  }
-  for (const s of [-1, 1]) {
-    for (const z of [-14.2, -13.4]) k.add('dark', new THREE.CylinderGeometry(0.33, 0.33, 0.1, 20), [s * 2.56, 0.75, z], [0, 0, Math.PI / 2 + s * 0.28]).add('lit', new THREE.CylinderGeometry(0.23, 0.23, 0.12, 20), [s * 2.56, 0.75, z], [0, 0, Math.PI / 2 + s * 0.28]);
-    for (const z of [-12.4, -11.2]) k.bar('accent', [s * 2.72, -0.6, z], [s * 2.72, 1, z], 0.03).bar('accent', [s * 2.72, -0.6, z], [s * 2.5, -0.6, z], 0.03).bar('accent', [s * 2.72, 1, z], [s * 2.4, 1, z], 0.03);
-    k.add('dark', new THREE.CylinderGeometry(0.75, 0.75, 0.12, 28), [s * 2.58, 0.1, -11.8], [0, 0, Math.PI / 2]).add('hull', new THREE.CylinderGeometry(0.63, 0.63, 0.14, 28), [s * 2.6, 0.1, -11.8], [0, 0, Math.PI / 2]);
-    k.rcs(s * 1.95, 1.8, -10.45, 0.42, s).rcs(s * 1.95, -1.8, -14, 0.42, s);
-    // Brazo robótico plegado
-    const e = [s * 3.7, -1.9, -11.4], h = [s * 2.9, -2.2, -16.4];
-    k.box('dark', 0.8, 0.7, 0.9, s * 2.45, -1.15, -9.95).add('dark', new THREE.SphereGeometry(0.36, 16, 12), [s * 2.95, -1.2, -9.9]).bar('accent', [s * 2.95, -1.2, -9.9], e, 0.17, 12).add('dark', new THREE.SphereGeometry(0.3, 16, 12), e).bar('hull', e, h, 0.14, 12).add('dark', new THREE.SphereGeometry(0.22, 14, 10), h);
-    for (const u of [-1, 1]) k.box('metal', 0.07, 0.16, 0.6, h[0] + u * 0.16, h[1], h[2] - 0.45, [0, u * -0.18, 0]);
-  }
-  k.box('hull', 1.1, 0.5, 3.6, 0, 2.7, -12.4).box('dark', 1.16, 0.06, 3.66, 0, 2.74, -12.4); for (let i = 0; i < 6; i++) k.box('metal', 0.8, 0.08, 0.1, 0, 2.97, -13.7 + i * 0.5);
-  // Columna, cunas y marco de empuje
-  k.tube('metal', 1.8, 1.8, -9.1, -8.85).truss('metal', 1.02, -8.85, 9.8, 1.865, 0.1);
-  for (const z of [-7.75, -6.1]) k.ring('metal', 1.48, 0.07, z);
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2, c = Math.cos(a), s = Math.sin(a), q = a + Math.PI / 4, C = Math.cos(q), S = Math.sin(q);
-    for (const z of [-4.3, -2.7, -1.1]) k.box('accent', 0.16, 1.7, 0.22, c * 1.16, s * 1.16, z, [0, 0, a]);
-    for (const u of [-0.75, 0.75]) k.bar('dark', [c * 1.2 - s * u, s * 1.2 + c * u, -5], [c * 1.2 - s * u, s * 1.2 + c * u, -0.4], 0.07, 8);
-    for (const z of [2, 7]) k.add('dark', new THREE.TorusGeometry(1.58, 0.09, 8, 24, Math.PI), [C * 3.1, S * 3.1, z], [0, 0, q + Math.PI / 2]).bar('metal', [C * 1.4, S * 1.4, z], [C * 1.65, S * 1.65, z], 0.14, 8);
-  }
-  k.tube('hull', 1.7, 2.6, 9.5, 10).tube('hull', 2.6, 2.6, 10, 10.9).tube('accent', 2.63, 2.63, 10.3, 10.6).ring('dark', 2.6, 0.08, 10.9);
-  for (const s of [-1, 1]) { // paneles solares
-    k.bar('metal', [s * 2.4, 0, 10.4], [s * 5.4, 0, 10.4], 0.14, 10).box('dark', 0.5, 0.5, 0.7, s * 4.1, 0, 10.4);
-    for (let i = 0; i < 3; i++) { const x = s * (6.1 + i * 3.1); k.box('solar', 2.9, 0.06, 4.4, x, 0, 10.4).box('metal', 3.02, 0.04, 4.52, x, -0.05, 10.4).box('metal', 0.08, 0.1, 4.52, x, -0.1, 10.4); if (i < 2) for (const z of [9, 11.8]) k.box('dark', 0.24, 0.12, 0.2, x + s * 1.55, 0, z); }
-  }
-  k.bar('metal', [0, 2.6, -10.9], [0, 4.6, -10], 0.07, 8).add('hull', new THREE.SphereGeometry(1.5, 32, 8, 0, 6.2832, 0, 0.75), [0, 6.1, -9.6], [Math.PI - 0.25, 0, 0]).bar('metal', [0, 4.6, -10], [0, 5.6, -9.75], 0.03).add('dark', new THREE.SphereGeometry(0.12, 12, 8), [0, 5.6, -9.75]);
-  k.lights = [[-13.85, 0, 10.4, 0xff3020], [13.85, 0, 10.4, 0x30ff60], [0, 3.1, -11, 0xffffff], [0, -2.7, -13, 0xffffff]];
-
-  for (const z of [-7.75, -6.1]) for (let i = 0; i < 6; i++) { const a = (i + 0.5) * Math.PI / 3, x = Math.cos(a) * 2.28, y = Math.sin(a) * 2.28; P.oxigeno.add('oxy', new THREE.SphereGeometry(0.75, 18, 12), [x, y, z]).ring('metal', 0.755, 0.03, z, x, y, 18, 4); if (z < -7) P.oxigeno.bar('metal', [x * 1.18, y * 1.18, z], [x * 1.18, y * 1.18, z + 1.65], 0.05); }
-  P.oxigeno.ring('accent', 1.62, 0.06, -6.92);
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2, q = a + Math.PI / 4, x = Math.cos(q) * 3.1, y = Math.sin(q) * 3.1;
-    P.bodega.crate(1.85, 2.15, 4.4, Math.cos(a) * 2.24, Math.sin(a) * 2.24, -2.7, a, i % 2 ? 'accent' : 'hull');
-    P.tanque.add('gold', new THREE.CapsuleGeometry(1.5, 5, 8, 28), [x, y, 4.5], [Math.PI / 2, 0, 0]).tube('hull', 1.52, 1.52, 3.6, 5.4, x, y, 40).tube('accent', 1.535, 1.535, 4.7, 5, x, y, 40).tube('metal', 0.3, 0.36, 0.38, 0.8, x, y, 16).tube('metal', 0.36, 0.28, 8.2, 8.65, x, y, 16).bar('metal', [x, y, 8.6], [x * 0.55, y * 0.55, 9.7], 0.1, 8);
-    for (const z of [2, 7]) P.tanque.ring('metal', 1.515, 0.05, z, x, y, 32, 6);
-  }
-  P.motor.skin('dark', [[0, 10.94], [2.4, 10.94], [2.4, 11.3]]).skin('hull', [[2.4, 11.3], [2.95, 11.7], [2.95, 13], [2.3, 13.5], [0, 13.5]], 0, 0, 56).tube('accent', 2.98, 2.98, 12.1, 12.5, 0, 0, 56);
-  for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; P.motor.box('dark', 0.16, 0.3, 1.5, Math.cos(a) * 2.97, Math.sin(a) * 2.97, 12.3, [0, 0, a]); }
-  for (let i = 0; i < 3; i++) { const a = -Math.PI / 2 + i * 2.0944; P.motor.fusion(1.45, 13.3, 18.5, Math.cos(a) * 1.85, Math.sin(a) * 1.85, false); }
-  const w = [[3.5, 11.6], [8.6, 13.1], [8.6, 17.4], [3.5, 16.2]];
-  for (const t of [Math.PI / 4, Math.PI * 3 / 4]) { radiator(P.motor, w, 0.12, t, 0.08); for (const z of [12, 13]) P.motor.bar('metal', [Math.cos(t) * 2.7, Math.sin(t) * 2.7, z], [Math.cos(t) * 3.5, Math.sin(t) * 3.5, z], 0.11, 10); }
-  P.anchors = { motor: [0, 2.9, 12.8], tanque: [2.9, 2.9, 4.5], oxigeno: [0, 2.6, -6.9], bodega: [3.2, 0.2, -2.7], cabina: [0, 2.1, -16.3] };
-}
-
-function condor(k, ring, P) {
-  // Escudo contra micrometeoritos, sostenido por delante del módulo de mando
-  k.add('hull', new THREE.SphereGeometry(8, 40, 6, 0, 6.2832, 0, 0.95), [0, 0, -46.5], [-Math.PI / 2, 0, 0]).ring('dark', 6.5, 0.28, -51.15, 0, 0, 48, 6).tube('accent', 5.05, 5.45, -52.72, -52.38, 0, 0, 64, true);
-  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; k.bar('metal', [Math.cos(a) * 6.4, Math.sin(a) * 6.4, -51.1], [Math.cos(a) * 2.6, Math.sin(a) * 2.6, -46.4], 0.16, 8); }
-  k.tube('metal', 0.9, 0.9, -53.5, -46).ring('metal', 3.4, 0.14, -48.6).skin('hull', [[1, -47], [2.6, -47], [4.2, -44], [4.2, -31]], 0, 0, 48).skin('hull', [[4.2, -31], [3, -29.5], [0, -29.5]], 0, 0, 48).tube('accent', 4.25, 4.25, -34, -33, 0, 0, 48).tube('dark', 4.23, 4.23, -39.85, -39.65, 0, 0, 48).tube('dark', 4.23, 4.23, -36.1, -35.9, 0, 0, 48);
-  for (let i = 0; i < 14; i++) { const a = (i + 0.5) / 14 * 6.2832; for (const z of [-41.5, -37.9]) if (z > -40 || Math.cos(a) < 0.75) k.box('dark', 1, 0.1, 1.15, Math.sin(a) * 4.17, Math.cos(a) * 4.17, z, [0, 0, -a]).box('lit', 0.7, 0.1, 0.85, Math.sin(a) * 4.2, Math.cos(a) * 4.2, z, [0, 0, -a]); }
-  // Puente: domo vidriado con costillas
-  k.add('dark', new THREE.SphereGeometry(1.8, 18, 10), [0, 3.7, -43], [0.1, 0, 0], [1.16, 0.77, 1.56]).add('dark', new THREE.TorusGeometry(1.8, 0.09, 6, 32), [0, 3.72, -43], [Math.PI / 2 + 0.1, 0, 0], [1.21, 1.61, 1]);
-  P.cabina.add('glass', new THREE.SphereGeometry(1.8, 24, 14), [0, 3.7, -43], [0.1, 0, 0], [1.2, 0.8, 1.6]);
-  for (const z of [-1, 0, 1]) P.cabina.add('metal', new THREE.TorusGeometry(1.8 * Math.sqrt(1 - z * z * 0.25), 0.05, 4, 28), [0, 3.7 - z * 0.14, -43 + z * 1.44], [0.1, 0, 0], [1.21, 0.81, 1]);
-  for (const s of [-1, 1]) k.rcs(s * 4.3, 0, -45 + 2.2, 0.8, s).rcs(s * 4.3, 0, -32, 0.8, s).bar('metal', [s * 2.4, 0, 35], [s * 8, 0, 35], 0.18, 8).box('dark', 0.9, 0.7, 0.9, s * 8, 0, 35);
-  k.box('hull', 2, 0.9, 6, 0, 4.3, -36.6).box('dark', 2.1, 0.1, 6.1, 0, 4.4, -36.6); for (let i = 0; i < 7; i++) k.box('metal', 1.4, 0.12, 0.18, 0, 4.8, -39 + i * 0.8);
-  k.tube('dark', 3, 3, -29.5, -23).truss('metal', 2.4, -23, 37, 5, 0.24);
-  ring.add('hull', new THREE.TorusGeometry(17, 2.1, 14, 64)).ring('dark', 17, 0.16, -2.06, 0, 0, 72, 5).ring('dark', 17, 0.16, 2.06, 0, 0, 72, 5);
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2 + 0.17, p = (r, z = 0) => [Math.cos(a) * r, Math.sin(a) * r, z];
-    ring.bar('hull', p(3), p(15.4), 0.8, 12).add('dark', new THREE.CylinderGeometry(1.15, 1.15, 0.8, 20), p(14.6), [0, 0, a - Math.PI / 2]).add('accent', new THREE.TorusGeometry(17, 2.14, 16, 4, 0.24), [0, 0, 0], [0, 0, a - 0.12]);
-    for (const z of [-1, 1]) ring.bar('dark', p(3.3, z * 1.4), p(15, z * 1.5), 0.12);
-  }
-  for (let i = 0; i < 48; i++) { const a = i / 48 * 6.2832; ring.box('lit', 0.12, 0.9, 0.7, Math.cos(a) * 14.93, Math.sin(a) * 14.93, 0, [0, 0, a]); if (i % 2) ring.box('dark', 0.3, 0.5, 2.4, Math.cos(a) * 19.05, Math.sin(a) * 19.05, 0, [0, 0, a]); }
-  ring.tube('dark', 3.5, 3.5, -1.6, 1.6).ring('accent', 3.5, 0.15, -1.6, 0, 0, 32, 5).ring('accent', 3.5, 0.15, 1.6, 0, 0, 32, 5);
-  // Cunas
-  for (const z of [-19.5, -15.8]) k.ring('metal', 3.5, 0.16, z);
-  for (const a of [0, Math.PI / 2, Math.PI]) for (const u of [-1.5, 1.5]) { const c = Math.cos(a), s = Math.sin(a); k.bar('dark', [c * 2.75 - s * u, s * 2.75 + c * u, -13], [c * 2.75 - s * u, s * 2.75 + c * u, 0.4], 0.16, 8); for (const z of [-12.4, -6.3, -0.2]) k.box('accent', 0.4, 0.5, 0.6, c * 2.6 - s * u, s * 2.6 + c * u, z, [0, 0, a]); }
-  for (const z of [6, 15.5]) for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2, c = Math.cos(a), s = Math.sin(a); k.add('dark', new THREE.TorusGeometry(1.9, 0.18, 5, 20), [c * 3.05, s * 3.05, z], [0, c ? Math.PI / 2 : 0, 0].map((v, j) => (j === 0 && s ? Math.PI / 2 : v))); for (const u of [-1.6, 1.6]) k.bar('metal', [c * 2.4 - s * u, s * 2.4 + c * u, z], [c * 3.05 - s * u, s * 3.05 + c * u, z], 0.18); }
-  k.skin('hull', [[2.6, 35.5], [4, 36.5], [4, 38.6], [0, 38.6]], 0, 0, 40).tube('accent', 4.05, 4.05, 37.2, 37.9, 0, 0, 40).ring('dark', 4, 0.14, 38.6, 0, 0, 40);
-  for (const s of [-1, 1]) for (const v of [-1, 1]) k.box('dark', 0.9, 0.9, 1.6, s * 2.6, v * 2.6, 28, [0, 0, Math.PI / 4]);
-  k.lights = [[-8.6, 0, 35, 0xff3020], [8.6, 0, 35, 0x30ff60], [0, 4.6, -33.5, 0xffffff], [0, -4.6, -40, 0xffffff]];
-
-  for (const z of [-19.5, -15.8]) for (let i = 0; i < 8; i++) { const a = (i + 0.5) * Math.PI / 4, x = Math.cos(a) * 5.15, y = Math.sin(a) * 5.15; P.oxigeno.add('oxy', new THREE.SphereGeometry(1.6, 16, 10), [x, y, z]).ring('metal', 1.61, 0.06, z, x, y, 16, 3); if (z < -19) P.oxigeno.bar('metal', [x * 1.2, y * 1.2, z], [x * 1.2, y * 1.2, z + 3.7], 0.1); }
-  P.oxigeno.ring('accent', 3.75, 0.14, -17.65);
-  for (const [i, a] of [0, Math.PI / 2, Math.PI].entries()) for (const [j, z] of [-9.4, -3.1].entries()) P.bodega.crate(3.6, 4.4, 5.9, Math.cos(a) * 4.8, Math.sin(a) * 4.8, z, a, (i + j) % 2 ? 'accent' : 'hull');
-  for (const z of [6, 15.5]) for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2, x = Math.cos(a) * 6.9, y = Math.sin(a) * 6.9; P.tanque.add('gold', new THREE.SphereGeometry(4.1, 24, 16), [x, y, z]).ring('metal', 4.08, 0.16, z, x, y, 24, 4).ring('accent', 3.9, 0.12, z + 1.3, x, y, 24, 4).ring('metal', 3.9, 0.08, z - 1.3, x, y, 24, 3);
-    if (z < 7) P.tanque.bar('metal', [x * 1.05, y * 1.05, z + 4], [x * 1.05, y * 1.05, z + 5.6], 0.35, 12); else P.tanque.bar('metal', [x, y, z + 4], [Math.cos(a) * 2.6, Math.sin(a) * 2.6, z + 6.5], 0.25, 10);
-  }
-  for (let i = 0; i < 4; i++) {
-    const t = Math.PI / 4 + i * Math.PI / 2 + (i % 2 ? 0.18 : -0.18), c = Math.cos(t), s = Math.sin(t);
-    for (let j = 0; j < 3; j++) { const x0 = 5.6 + j * 6.7; radiator(P.motor, [[x0, 21], [x0 + 6.3, 21], [x0 + 6.3, 34.4], [x0, 34.4]], 0.22, t, 0.13); }
-    for (const z of [24, 32]) P.motor.bar('metal', [c * 3.2, s * 3.2, 28], [c * 5.6, s * 5.6, z], 0.24, 8); P.motor.bar('metal', [c * 3, s * 3, 28], [c * 25.4, s * 25.4, 28], 0.28, 8);
-    const a = Math.PI / 4 + i * Math.PI / 2; P.motor.fusion(2.7, 44.6, 54.5, Math.cos(a) * 4.1, Math.sin(a) * 4.1, false);
-  }
-  P.motor.skin('dark', [[0, 38.7], [3.7, 38.7], [3.7, 39.4]]).skin('hull', [[3.7, 39.4], [6.2, 41], [6.2, 44], [5.4, 45], [0, 45]], 0, 0, 40).tube('accent', 6.26, 6.26, 41.8, 42.6, 0, 0, 40);
-  for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8; P.motor.box('dark', 0.4, 0.7, 3.2, Math.cos(a) * 6.25, Math.sin(a) * 6.25, 42.4, [0, 0, a]); }
-  P.anchors = { motor: [0, 6.3, 42.4], tanque: [0, 10.8, 10.7], oxigeno: [4.3, 4.3, -17.6], bodega: [6.8, 0.5, -6.3], cabina: [0, 5.2, -43] };
-}
-
-/** Tren de aterrizaje: patas desde el casco hasta el suelo. top: altura de la que cuelga */
-const LEGS = {
-  colibri: { top: -0.7, r: 0.11, pad: 0.42, legs: [[0, -4.6, 0, -5.4], [-2.5, 3.3, -3.2, 3.8], [2.5, 3.3, 3.2, 3.8]] },
-  hornero: { top: -2.2, r: 0.2, pad: 0.85, legs: [[-1.5, -12.5, -3, -13.4], [1.5, -12.5, 3, -13.4], [-1.2, 10.45, -4.4, 11.6], [1.2, 10.45, 4.4, 11.6]] },
-  condor: { top: -2.4, r: 0.55, pad: 2.6, legs: [[-2.6, -38, -8, -41], [2.6, -38, 8, -41], [-2.4, -4, -9, -4], [2.4, -4, 9, -4], [-3, 37.6, -10, 40], [3, 37.6, 10, 40]] },
+// Lo propio de cada sala. k: estructura · P: piezas desmontables · f: contexto · n: cuántas de ese tipo hay antes
+const BUILD = {
+  cabina(_, P, f) {
+    const k = P.cabina, O = [0, 1, 1]; shell(k, f, 2.2);
+    // Morro facetado, siempre por debajo de la línea de visión del piloto
+    const ring = [[-0.5, [[0, 0.72], [2.1, 0.72], [2.64, 0.42], [2.64, 0], [1.95, -0.72], [0, -0.72]]], [-1.75, [[0, 0.36], [1.7, 0.36], [2.12, 0.14], [2.12, -0.14], [1.55, -0.64], [0, -0.64]]], [-2.8, [[0, 0.02], [1, 0.02], [1.24, -0.1], [1.24, -0.22], [0.95, -0.46], [0, -0.46]]]];
+    loft(k, 'hull', ring.map(([z, p]) => [z, p.slice(0, 4)]), [0, -0.2, -1]); loft(k, 'keel', ring.map(([z, p]) => [z, p.slice(3)]), [0, -0.2, -1]);
+    k.box('dark', 2.1, 0.34, 0.12, 0, -0.2, -2.82).box('metal', 1.5, 0.05, 0.1, 0, -0.1, -2.88); for (const s of [-1, 1]) k.add('metal', cyl(0.13, 0.13, 0.12, 16), [s * 0.72, -0.24, -2.88], [Math.PI / 2, 0, 0]).add('lit', cyl(0.1, 0.1, 0.14, 16), [s * 0.72, -0.24, -2.89], [Math.PI / 2, 0, 0]);
+    k.add('dark', ball(0.2, 16, 10), [0, -0.28, -2.88]).bar('metal', [0.25, -0.22, -2.85], [0.25, -0.2, -3.7], 0.018); // cámara y sonda de aire
+    for (const s of [-1, 1]) {
+      const m = (list) => list.map(([x, y, z]) => [s * x, y, z]), W = 2.64;
+      // Costado con su ventana, panza y hombro
+      for (const p of [[[W, 0, -0.5], [W, 0.9, -0.5], [W, 0.9, 2.2], [W, 0, 2.2]], [[W, 2.1, -0.5], [W, 2.4, -0.5], [W, 2.4, 2.2], [W, 2.1, 2.2]], [[W, 0.9, -0.5], [W, 2.1, -0.5], [W, 2.1, 0.2], [W, 0.9, 0.2]], [[W, 0.9, 1.8], [W, 2.1, 1.8], [W, 2.1, 2.2], [W, 0.9, 2.2]], [[W, 2.4, 1.2], [W, 2.4, 2.2], [2.44, 2.78, 2.2], [2.44, 2.78, 1.2]], [[2.44, 2.78, 1.2], [2.44, 2.78, 2.2], [2.02, TOP, 2.2], [2.02, TOP, 1.2]], [[2.05, 2.5, -0.5], [W, 2.4, -0.5], [2.44, 2.78, 1.2]], [[W, 2.4, -0.5], [W, 2.4, 1.2], [2.44, 2.78, 1.2]], [[2.05, 2.5, -0.5], [2.44, 2.78, 1.2], [2.02, TOP, 1.2]], [[2.2, 0.68, -0.66], [W, 0.68, -0.5], [W, 2.4, -0.5], [2.05, 2.5, -0.5]], [[0.8, 2.55, -0.75], [2.05, 2.5, -0.5], [2.02, TOP, 1.2]]]) k.pane('hull', m(p), O);
+      k.pane('keel', m([[W, 0, -0.5], [W, 0, 2.2], [1.95, -0.72, 2.2], [1.95, -0.72, -0.5]]), O);
+      const g = [[0.95, 0.56, -1.2], [2.2, 0.66, -0.66], [2.05, 2.5, -0.5], [0.8, 2.55, -0.75]], v = [[W, 0.9, 0.2], [W, 2.1, 0.2], [W, 2.1, 1.8], [W, 0.9, 1.8]];
+      k.pane('glass', m(g), O).pane('glass', m(v), O);
+      for (const q of [g, v]) q.forEach((p, i) => { const [a, b] = m([p, q[(i + 1) % 4]]); k.bar('dark', a, b, 0.05, 8).add('dark', ball(0.05, 8, 6), a); });
+      k.bar('dark', [0, 0.56, -1.2], [s * 0.95, 0.56, -1.2], 0.05, 8).bar('dark', [0, 2.55, -0.75], [s * 0.8, 2.55, -0.75], 0.05, 8);
+      k.bar('metal', [s * 2.74, 0.45, -0.3], [s * 2.74, 0.45, 2], 0.024); for (const z of [-0.3, 0.85, 2]) k.bar('metal', [s * 2.74, 0.45, z], [s * W, 0.45, z], 0.02);
+      k.pane('accent', m([[2.65, 0.1, -0.5], [2.65, 0.28, -0.5], [2.65, 0.28, 2.2], [2.65, 0.1, 2.2]]), O).box('lit', 0.42, 0.08, 0.06, s * 0.5, 2.66, -0.7).box('dark', 0.6, 0.16, 0.14, s * 0.5, 2.67, -0.64);
+    }
+    k.pane('glass', [[-0.95, 0.56, -1.2], [0.95, 0.56, -1.2], [0.8, 2.55, -0.75], [-0.8, 2.55, -0.75]], O);
+    k.pane('hull', [[-0.8, 2.55, -0.75], [0.8, 2.55, -0.75], [2.02, TOP, 1.2], [-2.02, TOP, 1.2]], O).pane('hull', [[-2.02, TOP, 1.2], [2.02, TOP, 1.2], [2.02, TOP, 2.2], [-2.02, TOP, 2.2]], O).pane('keel', [[-1.95, -0.72, -0.5], [1.95, -0.72, -0.5], [1.95, -0.72, 2.2], [-1.95, -0.72, 2.2]], O);
+    // Detalles del morro: tapas de propulsores, franja y rejillas
+    for (const s of [-1, 1]) { k.pane('accent', [[s * 1.3, 0.51, -1.35], [s * 1.52, 0.51, -1.35], [s * 1.12, 0.205, -2.3], [s * 0.9, 0.205, -2.3]].map(([x, y, z]) => [x, 0.72 - (-0.5 - z) * 0.288 * (z < -1.75 ? 1.01 : 1) + 0.012 + (z < -1.75 ? -0.02 : 0), z]), O); for (let i = 0; i < 3; i++) k.add('dark', cyl(0.07, 0.07, 0.1, 12), [s * (2.12 - i * 0.02), 0.03, -1.9 + i * 0.26], [0, 0, Math.PI / 2]); }
+    // Interior que se ve por los vidrios
+    k.box('inner', 5, 0.04, 2.7, 0, 0, 0.85).box('inner', 4.9, 2.62, 0.04, 0, 1.31, 2.17).box('inner', 4, 0.62, 0.7, 0, 0.33, -0.05).box('dark', 4, 0.06, 0.74, 0, 0.66, -0.05);
+    for (const u of [-1.15, 0, 1.15]) k.box('dark', 0.8, 0.3, 0.05, u, 0.78, -0.05, [-0.6, 0, 0]).box('screen', 0.7, 0.22, 0.02, u, 0.79, -0.01, [-0.6, 0, 0]);
+    for (const s of [-1, 1]) k.box('dark', 1, 1.7, 0.05, s * 1.6, 1.4, 2.13).box('screen', 0.5, 0.3, 0.03, s * 1.5, 1.7, 2.1).box('lit', 1.4, 0.05, 0.05, s * 0.9, 2.5, 2.1);
+    // Botellones de oxígeno, en su cuna del techo
+    const o = P.oxigeno, zs = [1.85, 2.72, 3.59]; _.box('dark', 2.1, 0.06, 2.8, 0, TOP + 0.05, 2.72); for (const z of zs) for (const s of [-1, 1]) _.add('metal', tor(0.24, 0.04, 6, 18), [s * 0.5, TOP + 0.14, z], [Math.PI / 2, 0, 0]);
+    for (const z of zs) for (const s of [-1, 1]) o.add('oxy', ball(0.4, 24, 16), [s * 0.5, TOP + 0.47, z]).ring('metal', 0.403, 0.018, z, s * 0.5, TOP + 0.47, 24, 5).bar('metal', [s * 0.5, TOP + 0.86, z], [0, TOP + 0.93, z], 0.022);
+    o.bar('metal', [0, TOP + 0.93, zs[0]], [0, TOP + 0.93, 4.0], 0.032, 8).bar('metal', [0, TOP + 0.93, 4], [0, TOP, 4.05], 0.032, 8).box('accent', 0.16, 0.16, 0.16, 0, TOP + 0.93, 3.98);
+    for (const s of [-1, 1]) _.rcs(s * 2.42, 2.82, 3.3, 0.24, s);
+    _.bar('metal', [1.62, TOP, 1.5], [1.62, TOP + 1.7, 1.75], 0.02).bar('metal', [1.62, TOP, 1.9], [1.62, TOP + 1.2, 2.05], 0.016).box('dark', 0.2, 0.12, 0.7, 1.62, TOP + 0.05, 1.7);
+    P.anchors.cabina = [0, 2.75, -0.9]; P.anchors.oxigeno = [0, TOP + 0.95, 2.7];
+  },
+  sala(k, P, f, n) { // aire acondicionado, ductos y chimeneas
+    const { x, z } = f, m = (f.r.i + f.r.j) % 2 ? -1 : 1, X = (u) => x + u * m; // alterna el lado para que no se repita
+    k.box('dark', 1.62, 0.1, 2.5, X(-0.62), TOP + 0.05, z + 1.75).box('hull', 1.5, 0.52, 2.36, X(-0.62), TOP + 0.34, z + 1.75);
+    for (const u of [1.18, 2.32]) { k.add('dark', cyl(0.47, 0.47, 0.1, 24), [X(-0.62), TOP + 0.63, z + u]).add('metal', tor(0.47, 0.035, 6, 24), [X(-0.62), TOP + 0.68, z + u], [Math.PI / 2, 0, 0]).add('metal', cyl(0.1, 0.1, 0.08, 12), [X(-0.62), TOP + 0.7, z + u]); for (let i = 0; i < 5; i++) k.box('metal', 0.38, 0.02, 0.1, X(-0.62) + Math.cos(i * 1.2566) * 0.26, TOP + 0.69, z + u + Math.sin(i * 1.2566) * 0.26, [0, -i * 1.2566, 0]); }
+    for (let i = 0; i < 6; i++) k.box('dark', 1.54, 0.05, 0.06, X(-0.62), TOP + 0.2 + i * 0.06, z + 0.57 + 0);
+    k.box('metal', 0.42, 0.34, 2.9, X(0.7), TOP + 0.2, z + 2.1).box('metal', 0.9, 0.3, 0.36, X(0.2), TOP + 0.2, z + 2.6); for (let i = 0; i < 4; i++) k.box('dark', 0.48, 0.4, 0.07, X(0.7), TOP + 0.2, z + 0.85 + i * 0.85);
+    for (const [u, h] of [[3.42, 0.85], [3.8, 0.6]]) k.add('hull', cyl(0.14, 0.16, h, 14), [X(-0.9), TOP + h / 2, z + u]).add('dark', cyl(0.19, 0.19, 0.1, 14), [X(-0.9), TOP + h, z + u]);
+    if (n % 2 === 0) { // antena de alta ganancia
+      const p = [X(1.35), TOP + 1.3, z + 1.3]; k.box('dark', 0.36, 0.14, 0.36, p[0], TOP + 0.06, p[2]).bar('metal', [p[0], TOP, p[2]], p, 0.05, 10).add('hull', ball(0.95, 28, 7, 0, 6.2832, 0, 0.8), [p[0], p[1] + 1.05, p[2] - 0.45], [Math.PI - 0.5, 0, 0]);
+      k.bar('metal', [p[0], p[1] + 0.15, p[2]], [p[0], p[1] + 0.95, p[2] - 0.42], 0.018).add('dark', ball(0.07, 10, 8), [p[0], p[1] + 0.95, p[2] - 0.42]);
+    } else k.add('dark', cyl(0.42, 0.42, 0.12, 24), [X(1.4), TOP + 0.05, z + 1.5]).add('hull', cyl(0.34, 0.34, 0.18, 24), [X(1.4), TOP + 0.06, z + 1.5]).bar('accent', [X(1.25), TOP + 0.2, z + 1.5], [X(1.55), TOP + 0.2, z + 1.5], 0.025);
+  },
+  bodega(k, P, f, n) { // contenedores trabados sobre rieles
+    const { x, z } = f; for (const u of [-1.3, -0.34, 0.34, 1.3]) k.box('dark', 0.12, 0.12, 3.9, x + u, TOP + 0.05, z + 2.05);
+    for (const v of [0.35, 2.05, 3.75]) { k.box('metal', 3, 0.07, 0.12, x, TOP + 0.05, z + v); for (const u of [-1.62, 0, 1.62]) k.box('accent', 0.12, 0.26, 0.2, x + u, TOP + 0.1, z + v); }
+    const tall = n % 3 === 1; P.bodega.crate(1.42, 1.15, 3.4, x - 0.79, TOP + 0.71, z + 2.05, 0, n % 2 ? 'hull' : 'accent');
+    if (tall) for (const v of [1.15, 2.95]) P.bodega.crate(1.42, 1.15, 1.6, x + 0.79, TOP + 0.71, z + v, 0, v < 2 ? 'accent' : 'oxy'); else P.bodega.crate(1.42, 1.15, 3.4, x + 0.79, TOP + 0.71, z + 2.05, 0, n % 2 ? 'oxy' : 'hull');
+    P.anchors.bodega ||= [x, TOP + 1.35, z + 2];
+  },
+  tanque(k, P, f) { // esfera hundida en el techo, con cuatro auxiliares
+    const { x, z } = f, c = [x, TOP + 0.35, z + 2], t = P.tanque;
+    k.add('dark', cyl(1.72, 1.86, 0.3, 36), [x, TOP + 0.12, z + 2]).add('metal', tor(1.7, 0.07, 6, 36), [x, TOP + 0.28, z + 2], [Math.PI / 2, 0, 0]);
+    t.add('gold', ball(1.6, 40, 16, 0, 6.2832, 0, 1.75), c).add('metal', cyl(0.34, 0.4, 0.16, 20), [x, c[1] + 1.62, z + 2]).add('dark', cyl(0.16, 0.16, 0.3, 14), [x, c[1] + 1.72, z + 2]).add('hull', tor(1.225, 0.06, 6, 40), [x, c[1] + 1.05, z + 2], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + 0.3927; let p = null; for (const e of [0.12, 0.45, 0.8, 1.12, 1.38]) { const q = [x + Math.cos(a) * 1.64 * Math.cos(e), c[1] + 1.64 * Math.sin(e), z + 2 + Math.sin(a) * 1.64 * Math.cos(e)]; if (p) t.bar('metal', p, q, 0.035, 5); p = q; } }
+    for (const [u, v] of [[-1.55, 0.35], [1.55, 0.35], [1.55, 3.65]]) t.add('gold', ball(0.4, 20, 14), [x + u * 0.92, TOP + 0.4, z + v]).add('metal', tor(0.405, 0.022, 5, 24), [x + u * 0.92, TOP + 0.4, z + v], [Math.PI / 2, 0, 0]);
+    P.anchors.tank ||= [x, TOP + 2, z + 2];
+  },
+  hangar(k, P, f) { // techo plano con grúa plegada, baliza y marca
+    const { x, z } = f; k.add('dark', cyl(1.5, 1.56, 0.08, 40), [x, TOP + 0.03, z + 2]).add('accent', new THREE.RingGeometry(1.12, 1.3, 40), [x, TOP + 0.08, z + 2], [-Math.PI / 2, 0, 0]).box('accent', 1.2, 0.02, 0.16, x, TOP + 0.075, z + 2).box('accent', 0.16, 0.02, 1.2, x, TOP + 0.075, z + 2);
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; k.box('lit', 0.12, 0.08, 0.12, x + Math.cos(a) * 1.42, TOP + 0.09, z + 2 + Math.sin(a) * 1.42); }
+    k.add('dark', cyl(0.26, 0.32, 0.5, 16), [x + 1.5, TOP + 0.25, z + 3.75]).bar('accent', [x + 1.5, TOP + 0.6, z + 3.75], [x + 1.55, TOP + 0.75, z + 0.7], 0.11, 10).add('dark', ball(0.17, 14, 10), [x + 1.55, TOP + 0.75, z + 0.7]).bar('hull', [x + 1.55, TOP + 0.75, z + 0.7], [x - 0.6, TOP + 0.55, z + 0.38], 0.08, 10).box('metal', 0.34, 0.12, 0.2, x - 0.72, TOP + 0.55, z + 0.38);
+  },
+  soporte(k, P, f) { // cuatro botellones acostados y su colector
+    const { x, z } = f, o = P.oxigeno; for (const v of [0.9, 2.9]) { k.box('dark', 3.2, 0.12, 0.2, x, TOP + 0.06, z + v); for (const u of [-1.55, 1.55]) k.box('accent', 0.12, 0.5, 0.22, x + u, TOP + 0.25, z + v); }
+    for (const u of [-1.14, -0.38, 0.38, 1.14]) { o.add('oxy', pill(0.35, 2.3, 6, 20), [x + u, TOP + 0.47, z + 1.9], [Math.PI / 2, 0, 0]).bar('metal', [x + u, TOP + 0.47, z + 3.35], [x + u, TOP + 0.47, z + 3.72], 0.05, 8); for (const v of [0.9, 2.9]) o.ring('metal', 0.36, 0.025, z + v, x + u, TOP + 0.47, 22, 5); }
+    o.bar('metal', [x - 1.3, TOP + 0.47, z + 3.72], [x + 1.3, TOP + 0.47, z + 3.72], 0.075, 10).box('accent', 0.22, 0.22, 0.22, x, TOP + 0.47, z + 3.72).bar('metal', [x, TOP + 0.47, z + 3.72], [x, TOP, z + 3.72], 0.06, 8);
+  },
+  motor(k, P, f, n, deck) { // cápsulas de combustible en el techo; atrás, marco de empuje, motor y radiadores
+    const { x, z } = f, t = P.tanque, Z = z + 4.5, m = P.motor, R = 1.9, Y = 1.3;
+    for (const s of [-1, 1]) {
+      for (const v of [0.95, 3.05]) { k.add('dark', tor(0.76, 0.055, 6, 16, Math.PI), [x + s * 0.82, TOP + 0.86, z + v], [0, 0, Math.PI]).box('metal', 0.9, 0.12, 0.16, x + s * 0.82, TOP + 0.08, z + v); t.ring('metal', 0.715, 0.03, z + v, x + s * 0.82, TOP + 0.86, 28, 5); }
+      t.add('gold', pill(0.7, 2.2, 8, 26), [x + s * 0.82, TOP + 0.86, z + 2], [Math.PI / 2, 0, 0]).tube('hull', 0.712, 0.712, z + 1.65, z + 2.35, x + s * 0.82, TOP + 0.86, 28, true).tube('metal', 0.15, 0.2, z - 0.02, z + 0.24, x + s * 0.82, TOP + 0.86, 14).tube('metal', 0.2, 0.15, z + 3.76, z + 4.05, x + s * 0.82, TOP + 0.86, 14).bar('metal', [x + s * 0.82, TOP + 0.86, z + 4], [x + s * 0.82, TOP - 0.1, z + 4.42], 0.07, 8);
+    }
+    P.anchors.tank2 ||= [x, TOP + 1.6, z + 2];
+    k.tube('dark', 2, 1.8, Z, Z + 0.34, x, Y, 36).ring('metal', 1.75, 0.09, Z + 0.34, x, Y, 36, 8); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + 0.39; k.box('accent', 0.32, 0.2, 0.3, x + Math.cos(a) * 1.87, Y + Math.sin(a) * 1.87, Z + 0.24, [0, 0, a]); }
+    m.skin('dark', [[0, Z + 0.42], [1.55, Z + 0.42], [1.55, Z + 0.62], [1.1, Z + 0.86], [0, Z + 0.86]], x, Y, 32).fusion(R, Z + 0.6, Z + 5.4, x, Y, deck.count('motor') < 2);
+    P.anchors.motor ||= [x, Y + 1.7, Z + 3];
+    // Radiadores donde no haya sala ni chorro; si falta lugar, van parados hacia arriba
+    const plume = (i, j) => deck.rooms.some((r) => r.type === 'motor' && r.i === i && r.j <= j), busy = (d) => !!deck.room(f.r.i + d, f.r.j + 1) || plume(f.r.i + d, f.r.j);
+    const free = [-1, 1].filter((s) => !busy(s)); 
+    for (const s of free) {
+      const tip = busy(2 * s) || deck.room(f.r.i + 2 * s, f.r.j) ? 4.7 : 6.4, w = [[2.15, Z + 0.7], [tip, Z + 1.7], [tip, Z + 4.5], [2.15, Z + 4]];
+      radiator(m, s > 0 ? w : flip(w), 0.07, s * 0.1, 0.045, x, Y); m.bar('metal', [x + s * 1.1, Y, Z + 0.7], [x + s * 2.15, Y + 0.21, Z + 1], 0.07, 8).bar('metal', [x + s * 1.75, Y, Z + 3.9], [x + s * 2.15, Y + 0.21, Z + 3.7], 0.06, 8);
+    }
+    if (free.length < 2) for (const s of [-1, 1]) if (!free.includes(s)) {
+      const w = [[2.15, Z + 0.7], [4.9, Z + 1.6], [4.9, Z + 4.4], [2.15, Z + 4]], a = Math.PI / 2 - s * 0.3, c = Math.cos(a), S = Math.sin(a);
+      radiator(m, w, 0.07, a, 0.045, x, Y); for (const v of [1, 3.7]) m.bar('metal', [x + c * 1.5, Y + S * 1.5, Z + v], [x + c * 2.15, Y + S * 2.15, Z + v], 0.065, 8);
+    }
+    for (const s of f.sides) k.rcs(x + s * 2.42, 2.82, z + 0.55, 0.24, s);
+  },
 };
-function gearKit(id, ground) {
-  const { top, r, pad, legs } = LEGS[id], k = new Kit(), foot = -ground + pad * 0.16;
-  for (const [x, z, X, Z] of legs) {
-    const mid = [x + (X - x) * 0.55, (top + foot) * 0.52, z + (Z - z) * 0.55];
-    k.bar('metal', [x, top, z], mid, r * 1.35, 14).bar('hull', mid, [X, foot, Z], r * 0.85, 14).add('dark', new THREE.SphereGeometry(r * 1.6, 14, 10), mid);
-    k.bar('metal', [x * 0.4, top * 1.02, z + Math.sign(z) * r * 9], mid, r * 0.55, 8);
-    k.add('dark', new THREE.CylinderGeometry(pad * 0.72, pad, pad * 0.32, 20), [X, foot, Z]);
+
+/** Caños por el techo: corren por el borde de cada columna y cruzan de costado donde hay salas pegadas */
+function pipes(k, deck) {
+  const bracket = (x, z) => k.box('dark', 0.5, 0.12, 0.12, x, TOP + 0.05, z), Y = TOP + 0.14;
+  for (const r of deck.rooms) {
+    if (deck.room(r.i, r.j - 1)) continue; let j = r.j; while (deck.room(r.i, j + 1)) j++;
+    const a = 5 * r.j + (r.type === 'cabina' ? 2.6 : 0.2), b = 5 * j + 4, x = 5 * r.i - 1.86;
+    k.bar('metal', [x - 0.09, Y, a], [x - 0.09, Y, b], 0.065, 8).bar(r.i ? 'accent' : 'oxy', [x + 0.09, Y, a], [x + 0.09, Y, b], 0.05, 8).box('dark', 0.44, 0.24, 0.3, x, TOP + 0.1, a).box('dark', 0.44, 0.24, 0.3, x, TOP + 0.1, b);
+    for (let z = a + 1.6; z < b - 0.6; z += 2.4) bracket(x, z);
+  }
+  for (const r of deck.rooms) if (deck.room(r.i + 1, r.j)) { const x = 5 * r.i + 1.95, z = 5 * r.j + 0.02; k.bar('metal', [x, Y, z], [x + 1.2, Y, z], 0.06, 8).box('dark', 0.24, 0.26, 0.24, x, TOP + 0.1, z); }
+}
+
+/** Patas: dos por fila elegida, en los bordes de la nave. [{x, z, s, out}]; s = 0: pata recta bajo la panza */
+function stance(deck) {
+  const rows = new Map(); for (const r of deck.rooms) rows.set(r.j, [...(rows.get(r.j) || []), r.i]);
+  const last = Math.max(...rows.keys()), gaps = Math.max(1, Math.round(last / 3)), out = [], plume = (i, j) => deck.rooms.some((r) => r.type === 'motor' && r.i === i && r.j < j);
+  for (const j of new Set(Array.from({ length: gaps + 1 }, (_, n) => Math.round(last * n / gaps)))) {
+    const is = rows.get(j), a = Math.min(...is), b = Math.max(...is), z = 5 * j + (j === 0 ? 0.6 : j === last ? 2.6 : 2);
+    out.push({ x: 5 * a - 2.3, z, s: -1, out: plume(a - 1, j) ? 0.35 : 1.25 }, { x: 5 * b + 2.3, z, s: 1, out: plume(b + 1, j) ? 0.35 : 1.25 });
+  }
+  for (let n = 0; n < 10; n++) { // alas que quedaron en el aire: otra pata en la sala más lejana
+    const far = (r) => Math.min(...out.map((q) => Math.hypot(q.x - 5 * r.i, q.z - 5 * r.j - 2))), able = deck.rooms.filter((r) => r.type !== 'cabina' && !DOCKED(r)); if (!able.length) break;
+    const r = able.reduce((p, q) => (far(q) > far(p) + 0.01 ? q : p)); if (far(r) < 11) break;
+    const s = [-1, 1].find((d) => !deck.rooms.some((q) => q.j === r.j && (q.i - r.i) * d > 0)) || 0; out.push({ x: 5 * r.i + s * 2.3, z: 5 * r.j + 2, s, out: s && !plume(r.i + s, r.j) ? 1.25 : 0.35 * Math.abs(s) });
+  }
+  return out;
+}
+const GROUND = 4.9, FOOT = 1.3 - GROUND, HINGE = -0.35; // origen al suelo; suelo y bisagra en alturas de cubierta
+function gearKit(legs) {
+  const k = new Kit(), r = 0.13, pad = 0.55;
+  for (const { x, z, s, out } of legs) {
+    const top = [x, s ? HINGE : -0.6, z], X = x + s * out, foot = [X, FOOT + 0.12, z], mid = [x + s * out * 0.55, -1.95, z];
+    k.bar('metal', top, mid, r * 1.4, 14).bar('hull', mid, foot, r * 0.95, 14).add('dark', ball(r * 1.75, 14, 10), mid).add('accent', cyl(r * 1.5, r * 1.5, 0.14, 14), [mid[0], mid[1] - 0.02, z]);
+    for (const v of [-1, 1]) k.bar('metal', [s ? x - s * 0.15 : x, -0.5, z + v * 1.35], mid, r * 0.55, 8);
+    k.add('dark', cyl(pad * 0.7, pad, 0.2, 20), [X, FOOT + 0.1, z]).add('metal', cyl(r * 1.5, r * 2.2, 0.2, 12), [X, FOOT + 0.26, z]);
   }
   return k;
+}
+/** Soporte de una sonda: columna corta y dos quijadas que la toman desde arriba. d: punto de acople */
+function clamp(k, [x, y, z]) {
+  k.box('dark', 1.5, 0.12, 1.5, x, -0.46, z).add('metal', cyl(0.34, 0.42, 0.22, 18), [x, y + 0.1, z]).add('accent', tor(0.36, 0.05, 6, 22), [x, y, z], [Math.PI / 2, 0, 0]);
+  for (const s of [-1, 1]) k.box('accent', 0.14, 0.4, 0.34, x + s * 0.62, y - 0.02, z, [0, 0, s * 0.35]).box('dark', 0.24, 0.1, 0.36, x + s * 0.5, y - 0.2, z).box('lit', 0.1, 0.05, 0.1, x + s * 0.62, -0.53, z + 0.6);
 }
 
 const COLD = new THREE.Color(0xb9bcc2), HOT = new THREE.Color(0x4a2f2a);
 export const PARTS = ['motor', 'tanque', 'oxigeno', 'bodega', 'cabina'];
+let astronaut = null; // un solo piloto para todas las naves: armarlo de nuevo en cada ampliación sería tirar tiempo
+/** Piloto a escala real que solo se dibuja de cerca: a más de 60 m no llega a verse por el vidrio */
+function seat() {
+  const g = new THREE.LOD(), eye = new THREE.Vector3(), me = new THREE.Vector3(); astronaut ||= buildPilot(); g.add(astronaut.clone()); g.name = 'piloto';
+  g.update = (cam) => { cam.getWorldPosition(eye); g.getWorldPosition(me); g.children[0].visible = eye.distanceTo(me) < 60 * g.matrixWorld.getMaxScaleOnAxis(); };
+  return g;
+}
 
 /**
- * Devuelve un grupo (en metros) con update(potencia, tiempo, patas) y las piezas desmontables:
- * parts y anchors por nombre, setPart(nombre, visible) y highlight(nombre | null)
+ * Nave armada a partir de su plano: cada sala de `deck` es un módulo. Devuelve un grupo (en metros) con update(potencia, tiempo, patas),
+ * las piezas desmontables (parts, anchors, setPart, highlight), docks (acoples de sondas), engines y dispose()
  */
-export function buildHull(id) {
-  const spec = HULLS.find((h) => h.id === id) || HULLS[0], L = spec.length, panel = L < 20 ? 0.7 : L < 50 ? 1 : 1.9;
-  const std = (p) => new THREE.MeshStandardMaterial(p);
+export function buildHull(id, deck = new Deck(id)) {
+  const std = (p) => new THREE.MeshStandardMaterial(p), panel = 0.8;
   const mats = {
     hull: plated({ color: 0xd9d7d0, roughness: 0.55, metalness: 0.15 }, panel), accent: plated({ color: 0xe0801f, roughness: 0.55, metalness: 0.1 }, panel),
     gold: plated({ color: 0xb98a3a, roughness: 0.35, metalness: 0.35 }, panel * 0.6), dark: std({ color: 0x2a2c31, roughness: 0.7, metalness: 0.2 }),
-    metal: std({ color: 0x8b8f96, roughness: 0.45, metalness: 0.35 }), nozzle: std({ color: 0x4a4644, roughness: 0.4, metalness: 0.4, side: THREE.DoubleSide }),
-    glass: std({ color: 0x0b1420, roughness: 0.08, metalness: 0.2, emissive: 0x16202a, emissiveIntensity: 0.6 }), oxy: std({ color: 0x8fb9cf, roughness: 0.35, metalness: 0.2 }),
-    solar: plated({ color: 0x1a2c5e, roughness: 0.3, metalness: 0.3 }, 0.55), radiator: plated({ color: 0xb9bcc2, roughness: 0.7, metalness: 0.05, emissive: 0xff3a0c, emissiveIntensity: 0 }, L < 50 ? 0.5 : 1.2),
-    lit: new THREE.MeshBasicMaterial({ color: 0xffdf9e }), hot: new THREE.MeshBasicMaterial({ color: 0x000000 }),
+    keel: plated({ color: 0x5a5e67, roughness: 0.65, metalness: 0.1, emissive: 0x14161b }, panel), metal: std({ color: 0x8b8f96, roughness: 0.45, metalness: 0.35 }), nozzle: std({ color: 0x4a4644, roughness: 0.4, metalness: 0.4, side: THREE.DoubleSide }),
+    glass: std({ color: 0x9fc4d8, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), oxy: plated({ color: 0x8fb9cf, roughness: 0.4, metalness: 0.15 }, panel),
+    inner: std({ color: 0x4b4f57, roughness: 0.85, emissive: 0x8a6a48, emissiveIntensity: 0.28, side: THREE.DoubleSide }), radiator: plated({ color: 0xb9bcc2, roughness: 0.7, metalness: 0.05, emissive: 0xff3a0c, emissiveIntensity: 0 }, 0.5),
+    lit: new THREE.MeshBasicMaterial({ color: 0xffdf9e }), screen: new THREE.MeshBasicMaterial({ color: 0x5fb4c8 }), hot: new THREE.MeshBasicMaterial({ color: 0x000000 }),
   };
-  const kit = new Kit(), ringKit = new Kit(), P = Object.fromEntries(PARTS.map((n) => [n, new Kit()]));
-  ({ colibri, hornero, condor })[spec.id](kit, ringKit, P);
-  const group = kit.build(mats), parts = {};
-  for (const n of PARTS) { parts[n] = P[n].build(mats); parts[n].name = n; group.add(parts[n]); }
-  let ring = null;
-  if (Object.keys(ringKit.parts).length) { ring = ringKit.build(mats); ring.position.z = -26; group.add(ring); }
-  const gear = gearKit(spec.id, spec.ground).build(mats); group.add(gear);
-  const plume = plumeMaterial(), jets = P.motor.engines.map(([x, y, , r]) => { // todos los chorros, en una sola malla
+  fine = deck.rooms.length > 18 ? 0.5 : deck.rooms.length > 10 ? 0.65 : 1;
+  const kit = new Kit(), P = Object.fromEntries(PARTS.map((n) => [n, new Kit()])), [cx, cz] = deck.center, seen = {}, clamps = [], A = P.anchors = {}; P.motor.engines = [];
+  const model = ([x, y, z]) => new THREE.Vector3(x - cx, y - 1.3, z - cz), frames = new Map(deck.rooms.map((r) => [r, frame(deck, r)]));
+  for (const [r, f] of frames) {
+    f.back = frames.get(deck.room(r.i, r.j + 1)); f.right = frames.get(deck.room(r.i + 1, r.j)); const n = seen[r.type] || 0; seen[r.type] = n + 1;
+    if (r.type !== 'cabina') { shell(kit, f); walls(kit, f); } BUILD[r.type](kit, P, f, n, deck);
+    if (r.type === 'hangar' || (r.type === 'bodega' && !n)) {
+      for (const s of [-1, 1]) clamps.push([f.x + s * 1.27, -0.75, f.z + 2 + s * 1.25]);
+      if (r.type === 'hangar') { for (const s of [-1, 1]) kit.box('accent', 0.14, 0.05, 4, f.x + s * 2.0, f.deep - 0.02, f.z + 2).box('accent', 3.9, 0.05, 0.14, f.x, f.deep - 0.02, f.z + 2 + s * 1.95); kit.box('metal', 0.06, 0.05, 3.8, f.x, f.deep - 0.02, f.z + 2); }
+    }
+  }
+  clamps.forEach((d) => clamp(kit, d)); pipes(kit, deck); A.tanque = A.tank || A.tank2;
+  // Luces de posición en los costados más salidos, y destellos arriba y abajo
+  const by = (d) => deck.rooms.reduce((a, r) => (d * r.i > d * a.i || (r.i === a.i && r.j > a.j) ? r : a)), end = deck.rooms.reduce((a, r) => (r.j > a.j ? r : a)), [l, r] = [by(-1), by(1)];
+  const lamps = [[5 * l.i - 2.68, 2.5, 5 * l.j + 3.7, 0xff3020], [5 * r.i + 2.68, 2.5, 5 * r.j + 3.7, 0x30ff60], [1.62, TOP + 1.72, 1.75, 0xffffff], [5 * end.i, -0.85, 5 * end.j + 0.6, 0xffffff]];
+
+  const group = new THREE.Group(), parts = {}, shift = (g) => { for (const o of g.children) o.geometry.translate(-cx, -1.3, -cz); return g; };
+  group.add(...shift(kit.build(mats)).children); for (const n of PARTS) { parts[n] = shift(P[n].build(mats)); parts[n].name = n; group.add(parts[n]); }
+  const pilot = seat(); pilot.position.copy(model([0, 1.25, 1.4])); parts.cabina.add(pilot);
+  const box = new THREE.Box3(); for (const o of [...group.children, ...PARTS.flatMap((n) => parts[n].children)]) if (o.isMesh) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox); }
+  // Tren: plegado, cada pata se junta contra su bisagra (deformación por vértice, así sigue siendo una malla por material)
+  const legs = stance(deck), gear = shift(gearKit(legs).build(mats)), pins = legs.map((q) => model([q.x, HINGE, q.z])); group.add(gear);
+  for (const o of gear.children) {
+    const p = o.geometry.attributes.position, m = new Float32Array(p.array.length);
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); let q = pins[0], d = Infinity; for (const c of pins) { const e = (c.x - x) ** 2 + (c.z - z) ** 2; if (e < d) { d = e; q = c; } } m[i * 3] = (q.x - x) * 0.85; m[i * 3 + 1] = (q.y - p.getY(i)) * 0.94; }
+    o.geometry.morphAttributes.position = [new THREE.BufferAttribute(m, 3)]; o.geometry.morphTargetsRelative = true; o.updateMorphTargets();
+  }
+  const engines = P.motor.engines.map(([x, y, z, r]) => ({ x: x - cx, y: y - 1.3, z: z - cz, r }));
+  const plume = plumeMaterial(), jets = engines.map(({ x, y, z, r }) => { // un chorro por motor; comparten material
     const len = r * 9, g = new THREE.CylinderGeometry(r * 0.1, r * 0.74, len, 20, 8, true);
     g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from({ length: g.attributes.uv.array.length }, (_, i) => (i % 2 ? 1 - (g.attributes.position.getY((i - 1) / 2) + len / 2) / len : 0)), 2));
-    return g.translate(0, len / 2, 0).rotateX(Math.PI / 2).translate(x, y, 0);
+    const m = new THREE.Mesh(g.translate(0, len / 2, 0).rotateX(Math.PI / 2), plume); m.position.set(x, y, z - r * 0.75); m.renderOrder = 5; parts.motor.add(m); return m;
   });
-  const jet = new THREE.Mesh(mergeGeometries(jets), plume); jet.position.z = P.motor.engines[0][2] - P.motor.engines[0][3] * 0.75; jet.renderOrder = 5; parts.motor.add(jet);
-  jets.forEach((g) => g.dispose());
-  // Luces: las dos de posición quedan fijas; las blancas destellan
-  const lamp = new THREE.MeshBasicMaterial({ vertexColors: true }), lights = [kit.lights.slice(0, 2), kit.lights.slice(2)].map((list) => {
+  // Las dos de posición quedan fijas; las blancas destellan
+  const lamp = new THREE.MeshBasicMaterial({ vertexColors: true }), lights = [lamps.slice(0, 2), lamps.slice(2)].map((list) => {
     const m = new THREE.Mesh(mergeGeometries(list.map(([x, y, z, c]) => {
-      const g = new THREE.SphereGeometry(Math.max(0.07, L * 0.0032), 10, 8).translate(x, y, z), k = new THREE.Color(c), n = g.attributes.position.count;
+      const g = new THREE.SphereGeometry(0.1, 10, 8).translate(x - cx, y - 1.3, z - cz), k = new THREE.Color(c), n = g.attributes.position.count;
       return g.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => [k.r, k.g, k.b][i % 3]), 3));
     })), lamp); group.add(m); return m;
   });
-  group.traverse((o) => { o.frustumCulled = false; });
+  group.traverse((o) => { o.frustumCulled = false; if (o.material === mats.glass) o.renderOrder = 4; });
   const lens = new Map(); let lit = null; // copias ámbar de los materiales, solo si se resalta algo
   const amber = (m) => {
     if (!lens.has(m)) { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.emissive.set(0xffb454); c.emissiveIntensity = 0.24; c.color.lerp(c.emissive, 0.5); lens.set(m, c); }
     return lens.get(m);
   };
-  group.spec = spec; group.parts = parts;
-  group.anchors = Object.fromEntries(PARTS.map((n) => [n, new THREE.Vector3(...P.anchors[n])]));
+  group.spec = { ...(HULLS.find((h) => h.id === id) || HULLS[0]), length: box.max.z - box.min.z, width: box.max.x - box.min.x, ground: GROUND };
+  group.parts = parts; group.docks = clamps.map(model); group.engines = engines; group.deck = deck;
+  group.anchors = Object.fromEntries(PARTS.map((n) => [n, model(A[n] || [0, TOP, 2])]));
   group.setPart = (n, on) => { if (parts[n]) parts[n].visible = !!on; };
   group.highlight = (n) => {
     if (lit === (n || null)) return;
     if (lit) for (const o of parts[lit].children) if (o.userData.base) o.material = o.userData.base;
     lit = parts[n] ? n : null;
-    if (lit) for (const o of parts[lit].children) if (o.material.emissive) { o.userData.base = o.material; o.material = amber(o.material); }
+    if (lit) for (const o of parts[lit].children) if (o.material?.emissive) { o.userData.base = o.material; o.material = amber(o.material); }
   };
   group.update = (power, time, legs = 0) => {
-    gear.visible = legs > 0.01; gear.scale.set(0.55 + 0.45 * legs, Math.max(0.05, legs), 1);
-    plume.uniforms.uPower.value = power; plume.uniforms.uTime.value = time; jet.visible = power > 0.002;
+    gear.visible = legs > 0.01; for (const o of gear.children) o.morphTargetInfluences[0] = 1 - Math.min(1, legs);
+    plume.uniforms.uPower.value = power; plume.uniforms.uTime.value = time; for (const j of jets) j.visible = power > 0.002;
     mats.hot.color.setRGB(0.04 + power * 0.75, 0.025 + power * 0.8, 0.02 + power);
     mats.radiator.emissiveIntensity = 0.4 * power; mats.radiator.color.copy(COLD).lerp(HOT, Math.min(1, power * 3)); // al rojo cuando trabaja
     lights[1].visible = time % 1.6 < 0.09;
-    if (ring) ring.rotation.z = time * 0.35;
   };
-  group.dispose = () => { group.traverse((o) => o.geometry?.dispose()); for (const m of [...Object.values(mats), ...lens.values(), plume, lamp]) m.dispose(); };
+  group.dispose = () => { pilot.removeFromParent(); group.traverse((o) => o.geometry?.dispose()); for (const m of [...Object.values(mats), ...lens.values(), plume, lamp]) m.dispose(); };
   return group;
 }

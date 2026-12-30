@@ -1,32 +1,532 @@
-// Aspecto de las sondas: salen de abajo de la nave, se alejan hacia el mundo y vuelven a acoplarse. En metros.
+// Sondas a la vista durante todo el viaje: tres modelos, un recorrido continuo y una cámara para seguirlas.
+// El recorrido sale de d.phase y d.t (horas): cada etapa arranca donde terminó la anterior. Lo que hace falta recordar va en d.path.
+// Marcos: «rel» es km desde el centro del mundo sin girar con él; lo que toca el suelo se guarda en el marco del mundo.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit } from './hulls.js';
+import { DRONES, PHASES, telemetry } from './fleet.js';
+import { gmOf, surfaceGravity } from './gravity.js';
+import { orbitRadius } from './rules.js';
+import { isSolid } from './solid.js';
+import { clamp, smooth } from './util.js';
 
-const SIZE = { chingolo: 1, benteveo: 1.7, carancho: 2.8 }, NEAR = 0.3; // horas de viaje durante las que se ve
-function make() {
-  const k = new Kit();
-  k.add('hull', new THREE.CylinderGeometry(0.75, 0.95, 1.1, 8), [0, 0, 0]).add('dark', new THREE.CylinderGeometry(1.25, 1.05, 0.22, 24), [0, -0.68, 0]).add('accent', new THREE.CylinderGeometry(0.78, 0.78, 0.14, 8), [0, 0.6, 0]);
-  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.78, x = Math.cos(a), z = Math.sin(a); k.add('gold', new THREE.SphereGeometry(0.34, 18, 12), [x * 0.95, 0, z * 0.95]).bar('metal', [x * 0.8, -0.4, z * 0.8], [x * 1.7, -1.35, z * 1.7], 0.05, 8).add('dark', new THREE.CylinderGeometry(0.2, 0.24, 0.07, 14), [x * 1.7, -1.38, z * 1.7]); }
-  for (const s of [-1, 1]) k.box('panel', 2.1, 0.04, 0.95, s * 2.0, 0.35, 0).bar('metal', [s * 0.7, 0.35, 0], [s * 1.0, 0.35, 0], 0.05, 8);
-  k.bar('metal', [0, 0.6, 0], [0.35, 1.35, 0], 0.03, 8).add('hull', new THREE.SphereGeometry(0.3, 18, 8, 0, 6.2832, 0, 1.1), [0.38, 1.25, 0], [Math.PI, 0, 0.4]).bar('metal', [0, -0.7, 0], [0, -1.5, 0], 0.09, 10);
-  const std = (p) => new THREE.MeshStandardMaterial(p);
-  return k.build({ hull: std({ color: 0xe9e6de, roughness: 0.5 }), dark: std({ color: 0x2a2c31, roughness: 0.8 }), accent: std({ color: 0xe0801f, roughness: 0.6 }), gold: std({ color: 0xc99a3a, roughness: 0.35, metalness: 0.5 }), metal: std({ color: 0x8b8f96, roughness: 0.5, metalness: 0.3 }), panel: std({ color: 0x24406e, roughness: 0.3, metalness: 0.3 }) });
+const M = 0.001, TAU = Math.PI * 2, ORDER = ['caida', 'entrada', 'trabajo', 'subida', 'cita', 'espera'], MOST = 8, TRAIL = 72;
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+
+// ------------------------------------------------------------ modelos
+// color, rugosidad, metal, dibujo (1 placas, 2 celdas solares, 3 losetas térmicas, 4 luz, 5 tela)
+const PAINT = {
+  hull: ['#e9e6de', 0.5, 0.05, 1], dark: ['#26282d', 0.8, 0.1, 0], accent: ['#e0801f', 0.55, 0, 0], yellow: ['#e8b51c', 0.5, 0, 1], gold: ['#d09a35', 0.3, 0.75, 0], metal: ['#8b8f96', 0.42, 0.6, 0], brown: ['#5f4a39', 0.7, 0, 1], grey: ['#7d8288', 0.55, 0.2, 1],
+  panel: ['#1c3566', 0.25, 0.35, 2], tile: ['#3a2c25', 0.95, 0, 3], lamp: ['#fff2d0', 0.5, 0, 4], red: ['#ff4630', 0.5, 0, 4], glass: ['#0a1420', 0.08, 0.6, 0], white: ['#f3f0ea', 0.8, 0, 5], orange: ['#e2601c', 0.8, 0, 5],
+};
+const LEG = 1, PANEL = 2, ARM = 3, DRILL = 4, SCOOP = 5; // articulaciones: el valor de uA mueve todas las del mismo tipo
+/** Junta todo en una sola malla: el color y la articulación van en cada vértice, así cada sonda es una llamada de dibujo */
+class Rig extends Kit {
+  constructor() { super(); this.joint(0); this.all = []; }
+  joint(kind, amp = 0, pivot = [0, 0, 0], axis = [0, 1, 0]) { this.j = { kind, amp, pivot, axis }; return this; }
+  add(mat, ...a) {
+    super.add(mat, ...a); const g = this.parts[mat].at(-1), n = g.attributes.position.count, [c, r, m, k] = PAINT[mat], C = new THREE.Color(c), j = this.j;
+    const fill = (name, v) => { const f = new Float32Array(n * v.length); for (let i = 0; i < f.length; i++) f[i] = v[i % v.length]; g.setAttribute(name, new THREE.BufferAttribute(f, v.length)); };
+    fill('color', [C.r, C.g, C.b]); fill('pbr', [r, m, k]); fill('hp', j.pivot); fill('hx', j.axis); fill('hk', [j.kind, j.amp]); g.deleteAttribute('uv'); this.all.push(g); return this;
+  }
+  /** Pata con amortiguador y plato. a: ángulo; se pliega hacia arriba contra el cuerpo */
+  leg(a, r0, y0, r1, y1, w, fold) {
+    const c = Math.cos(a), s = Math.sin(a), at = (r, y, t = 0) => [c * r - s * t, y, s * r + c * t];
+    this.joint(LEG, fold, at(r0, y0), [-s, 0, c]).bar('metal', at(r0, y0), at(r1, y1), w, 10).bar('dark', at(r0 + (r1 - r0) * 0.12, y0 + (y1 - y0) * 0.12), at(r0 + (r1 - r0) * 0.55, y0 + (y1 - y0) * 0.55), w * 1.55, 10);
+    for (const t of [-1, 1]) this.bar('metal', at(r0, y0 - (y0 - y1) * 0.42, t * w * 5), at(r0 + (r1 - r0) * 0.72, y0 + (y1 - y0) * 0.72), w * 0.55, 6);
+    this.add('dark', new THREE.CylinderGeometry(w * 2.6, w * 3.4, w * 1.1, 18), at(r1, y1 + w * 0.5)).add('metal', new THREE.SphereGeometry(w * 1.5, 12, 8), at(r1, y1 + w * 1.3));
+    return this.joint(0);
+  }
+  /** Ala solar con bastidor: sale de x0 hacia el lado s y se pliega hacia arriba */
+  wing(s, x0, y, z, len, wide, r = 0.03) {
+    this.joint(PANEL, s * Math.PI / 2, [s * x0, y, z], [0, 0, 1]); const mid = s * (x0 + 0.18 + len / 2);
+    this.bar('metal', [s * x0, y, z], [s * (x0 + 0.2), y, z], r * 1.6, 8).box('panel', len, r * 0.9, wide, mid, y, z);
+    for (const d of [-1, 1]) { this.box('metal', len + r * 2, r * 1.5, r * 1.5, mid, y, z + d * wide / 2); this.box('metal', r * 1.5, r * 1.5, wide, mid + d * len / 2, y, z); }
+    this.box('metal', r, r * 1.3, wide, mid, y, z);
+    return this.joint(0);
+  }
+  /** Mástil con taladro: la broca gira y baja hasta clavarse. y0 a y1: alto del mástil; foot: suelo */
+  drill(x, z, y0, y1, foot, w) {
+    const bit = foot + 0.35;
+    this.box('dark', w * 1.5, y1 - y0, w * 1.5, x, (y0 + y1) / 2, z - w * 1.9).box('accent', w * 2.6, w * 2.2, w * 2.6, x, y1 + w * 0.6, z - w * 0.8).bar('metal', [x, y0, z - w * 1.9], [x * 0.6, y0 + 0.1, z * 0.6], w * 0.5, 8);
+    this.joint(DRILL, 1, [x, 0, z], [0, 1, 0]).bar('metal', [x, bit, z], [x, y1 + w * 0.5, z], w * 0.42, 10).add('dark', new THREE.ConeGeometry(w * 0.7, w * 2.2, 10), [x, bit - w * 0.6, z], [Math.PI, 0, 0]);
+    for (let i = 0; i < 26; i++) { const a = i * 0.75; this.box('metal', w * 1.1, w * 0.13, w * 0.5, x + Math.cos(a) * w * 0.6, bit + i * w * 0.17, z + Math.sin(a) * w * 0.6, [0.25, -a, 0]); }
+    return this.joint(0);
+  }
+  nozzle(x, y, z, r) { (this.jets ||= []).push([x, y - r * 1.9, z, r, 0]); return this.add('metal', new THREE.CylinderGeometry(r * 0.42, r, r * 1.9, 20, 1, true), [x, y - r * 0.95, z]).add('dark', new THREE.CylinderGeometry(r * 0.4, r * 0.93, r * 1.8, 20, 1, true), [x, y - r * 0.95, z]).add('dark', new THREE.CylinderGeometry(r * 0.6, r * 0.6, r * 0.7, 16), [x, y + r * 0.2, z]); }
+  collar(y, r) { return this.add('metal', new THREE.CylinderGeometry(r, r * 1.12, 0.16, 28), [0, y - 0.08, 0]).add('dark', new THREE.TorusGeometry(r * 0.82, r * 0.12, 8, 28), [0, y, 0], [Math.PI / 2, 0, 0]); }
+  merge() { return mergeGeometries(this.all); }
 }
-export class DroneView {
-  constructor(scene) { this.scene = scene; this.model = null; this.pool = []; }
-  update(ship, fleet, at, on) {
-    let i = 0;
-    if (on && at) for (const d of fleet.list) {
-      if (d.body !== at || !d.plan) continue;
-      const h = d.phase === 'caida' ? d.t : d.phase === 'cita' ? d.plan.cita - d.t : Infinity; if (h > NEAR) continue;
-      if (!this.model) this.model = make();
-      const g = (this.pool[i] ||= this.model.clone()); if (!g.parent) this.scene.add(g); i++;
-      const x = h / NEAR, L = ship.hull.length, S = SIZE[d.model]; // sale despacio y se pierde de vista
-      _p.set(0, -L * 0.16 - 2 * S - x * L * 0.35 - x * x * L * 5, -x * L * 0.5 - x * x * L * 9).multiplyScalar(0.001).applyQuaternion(ship.body);
-      g.position.copy(ship.mesh.position).add(_p); g.quaternion.copy(ship.body); g.scale.setScalar(0.001 * S); g.visible = true;
-      g.traverse((o) => { o.frustumCulled = false; });
+
+const BUILD = {
+  // Chica: chasis de seis lados, cuatro tanques dorados y dos alas solares
+  chingolo() {
+    const k = new Rig();
+    k.add('hull', new THREE.CylinderGeometry(0.66, 0.78, 0.95, 6), [0, 0.15, 0]).add('accent', new THREE.CylinderGeometry(0.69, 0.69, 0.1, 6), [0, 0.5, 0]).add('dark', new THREE.CylinderGeometry(0.98, 0.9, 0.14, 6), [0, -0.42, 0]).collar(1.15, 0.36);
+    k.bar('metal', [0, 0.6, 0], [0, 1.05, 0], 0.2, 16);
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+      k.add('gold', new THREE.SphereGeometry(0.39, 26, 18), [c * 0.92, 0.12, s * 0.92]).add('metal', new THREE.TorusGeometry(0.395, 0.022, 6, 30), [c * 0.92, 0.12, s * 0.92], [Math.PI / 2, 0, 0]).bar('metal', [c * 0.5, 0.52, s * 0.5], [c * 0.92, 0.5, s * 0.92], 0.035, 8);
+      k.leg(a, 0.86, -0.36, 1.75, -1.72, 0.05, 2.15); }
+    for (const s of [-1, 1]) k.wing(s, 0.84, -0.42, 0, 1.45, 1.05);
+    k.nozzle(0, -0.45, 0, 0.3).drill(0, 0.98, -0.75, 0.55, -1.72, 0.13);
+    k.bar('metal', [0.15, 0.6, -0.3], [0.5, 1.0, -0.62], 0.028, 8).add('hull', new THREE.SphereGeometry(0.34, 24, 8, 0, TAU, 0, 0.95), [0.5, 0.86, -0.78], [-2.2, 0, 0]).bar('dark', [0.5, 1.0, -0.62], [0.5, 1.1, -0.86], 0.02, 6);
+    k.box('dark', 0.26, 0.16, 0.2, -0.38, 0.72, -0.4).add('glass', new THREE.CylinderGeometry(0.06, 0.06, 0.06, 16), [-0.38, 0.72, -0.52], [Math.PI / 2, 0, 0]);
+    k.bar('metal', [-0.45, 0.6, 0.3], [-0.45, 1.12, 0.3], 0.012, 5).add('red', new THREE.SphereGeometry(0.045, 10, 8), [-0.45, 1.12, 0.3]).box('lamp', 0.16, 0.1, 0.06, 0.3, -0.3, -0.86).box('lamp', 0.16, 0.1, 0.06, -0.3, -0.3, -0.86);
+    return { k, S: 2, top: 1.15, foot: 1.72, bore: [0, 0.98], shield: 1.55, shieldY: -0.95 };
+  },
+  // Robusta: cápsula cónica de panza ancha, pecho amarillo, cuatro motores y brazo con balde
+  benteveo() {
+    const k = new Rig(), ring = (m, r0, r1, y0, y1, seg = 40) => k.add(m, new THREE.CylinderGeometry(r1, r0, y1 - y0, seg), [0, (y0 + y1) / 2, 0]);
+    ring('dark', 1.75, 1.95, -0.95, -0.7); ring('yellow', 1.95, 1.72, -0.7, 0.05); ring('dark', 1.74, 1.7, 0.05, 0.14); ring('hull', 1.7, 0.95, 0.14, 1.25); ring('brown', 0.95, 0.8, 1.25, 1.5); k.collar(1.72, 0.55); ring('metal', 0.6, 0.5, 1.5, 1.62);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, c = Math.cos(a), s = Math.sin(a); k.bar('grey', [c * 1.73, 0.14, s * 1.73], [c * 0.98, 1.25, s * 0.98], 0.035, 5); }
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
+      k.leg(a, 1.86, -0.45, 2.75, -2.2, 0.1, 2.35).nozzle(c * 1.05, -0.9, s * 1.05, 0.32); k.add('dark', new THREE.CapsuleGeometry(0.2, 0.5, 6, 14), [c * 1.7, 0.42, s * 1.7], [0, -a, 0]); }
+    for (const s of [-1, 1]) { k.wing(s, 1.95, -0.55, 0, 1.75, 1.7, 0.045); k.add('glass', new THREE.CylinderGeometry(0.17, 0.17, 0.08, 20), [s * 0.45, 0.72, -1.3], [Math.PI / 2 - 0.6, 0, 0]).add('metal', new THREE.TorusGeometry(0.18, 0.035, 8, 22), [s * 0.45, 0.74, -1.33], [-0.6, 0, 0]); }
+    k.drill(0, 1.72 + 0.35, -0.9, 1.0, -2.2, 0.2);
+    // Brazo con balde: el antebrazo barre el suelo y, en vuelo, queda cruzado contra el frente
+    k.add('metal', new THREE.CylinderGeometry(0.2, 0.24, 0.3, 18), [1.0, -0.4, -1.8]).bar('yellow', [1.0, -0.35, -1.82], [1.05, 0.72, -2.0], 0.1, 12).add('metal', new THREE.SphereGeometry(0.16, 16, 12), [1.05, 0.72, -2.0]);
+    k.joint(ARM, 1, [1.05, 0.72, -2.0], [0, 0.58, -0.81]).bar('yellow', [1.05, 0.72, -2.0], [1.05, -1.3, -3.4], 0.08, 12).bar('metal', [1.05, 0.5, -2.32], [1.05, -0.9, -3.28], 0.04, 8).box('dark', 0.62, 0.42, 0.5, 1.05, -1.6, -3.5, [0.35, 0, 0]);
+    for (let i = 0; i < 4; i++) k.box('metal', 0.07, 0.24, 0.07, 0.83 + i * 0.15, -1.88, -3.67, [0.35, 0, 0]);
+    k.joint(0).bar('metal', [-0.6, 1.1, 0.5], [-0.75, 1.62, 0.6], 0.02, 6).add('red', new THREE.SphereGeometry(0.07, 10, 8), [-0.75, 1.62, 0.6]);
+    for (const s of [-1, 1]) k.box('lamp', 0.3, 0.16, 0.08, s * 0.7, -0.2, -1.72, [0, s * 0.35, 0]);
+    return { k, S: 3.4, top: 1.72, foot: 2.2, bore: [0, 2.07], shield: 2.5, shieldY: -1.62 };
+  },
+  // Grande: cuerpo sustentador con alas, panza de losetas y dos bocas que tragan atmósfera
+  carancho() {
+    const k = new Rig(), plan = (pts, t) => new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: t, bevelEnabled: true, bevelSize: t * 0.5, bevelThickness: t * 0.4, bevelSegments: 2 }).rotateX(-Math.PI / 2);
+    const body = (f) => { // casco: secciones a lo largo de z, más chato abajo
+      const Z = [[-5.4, 0.12, 0.1], [-5, 0.55, 0.42], [-4, 1.05, 0.8], [-2.4, 1.45, 1.1], [0, 1.65, 1.25], [2.6, 1.6, 1.2], [4.2, 1.35, 1.0]], n = 28, pos = [];
+      const at = ([z, w, h], a) => { const s = Math.sin(a); return [Math.cos(a) * w, s > 0 ? s * h : -((-s) ** 0.55) * h * 0.55, z]; };
+      for (let i = 1; i < Z.length; i++) for (let j = 0; j < n; j++) { const a = j / n * TAU, b = (j + 1) / n * TAU; if ((a < Math.PI) !== f) continue; const p = at(Z[i - 1], a), q = at(Z[i - 1], b), r = at(Z[i], b), s = at(Z[i], a); pos.push(...p, ...r, ...q, ...p, ...s, ...r); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
+    k.add('hull', body(true)).add('tile', body(false)).add('dark', new THREE.CylinderGeometry(1.0, 1.0, 0.1, 28), [0, 0.12, 4.22], [Math.PI / 2, 0, 0], [1.3, 1, 0.8]);
+    for (const s of [-1, 1]) { const f = (p) => (s > 0 ? p : p.map(([x, z]) => [-x, z]).reverse());
+      k.add('brown', plan(f([[1.2, -2.2], [5.6, 2.9], [5.6, 4.1], [1.2, 3.9]]), 0.16), [0, -0.22, 0]).add('tile', plan(f([[1.2, -2.15], [5.55, 2.95], [5.55, 4.05], [1.2, 3.85]]), 0.06), [0, -0.34, 0]).add('accent', plan(f([[4.7, 1.86], [5.62, 2.9], [5.62, 4.12], [4.7, 4.06]]), 0.17), [0, -0.2, 0]);
+      k.add('hull', plan([[0, 0], [2.0, 1.4], [2.0, 2.1], [0, 1.9]].map(([x, z]) => [s * x, z]), 0.1), [s * 1.0, 0.75, 2.2], [0, 0, s * 0.95]); // cola en V
+      // Bocas de recolección: se abren hacia los costados
+      k.joint(SCOOP, -s * 0.9, [s * 1.3, -0.5, 0], [0, 0, 1]); const X = s * 2.75, Y = -0.95;
+      k.add('grey', new THREE.CylinderGeometry(0.62, 0.95, 3.4, 30, 1, true), [X, Y, 0.3], [Math.PI / 2, 0, 0]).add('dark', new THREE.CylinderGeometry(0.6, 0.9, 3.36, 30, 1, true), [X, Y, 0.3], [Math.PI / 2, 0, 0]).add('accent', new THREE.TorusGeometry(0.95, 0.09, 10, 36), [X, Y, -1.4]).add('metal', new THREE.TorusGeometry(0.62, 0.06, 8, 30), [X, Y, 2.0]).add('dark', new THREE.SphereGeometry(0.62, 22, 12), [X, Y, 2.0], [0, 0, 0], [1, 1, 0.6]);
+      for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; k.box('metal', 0.05, 0.86, 0.1, X + Math.cos(a) * 0.42, Y + Math.sin(a) * 0.42, -0.9, [0, 0, a + Math.PI / 2]); }
+      k.add('metal', new THREE.SphereGeometry(0.2, 14, 10), [X, Y, -1.0], [0, 0, 0], [1, 1, 1.8]).bar('metal', [s * 1.3, -0.5, -0.4], [s * 1.95, -0.85, -0.4], 0.14, 10).bar('metal', [s * 1.3, -0.5, 1.2], [s * 1.95, -0.85, 1.2], 0.14, 10).joint(0);
+      for (const z of [-2.2, 2.9]) k.nozzle(s * 0.75, -0.42, z, 0.36);
+      k.add('metal', new THREE.CylinderGeometry(0.52, 0.3, 0.9, 24, 1, true), [s * 0.62, 0.15, 4.65], [Math.PI / 2, 0, 0]); k.jets.push([s * 0.62, 0.15, 5.1, 0.5, 1]);
+      k.box('lamp', 0.3, 0.12, 0.1, s * 0.42, 0.05, -4.85); k.add('red', new THREE.SphereGeometry(0.09, 10, 8), [s * 5.6, -0.1, 3.5]);
+      k.leg(s > 0 ? 0.55 : Math.PI - 0.55, 1.1, -0.5, 2.5, -2.7, 0.13, -2.3).leg(s > 0 ? -0.75 : Math.PI + 0.75, 1.1, -0.5, 2.5, -2.7, 0.13, -2.3);
     }
-    for (; i < this.pool.length; i++) this.pool[i].visible = false;
+    k.pane('glass', [[-0.5, 0.86, -3.7], [0.5, 0.86, -3.7], [0.34, 0.5, -4.6], [-0.34, 0.5, -4.6]], [0, 0, -3]).collar(1.62, 0.7).add('metal', new THREE.CylinderGeometry(0.72, 0.9, 0.4, 28), [0, 1.3, 0]);
+    k.box('dark', 0.5, 0.12, 2.2, 0, 1.22, 2.0).drill(0, 3.3, -0.9, 0.95, -2.7, 0.2);
+    return { k, S: 6, top: 1.62, foot: 2.7, bore: [0, 3.3], shield: 3.6, shieldY: -1.7 };
+  },
+};
+function shieldGeo(r) { // escudo desechable: cono romo con losetas y revés de estructura
+  const k = new Rig(), p = [[0.001, -0.42], [0.25, -0.38], [0.5, -0.27], [1, 0]].map(([x, y]) => new THREE.Vector2(x * r, y * r));
+  k.add('tile', new THREE.LatheGeometry(p, 48)).add('brown', new THREE.LatheGeometry(p.map((v) => new THREE.Vector2(v.x * 0.985, v.y + 0.05 * r)).reverse(), 48)).add('metal', new THREE.TorusGeometry(r, r * 0.022, 8, 56), [0, 0, 0], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, c = Math.cos(a) * r, s = Math.sin(a) * r; k.bar('metal', [c * 0.2, -0.3 * r, s * 0.2], [c * 0.97, 0.03 * r, s * 0.97], r * 0.02, 5); }
+  return k.merge();
+}
+function chuteGeo() { // paracaídas de disco y banda; radio 1, cuerdas de 3,2
+  const k = new Rig(), n = 24, L = 3.2;
+  for (let i = 0; i < n; i++) { const a = i / n * TAU, w = TAU / n, m = i % 2 ? 'white' : 'orange';
+    k.add(m, new THREE.SphereGeometry(1, 3, 8, a, w, 0.16, 1.05), [0, L - 0.42, 0]).add(i % 2 ? 'orange' : 'white', new THREE.SphereGeometry(1, 3, 2, a, w, 1.29, 0.24), [0, L - 0.42, 0]);
+    if (i % 2) k.bar('dark', [Math.cos(a) * 0.985, L - 0.27, Math.sin(a) * 0.985], [0, 0, 0], 0.005, 4); }
+  return k.merge();
+}
+function flameGeo(jets) { // un cono por tobera; el largo lo pone el shader
+  const pos = [], uv = [], ax = [], n = 18, h = 8;
+  for (const [x, y, z, r, rear] of jets) { const at = (i, j) => { const a = i / n * TAU, v = j / h, w = r * 0.86 * (1 + 0.5 * Math.sin(v * 2.4)) * (1 - v * v * 0.86), c = Math.cos(a) * w, s = Math.sin(a) * w; pos.push(...(rear ? [x + c, y + s, z] : [x + c, y, z + s])); uv.push(i / n, v); ax.push(rear, r * 9); };
+    for (let j = 0; j < h; j++) for (let i = 0; i < n; i++) { at(i, j); at(i + 1, j); at(i + 1, j + 1); at(i, j); at(i + 1, j + 1); at(i, j + 1); } }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('ax', new THREE.Float32BufferAttribute(ax, 2)); return g;
+}
+
+/** Metal, pintura y losetas. El Sol va por uniforme: la sonda puede estar de noche con la nave al sol */
+function skinMaterial() {
+  const u = { uA: { value: [0, 0, 0, 0, 0, 0] }, uSpin: { value: 0 }, uSun: { value: new THREE.Color(3, 3, 3) }, uAmb: { value: new THREE.Color(0, 0, 0) }, uHeat: { value: 0 }, uGlow: { value: 1 }, uBlink: { value: 0 } };
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }); m.userData.u = u;
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, u);
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec3 pbr, hp, hx; attribute vec2 hk; uniform float uA[6], uSpin; varying vec3 vPbr, vRest, vRestN;
+      vec3 spin(vec3 v, vec3 a, float t) { float c = cos(t), s = sin(t); return v * c + cross(a, v) * s + a * dot(a, v) * (1.0 - c); }
+      float turn() { return hk.x > 3.5 && hk.x < 4.5 ? uSpin : hk.x > 0.5 ? uA[int(hk.x + 0.5)] * hk.y : 0.0; }`)
+      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = spin(normal, hx, turn());')
+      .replace('#include <begin_vertex>', `vec3 transformed = hk.x > 0.5 ? spin(position - hp, hx, turn()) + hp : position;
+        if (hk.x > 3.5 && hk.x < 4.5) transformed.y += (1.0 - uA[4]) * 1.3; vPbr = pbr; vRest = position; vRestN = normal;`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+      uniform vec3 uSun, uAmb; uniform float uHeat, uGlow, uBlink; varying vec3 vPbr, vRest, vRestN;
+      float hh(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.55); }
+      float seam(vec2 p, float w0) { vec2 f = fract(p), w = fwidth(p) + w0, e = smoothstep(vec2(0.0), w, f) * smoothstep(vec2(0.0), w, 1.0 - f); return mix(1.0, e.x * e.y, smoothstep(0.7, 0.15, max(fwidth(p.x), fwidth(p.y)))); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float kind = floor(vPbr.z + 0.5); vec3 an = abs(vRestN); vec2 fp = an.y > an.x && an.y > an.z ? vRest.xz : vec2(an.x > an.z ? vRest.z : vRest.x, vRest.y);
+        if (kind == 1.0) { vec2 p = fp / vec2(0.62, 0.38); p.x += 0.5 * mod(floor(p.y), 2.0); diffuseColor.rgb *= (0.92 + 0.08 * hh(floor(p))) * mix(0.62, 1.0, seam(p, 0.015)); }
+        else if (kind == 2.0) { vec2 p = vRest.xz / 0.17; diffuseColor.rgb = mix(vec3(0.42, 0.45, 0.5), diffuseColor.rgb * (0.85 + 0.3 * hh(floor(p))), seam(p, 0.05)); }
+        else if (kind == 3.0) { vec2 p = fp / 0.24; diffuseColor.rgb *= (0.75 + 0.5 * hh(floor(p))) * mix(0.35, 1.0, seam(p, 0.05)); }`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * uAmb * (0.65 + 0.35 * normal.y);
+        if (kind == 3.0) totalEmissiveRadiance += vec3(1.0, 0.32, 0.07) * uHeat * uHeat * 2.4 * (0.6 + 0.5 * hh(floor(fp / 0.24)));
+        if (kind == 4.0) totalEmissiveRadiance += diffuseColor.rgb * (diffuseColor.g < 0.3 ? uBlink * 3.0 : uGlow * 1.6);
+        if (kind == 5.0) totalEmissiveRadiance += diffuseColor.rgb * uSun * 0.09;`)
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color = uSun;'));
+  };
+  m.customProgramCacheKey = () => 'sonda';
+  return m;
+}
+const LOG_V = '#include <common>\n#include <logdepthbuf_pars_vertex>\n', LOG_F = '#include <common>\n#include <logdepthbuf_pars_fragment>\n';
+const glow = (uniforms, vertexShader, fragmentShader, extra) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])), vertexShader: LOG_V + vertexShader, fragmentShader: LOG_F + fragmentShader, ...extra });
+const flameMaterial = () => glow({ uP: new THREE.Vector2(), uTime: 0, uAir: 0 }, `
+  attribute vec2 ax; uniform vec2 uP; uniform float uTime; varying float vK, vP; varying vec3 vN, vV;
+  void main() { float p = ax.x > 0.5 ? uP.y : uP.x, l = ax.y * p * (0.94 + 0.06 * sin(uTime * 47.0 + ax.y)); vK = uv.y; vP = p; vec3 q = position; if (ax.x > 0.5) q.z += uv.y * l; else q.y -= uv.y * l;
+    float a = uv.x * 6.28318; vec4 m = modelViewMatrix * vec4(q, 1.0); vN = normalize(normalMatrix * (ax.x > 0.5 ? vec3(cos(a), sin(a), 0.0) : vec3(cos(a), 0.0, sin(a)))); vV = normalize(m.xyz); gl_Position = projectionMatrix * m;
+    #include <logdepthbuf_vertex>
+  }`, `uniform float uTime, uAir; varying float vK, vP; varying vec3 vN, vV;
+  void main() {
+    #include <logdepthbuf_fragment>
+    float c = pow(abs(dot(normalize(vN), normalize(vV))), 1.6), k = 1.0 - vK, dia = 0.75 + 0.45 * uAir * pow(0.5 + 0.5 * cos(vK * 44.0), 3.0);
+    vec3 col = mix(mix(vec3(0.32, 0.45, 1.0), vec3(1.0, 0.42, 0.12), uAir), vec3(1.0, 0.95, 0.88), pow(k, 3.0));
+    gl_FragColor = vec4(col * pow(k, 1.5) * c * dia * vP * 1.7 * (0.9 + 0.1 * sin(uTime * 61.0 + vK * 30.0)), 1.0);
+  }`);
+/** Plasma: capa brillante delante del escudo y estela que se pierde hacia atrás */
+const plasmaMaterial = () => glow({ uHeat: 0, uTime: 0, uCol: new THREE.Color(1, 0.4, 0.12) }, `
+  uniform float uHeat, uTime; varying float vK, vA; varying vec3 vN, vV;
+  void main() { vK = uv.y; vA = uv.x; vec3 q = position; q.xz *= 1.0 + 0.09 * vK * sin(uTime * 23.0 + vK * 9.0 + uv.x * 25.13); q.y = q.y > 0.0 ? q.y * (0.35 + 0.65 * uHeat) : q.y; vec4 m = modelViewMatrix * vec4(q, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(m.xyz); gl_Position = projectionMatrix * m;
+    #include <logdepthbuf_vertex>
+  }`, `uniform float uHeat, uTime; uniform vec3 uCol; varying float vK, vA; varying vec3 vN, vV;
+  float h1(vec2 p) { return fract(sin(dot(p, vec2(41.3, 17.7))) * 9123.7); }
+  float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 o = vec2(1.0, 0.0); float P = 22.0; vec2 j = vec2(mod(i.x + 1.0, P), i.y); i.x = mod(i.x, P); return mix(mix(h1(i), h1(j), f.x), mix(h1(i + o.yx), h1(j + o.yx), f.x), f.y); }
+  void main() {
+    #include <logdepthbuf_fragment>
+    float f = abs(dot(normalize(vN), normalize(vV))), streak = n2(vec2(vA * 22.0, vK * 7.0 - uTime * 9.0)) * 0.65 + n2(vec2(vA * 22.0, vK * 26.0 - uTime * 21.0)) * 0.35;
+    float nose = smoothstep(0.34, 0.0, vK), tail = pow(1.0 - vK, 2.2) * smoothstep(0.05, 0.22, vK) * (0.18 + 1.25 * streak * streak);
+    vec3 c = mix(uCol, vec3(1.0, 0.86, 0.68), nose * 0.65 + 0.25 * streak * (1.0 - vK));
+    gl_FragColor = vec4(c * (nose * (0.25 + 1.0 * pow(1.0 - f, 1.3)) * smoothstep(0.0, 0.12, f) + tail * 1.7 * f * f) * uHeat * 1.5, 1.0);
+  }`);
+/** Polvo del aterrizaje, tierra del taladro o nubes que pasan: todo sale de la hora y de una semilla, sin guardar partículas */
+const puffMaterial = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uMode: { value: 0 }, uAmt: { value: 0 }, uTime: { value: 0 }, uS: { value: 1 }, uG: { value: 3.7 }, uPx: { value: 1 }, uBore: { value: V() }, uCol: { value: new THREE.Color() } },
+  vertexShader: LOG_V + `attribute vec4 seed; uniform float uMode, uAmt, uTime, uS, uG, uPx; uniform vec3 uBore; varying float vA, vR;
+    void main() { float a = seed.x * 6.28318, t, size; vec3 q; vR = seed.w * 6.28;
+      if (uMode < 0.5) { t = fract(uTime * (0.35 + 0.3 * seed.y) + seed.z); float d = uS * (0.5 + 5.5 * pow(t, 0.7) * (0.6 + 0.6 * seed.w)); q = vec3(cos(a) * d, uS * (0.05 + 0.75 * t * seed.y), sin(a) * d); size = uS * (0.35 + 1.5 * t); vA = uAmt * 0.85 * smoothstep(0.0, 0.12, t) * pow(1.0 - t, 1.5); }
+      else if (uMode < 1.5) { float up = (1.2 + 1.6 * seed.y) * min(1.0, uG * 0.35 + 0.35), T = 2.0 * up / uG, k = min(T, 3.5); t = fract(uTime / k + seed.z) * k; float v = 0.35 + 0.8 * seed.w; q = uBore + vec3(cos(a) * v * t, max(up * t - 0.5 * uG * t * t, 0.0), sin(a) * v * t); size = 0.05 + 0.16 * seed.y * (0.6 + t); vA = uAmt * 0.75 * smoothstep(k, k * 0.6, t); }
+      else { float z = fract(seed.z + uTime * 0.16 * (0.8 + 0.4 * seed.y)); q = vec3((seed.x - 0.5) * 1100.0, -20.0 - 210.0 * seed.w * seed.w + 30.0 * (seed.y - 0.5), (z - 0.62) * 2400.0); size = 130.0 + 220.0 * seed.y; vA = uAmt * 0.34 * smoothstep(0.0, 0.2, z) * smoothstep(1.0, 0.8, z); }
+      vec4 m = modelViewMatrix * vec4(q, 1.0); gl_Position = projectionMatrix * m; float s = size * 0.001 * uPx / max(-m.z, 1e-6); gl_PointSize = min(s, 900.0); if (uMode > 1.5) vA *= smoothstep(40.0, 260.0, -m.z * 1000.0);
+      #include <logdepthbuf_vertex>
+    }`, fragmentShader: LOG_F + `uniform vec3 uCol; uniform float uMode; varying float vA, vR;
+    void main() {
+      #include <logdepthbuf_fragment>
+      vec2 p = gl_PointCoord * 2.0 - 1.0; float r = length(p), a = atan(p.y, p.x) + vR, e = r + 0.07 * sin(a * 2.0 + vR) + 0.05 * sin(a * 5.0 - vR); float k = smoothstep(1.0, uMode > 1.5 ? 0.0 : 0.25, e) * vA; if (k < 0.004) discard;
+      gl_FragColor = vec4(uCol * (1.0 - 0.18 * p.y), k);
+      #include <colorspace_fragment>
+    }` });
+
+// ------------------------------------------------------------ recorrido
+const _a = V(), _b = V(), _c = V(), _d = V(), _x = V(), _y = V(), _z = V(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _e = new THREE.Euler();
+const spin = (v, axis, a) => v.applyQuaternion(_q.setFromAxisAngle(axis, a));
+const ease = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (6 * x - 15) + 10); };
+/** Separación de la nave: al principio casi nada, después crece de golpe. 0 a 1, con llegada suave */
+const part = (x) => 1 - (1 - clamp(x, 0, 1) ** 6) ** 2;
+const gapOf = (T) => Math.min(0.25, T * 0.4); // horas durante las que se la ve irse o llegar
+const drop = (h) => { const s = h * 60; return s * s * 0.9 / (1 + 0.02 * s) + s * 0.25; }, TILT = 0.17; // metros hasta la nave · desvío de costado (radianes)
+const homeGap = (T) => Math.min(0.4, T * 0.4), close = (h) => { const s = h * 60; return s * s * 0.35 / (1 + 0.02 * s) + s * 0.15; }; // la llegada es más lenta: unos 12 segundos reales con la nave a la vista
+const v0Of = (b) => Math.sqrt(gmOf(b) / b.radius);
+const inv = (b) => _q2.copy(b.quat).invert();
+/** Gira de a hacia b (direcciones unitarias) una parte k del ángulo */
+function toward(a, b, k, out) { const s = _x.crossVectors(a, b).length(), ang = Math.atan2(s, a.dot(b)); if (s < 1e-12) return out.copy(a); _x.divideScalar(s); return out.copy(a).applyQuaternion(_q.setFromAxisAngle(_x, ang * k)); }
+const groundAt = (b, dir) => (isSolid(b) && b.relief ? b.relief.ground(dir.x, dir.y, dir.z) : 0);
+function normalAt(b, dir, step = 0.004) {
+  if (!isSolid(b) || !b.relief) return dir.clone();
+  const e = V(0, 1, 0); if (Math.abs(dir.y) > 0.9) e.set(1, 0, 0); e.cross(dir).normalize(); const n = dir.clone().cross(e), k = step / b.radius, h = (v, s) => groundAt(b, _a.copy(dir).addScaledVector(v, s * k).normalize());
+  return dir.clone().addScaledVector(e, (h(e, -1) - h(e, 1)) / (2 * step)).addScaledVector(n, (h(n, -1) - h(n, 1)) / (2 * step)).normalize();
+}
+/** Lugar llano y seco cerca de donde iba a caer */
+function flat(b, dir) {
+  if (!isSolid(b) || !b.relief) return dir;
+  const e = V(0, 1, 0); if (Math.abs(dir.y) > 0.9) e.set(1, 0, 0); e.cross(dir).normalize(); const n = dir.clone().cross(e); let best = dir, low = Infinity;
+  for (let i = 0; i < 70; i++) {
+    const r = 0.9 * Math.sqrt(i) / b.radius, a = i * 2.39996, p = dir.clone().addScaledVector(e, Math.cos(a) * r).addScaledVector(n, Math.sin(a) * r).normalize();
+    const wet = b.relief.sea && b.relief.height(p.x, p.y, p.z) <= b.relief.level(p.x, p.y, p.z), s = normalAt(b, p, 0.012).angleTo(p) + 0.5 * normalAt(b, p, 0.004).angleTo(p) + (wet ? 9 : 0) + i * 2e-4;
+    if (s < low) { low = s; best = p; }
+  }
+  return best;
+}
+/** Altura (km) durante la entrada: la telemetría de la sonda, sin esquinas. scale: mundos chicos, donde se orbita bajo */
+function sink(b, x, scale) {
+  const w = Math.min(0.04, x * 0.5, (1 - x) * 0.3), f = (y) => telemetry(b, clamp(y, 0, 1)).alt; let h = 0; for (let i = -2; i <= 2; i++) h += f(x + w * i / 2) / 5;
+  const s0 = (f(0) - f(0.02)) / 0.02; if (x < 0.12) h += s0 * x * (1 - x / 0.12) ** 2; // entra horizontal, como venía
+  return h * scale;
+}
+/** Elipse desde el punto más alto (radio ra) hasta el opuesto (rp). x: parte del tiempo. Da [ángulo, radio] */
+function ellipse(ra, rp, x) {
+  const a = (ra + rp) / 2, e = Math.abs(ra - rp) / (ra + rp), m = Math.PI * (1 + clamp(x, 0, 1)); let E = m; for (let i = 0; i < 6; i++) E -= (E - e * Math.sin(E) - m) / (1 - e * Math.cos(E));
+  return [2 * Math.atan2(Math.sqrt(1 + e) * Math.sin(E / 2), Math.sqrt(1 - e) * Math.cos(E / 2)) - Math.PI, a * (1 - e * Math.cos(E))];
+}
+
+export class DroneView {
+  constructor(scene) { this.scene = scene; this.group = new THREE.Group(); scene.add(this.group); this.state = new Map(); this.kinds = {}; this.views = new Map(); this.stamp = -1; this.jd = 0; this.dt = 0; }
+
+  // ---------------------------------------- dónde está cada una
+  /** Calcula dónde está cada sonda. Llamalo después de mover la nave y antes de la cámara; update() lo hace si faltó */
+  tick({ ship, fleet, bodyOf, time, jd }) {
+    if (this.stamp === time && this.fleet === fleet) return;
+    this.dt = this.stamp < 0 ? 0 : clamp(time - this.stamp, 0, 0.1); this.jd = jd ?? this.jd + clamp(time - Math.max(this.stamp, 0), 0, 1) * 60 / 86400; this.stamp = time; this.ship = ship; this.fleet = fleet;
+    this.shipQ = (this.shipQ || new THREE.Quaternion()).copy(ship.body).multiply(_q.setFromEuler(_e.set(ship.parked ? 0 : ship.bank.y * 0.12, 0, ship.roll || 0)));
+    for (const id of this.state.keys()) if (!fleet.get(id)) this.state.delete(id);
+    fleet.list.forEach((d, i) => {
+      let s = this.state.get(d.id); if (!s) this.state.set(d.id, s = { q: new THREE.Quaternion(), rel: V(), up: V(0, 1, 0), head: V(0, 0, 1), vel: V(), old: V(), oldB: V(), trail: [], slip: null, fresh: true });
+      s.i = i; s.spec = this.kind(d.model); s.d = d;
+      if (d.phase === 'nave') this.stay(s, d, ship); else { const b = bodyOf(d.body); if (b) this.fly(s, d, b, ship); else s.body = null; }
+    });
+  }
+  /** Lugar de acople, en metros desde el centro de la nave, y centro de la sonda colgada de ahí */
+  dock(s, out) {
+    const D = this.ship.model.docks, k = s.spec; if (D?.length) { const p = D[s.i % D.length]; out.set(p.x, p.y, p.z); }
+    else { const L = this.ship.hull.length, r = Math.floor(s.i / 2); out.set((s.i % 2 ? 1 : -1) * (this.fleet.list.length > 1 ? k.S * 0.75 : 0), -L * 0.115, L * (0.04 + 0.2 * r)); }
+    out.y -= k.top; return out;
+  }
+  /** Se aparta a m metros del acople: abajo, adelante y a un costado, donde se la ve */
+  leave(L, m, p) { const free = smooth(3, 30, m); L.y -= m * 0.62; L.x -= p.side * m * 0.5 * free; L.z -= m * 0.75 * free; return L; }
+  stay(s, d, ship) {
+    if (d.path) delete d.path;
+    s.body = ship.ref; s.phase = 'nave'; s.fresh = true; s.slip = null; s.trail.length = 0; s.q.copy(this.shipQ); s.rel.copy(ship.rel).addScaledVector(this.dock(s, _a).applyQuaternion(this.shipQ), M);
+    s.up.copy(ship.rel).normalize(); s.head.set(0, 0, -1).applyQuaternion(ship.quat).addScaledVector(s.up, -s.up.dot(s.head)).normalize(); s.alt = ship.ref ? ship.rel.length() - ship.ref.radius : 0; s.speed = ship.speed; s.text = 'Acoplada a la nave';
+    Object.assign(s, { heat: 0, power: 0, rear: 0, leg: 0, panel: 0, drill: 0, scoop: 0, shield: 0, chute: 0, dust: 0, away: 0, cut: 0, gone: 0 });
+  }
+  /** ¿La nave está en la órbita de estacionamiento de ese mundo? */
+  here(b, ship, r0) { const r = ship.rel.length(), v = ship.vel.length(); return ship.ref === b && Math.abs(r / r0 - 1) < 0.05 && v > 0 && Math.abs(ship.vel.dot(ship.rel)) / r < v * 0.2; }
+  /** Posición prevista de la nave: su órbita al largar la sonda */
+  circle(p, out) { return spin(out.fromArray(p.u), _c.fromArray(p.n), p.w * (this.jd - p.jd) * 24).multiplyScalar(p.r); }
+  launch(d, b, ship, back) {
+    const r0 = orbitRadius(b), near = this.here(b, ship, r0), u = near ? ship.rel.clone() : V(1, 0, 0).applyAxisAngle(V(0, 1, 0), d.n * 2.4 + d.id), n = near ? ship.rel.clone().cross(ship.vel).normalize() : V(0.12, 1, 0.05).normalize();
+    if (!near) u.addScaledVector(n, -u.dot(n)); const r = near ? u.length() : r0, w = (near ? ship.vel.length() : Math.sqrt(gmOf(b) / r)) / r * 3600; u.normalize(); if (back) spin(u, n, -w * back);
+    return { k: d.n, ph: 'caida', here: near, jd: this.jd - back / 24, u: u.toArray(), n: n.toArray(), r, w, side: n.dot(ship.sunDir) < 0 ? -1 : 1, err: [0, 0, 0] };
+  }
+  /** Prepara la etapa ph desde el punto rel (y la velocidad vel, km/h) */
+  begin(p, ph, d, b, rel, vel, ship) {
+    p.ph = ph; const T = d.plan[ph], dir = rel.clone().normalize(), n = V().fromArray(p.n), body = inv(b).clone(), giant = !isSolid(b), v0 = v0Of(b);
+    if (ph === 'entrada') {
+      const go = n.clone().cross(dir).normalize(), axis = dir.clone().cross(go).applyQuaternion(body).normalize(), from = dir.clone().applyQuaternion(body), far = v0 * T * 3600 / b.radius, th = Math.min(giant ? 0.5 : 0.3, far * 0.32);
+      p.from = from.toArray(); p.m = Math.max(2.2, far / th); p.h0 = rel.length() - b.radius; p.ax = axis.toArray(); p.th = th; p.site = flat(b, spin(from.clone(), axis, th)).toArray();
+    } else if (ph === 'trabajo') { p.site ||= dir.clone().applyQuaternion(body).toArray(); p.ax ||= n.clone().applyQuaternion(body).toArray(); }
+    else if (ph === 'subida') {
+      const go = n.clone().cross(dir); if (go.length() < 0.05) go.set(1, 0, 0).cross(dir); go.normalize();
+      p.from = dir.clone().applyQuaternion(body).toArray(); p.ax = dir.clone().cross(go).applyQuaternion(body).normalize().toArray(); p.h0 = rel.length() - b.radius; p.th = v0 * T * 3600 / b.radius / 2.6; p.h1 = Math.min(d.air || giant ? Math.max(90, b.radius * 0.008) : 18, (p.r - b.radius) * 0.4);
+    } else if (ph === 'cita') {
+      const G = this.goal(p, b, ship, V()), g = G.length(), u = G.clone().normalize(), N = this.gn, t = N.clone().cross(u), lon = Math.atan2(dir.dot(t), dir.dot(u)), w = p.w, half = Math.PI * Math.sqrt(((p.r + b.radius) / 2 / p.r) ** 3), near = rel.distanceTo(G);
+      let want = near < p.r * 0.35 ? 0 : Math.PI + 0.5 * w - w * (half / w + 0.5); want = -want; // ángulo de atraso natural de una transferencia
+      p.d0 = lon + TAU * Math.round((want - lon) / TAU); p.b0 = Math.asin(clamp(dir.dot(N), -1, 1)); p.r1 = rel.length(); p.far = Math.min(1, near / 600);
+      const h = 1e-4, q = rel.clone().addScaledVector(vel, h), g2 = spin(u.clone(), N, w * h); p.vr = clamp((q.length() - p.r1) / h, -900, 900); p.va = clamp((Math.atan2(q.dot(N.clone().cross(g2)), q.dot(g2)) - lon) / h, -9, 9); if (!vel.lengthSq()) p.vr = p.va = 0;
+    }
+  }
+  /** Punto de encuentro: la nave si está en órbita, o donde estaría */
+  goal(p, b, ship, out) {
+    this.gn ||= V(); if (p.here) { this.gn.crossVectors(ship.rel, ship.vel).normalize(); return out.copy(ship.rel); }
+    this.gn.fromArray(p.n); return this.circle(p, out);
+  }
+  /** Posición (km, sin girar con el mundo) en la etapa p.ph a las t horas */
+  at(p, d, b, s, t, ship, out) {
+    const T = d.plan[p.ph], x = T ? clamp(t / T, 0, 1) : 1, giant = !isSolid(b), n = _d.fromArray(p.n), R = b.radius, k = s.spec, foot = giant ? 0 : k.foot * M;
+    if (p.ph === 'caida') {
+      const C = this.circle(p, V()), w = part(t / gapOf(T)), h0 = this.entry(p, d, b), [a0, r] = ellipse(p.r, R + h0, x), way = p.w * t, late = ease((x - 0.6) / 0.35), ang = way + (a0 - way) * late + (Math.PI - p.w * T) * x * x * (1 - late), tilt = p.side * TILT * Math.sin(ang / 2) ** 2, E = spin(V().fromArray(p.u), n, ang).multiplyScalar(Math.cos(tilt)).addScaledVector(n, Math.sin(tilt)).multiplyScalar(r); // se adelanta por abajo, y se corre a un costado para no quedar tapada por la nave
+      out.fromArray(p.err); const L = this.leave(this.dock(s, _a), drop(t) * Math.max(1, k.S / 3), p); out.addScaledVector(L.applyQuaternion(this.shipQ), M);
+      return out.multiplyScalar(1 - w).add(C).addScaledVector(E.sub(C), w);
+    }
+    if (p.ph === 'entrada') {
+      const F = _a.fromArray(p.from), S = _b.fromArray(p.site), drift = giant ? this.skim(b) * T * x : 0, z = 1 - (1 - x) ** p.m, dir = toward(F, S, z, out); if (drift) spin(dir, _c.fromArray(p.ax), drift);
+      const g = groundAt(b, S), here = giant || x > 0.9999 ? g : groundAt(b, dir), low = giant ? R * 0.0015 : 0, h = giant ? low + (p.h0 - low) * (1 - ease(x * 1.15)) : sink(b, x, this.scale(p, b)) + (p.h0 - g - foot - this.entry(p, d, b)) * (1 - x) ** 5;
+      return out.multiplyScalar(R + Math.max(g + h, here + h * 0.35) + foot).applyQuaternion(b.quat);
+    }
+    if (p.ph === 'trabajo') {
+      const S = out.fromArray(p.site); if (giant) { spin(S, _c.fromArray(p.ax), this.skim(b) * (d.plan.entrada + t)); return S.multiplyScalar(R * (1.0015 + 0.0001 * Math.sin(t * 40))).applyQuaternion(b.quat); }
+      return S.multiplyScalar(R + groundAt(b, S) + foot).applyQuaternion(b.quat);
+    }
+    if (p.ph === 'subida') {
+      const S = spin(out.fromArray(p.from), _c.fromArray(p.ax), p.th * x ** 2.6 + (giant ? this.skim(b) * t * (1 - x * 0.5) : 0)), h = p.h0 + (p.h1 - p.h0) * x * x * (3 - 2 * x);
+      return S.multiplyScalar(R + Math.max(h, giant ? 0 : Math.min(p.h0, h) + 0)).applyQuaternion(b.quat);
+    }
+    // Encuentro: alcanza a la nave por abajo, la pasa, sube y la espera adelante; los últimos segundos va derecho a su lugar
+    const G = this.goal(p, b, ship, V()), g = G.length(), u = G.clone().divideScalar(g), N = this.gn.clone(), L = this.dock(s, V());
+    if (p.ph === 'espera') { if (p.here) L.add(_a.set(0, -45 - k.S * 4, 60)); return out.copy(G).addScaledVector(L.applyQuaternion(p.here ? this.shipQ : _q.identity()), M); }
+    const left = Math.max(0, T - t), T0 = homeGap(T), W = 1 - (1 - Math.min(1, left / T0) ** 8) ** 2, y = clamp(t / Math.max(T - T0 * 0.8, 1e-6), 0, 1), c = 1 - ease(y), slack = (1 - y) ** 3 * t, far = p.far ?? 1;
+    const lag = (p.d0 * c + p.va * slack + 75 * far / g * (1 - c)) * W, side = (p.b0 * c + p.side * 30 * far / g * (1 - c)) * W, rise = Math.max(((p.r1 - g) * (1 - ease(y ** 1.25)) + p.vr * slack - 36 * far * (1 - c)) * W, R * 1.002 - g);
+    this.leave(L, close(left) * Math.max(1, k.S / 3), p).applyQuaternion(this.shipQ).multiplyScalar(M * (1 - W));
+    const tan = _a.crossVectors(N, u);
+    return out.copy(u).multiplyScalar(Math.cos(lag) * Math.cos(side)).addScaledVector(tan, Math.sin(lag) * Math.cos(side)).addScaledVector(N, Math.sin(side)).multiplyScalar(g + rise).add(L);
+  }
+  scale(p, b) { return Math.min(1, (p.r - b.radius) * 0.4 / telemetry(b, 0).alt); }
+  /** Altura a la que termina la caída y empieza la entrada */
+  entry(p, d, b) { return isSolid(b) ? telemetry(b, 0).alt * this.scale(p, b) : b.radius * 0.006; }
+  skim(b) { return 0.7 * 3600 / b.radius; } // radianes por hora de vuelo rasante
+
+  fly(s, d, b, ship) {
+    let p = d.path; const hours = (this.jd - (s.jd ?? this.jd)) * 24; s.jd = this.jd; s.b2 = b;
+    if (!p || p.k !== d.n) { p = d.path = this.launch(d, b, ship, d.phase === 'caida' ? d.t : d.spent || 0); if (d.t < 0.02 && d.phase === 'caida') s.q.copy(this.shipQ); s.trail.length = 0; s.fresh = true; }
+    const is = this.here(b, ship, p.r); let jump = false;
+    if (is !== p.here) { p.here = is; jump = !is || ['cita', 'espera'].includes(p.ph); }
+    if (s.map !== b.relief) { if (s.map !== undefined && b.relief) jump = true; s.map = b.relief || null; } // recién llegó el relieve de ese mundo
+    if (is && d.phase === 'caida') { this.circle(p, _a); p.err = _b.copy(ship.rel).sub(_a).toArray(); }
+    if (p.ph !== d.phase) { // cambio de etapa: se arranca del final de la anterior, o de donde está si le cambiaron la orden
+      const end = V(), off = ['caida', 'entrada'].includes(p.ph) && ['cita', 'espera'].includes(d.phase) && !(d.got > 0), last = p.last ? V().fromArray(p.last) : null;
+      for (let i = 0; i < 7 && p.ph !== d.phase; i++) {
+        let go = off && !s.fresh ? s.vel : V(), was = V();
+        if (off || (p.ph === 'trabajo' && last)) end.copy(last || this.at(p, d, b, s, 0, ship, end)); else { const T = d.plan[p.ph] ?? 0; this.at(p, d, b, s, T - 1e-4, ship, was); this.at(p, d, b, s, T, ship, end); go = was.subVectors(end, was).multiplyScalar(1e4); }
+        this.begin(p, off ? d.phase : ORDER[ORDER.indexOf(p.ph) + 1], d, b, end, go, ship);
+      }
+      jump = true;
+    }
+    const rel = this.at(p, d, b, s, d.t, ship, V());
+    if (jump && p.last && !s.fresh) { // lo que falte para empalmar se reparte en unos segundos
+      const L = V().fromArray(p.last), moved = L.addScaledVector(s.vel, hours), a = L.length(), ax = _a.crossVectors(rel, L), k = ax.length(), ang = Math.atan2(k, rel.dot(L));
+      s.slip = k > 0 && (ang * a > 1e-5 || Math.abs(a - rel.length()) > 1e-5) ? { ax: ax.divideScalar(k).clone(), ang, ratio: moved.length() / rel.length(), t: 0, T: ang > 0.05 ? 7 : 2.5 } : null;
+    }
+    if (s.slip) { s.slip.t += this.dt; const k = 1 - ease(s.slip.t / s.slip.T); if (k <= 0) s.slip = null; else spin(rel, s.slip.ax, s.slip.ang * k).multiplyScalar(s.slip.ratio ** k); }
+    // Velocidad: por diferencia, en los dos marcos
+    const relB = _b.copy(rel).applyQuaternion(inv(b)).clone(), n = V().fromArray(p.n), up = rel.clone().normalize();
+    if (hours > 1e-9 && hours < 0.2 && !s.fresh && s.body === b) { s.vel.copy(rel).sub(s.old).divideScalar(hours); s.velB.copy(relB).sub(s.oldB).divideScalar(hours); }
+    else if (s.fresh || !s.velB) { s.vel.copy(n).cross(up).multiplyScalar(p.w * p.r); s.velB = s.vel.clone().applyQuaternion(inv(b)); }
+    s.old.copy(rel); s.oldB.copy(relB); s.rel.copy(rel); s.up.copy(up); s.body = b; s.phase = d.phase; p.last = rel.toArray();
+    this.pose(s, d, p, b, n); this.mark(s, rel, b); s.fresh = false;
+  }
+  /** Orientación, motor, patas y todo lo que se mueve en el modelo, más los datos para el mapa */
+  pose(s, d, p, b, n) {
+    const T = d.plan[d.phase] || 1, x = clamp(d.t / T, 0, 1), giant = !isSolid(b), air = !!d.air, R = b.radius, r = s.rel.length(), gm = gmOf(b), dir = s.oldB.clone().normalize(), ground = groundAt(b, dir), k = s.spec, sec = d.t * 3600, v0 = v0Of(b);
+    const orbital = Math.sqrt(gm * Math.max(2 / r - 2 / (p.r + R), 0)); s.alt = Math.max(0, r - R - (giant ? 0 : ground + k.foot * M)); s.low = giant ? Infinity : s.alt; s.text = PHASES[d.phase]; s.x = x; s.giant = giant;
+    const o = { heat: 0, power: 0, rear: 0, leg: 0, panel: 0, drill: 0, scoop: 0, shield: 0, chute: 0, dust: 0, away: 0, cut: 0, gone: 0 }, y = V(), x1 = n.clone().negate(), vI = s.vel.clone().normalize(), vB = s.velB.clone().applyQuaternion(b.quat).normalize(), nor = s.low < 0.05 ? normalAt(b, dir).applyQuaternion(b.quat) : s.up; let rate = 3.5, ship = 0;
+    if (d.phase === 'caida') {
+      const g = gapOf(T), h = d.t / g; ship = 1 - smooth(0.16, 0.3, h); y.copy(vI).negate(); o.power = 0.75 * smooth(0.3, 0.4, h) * smooth(1.15, 1, h); o.panel = smooth(1.2, 1.5, h) * smooth(0.95, 0.85, x); o.shield = air ? 0.35 * smooth(0, 0.1, h) + 0.65 * smooth(0.86, 0.95, x) : 0; s.speed = orbital;
+    } else if (d.phase === 'entrada') {
+      const tm = telemetry(b, x); s.speed = tm.speed; s.text = tm.text;
+      if (giant) { s.text = x < 0.6 ? 'Frena contra las nubes altas' : 'Abre las bocas y nivela'; s.speed = v0 * (1 - 0.6 * ease(x)); o.heat = smooth(0.02, 0.15, x) * smooth(0.75, 0.45, x); y.copy(vB).negate().lerp(s.up, 0.35 + 0.65 * smooth(0.5, 0.75, x)); if (x > 0.3) x1.copy(vB).cross(s.up); o.scoop = smooth(0.75, 0.95, x); o.rear = 0.8 * smooth(0.7, 0.85, x); }
+      else if (air) {
+        o.heat = smooth(0.01, 0.11, x) * smooth(0.47, 0.27, x); o.chute = smooth(0.57, 0.6, x); o.cut = Math.max(0, x - 0.88) * T * 3600; o.gone = Math.max(0, x - 0.72) * T * 3600; o.shield = 1; o.power = x > 0.88 && x < 0.9985 ? 0.75 : 0; o.leg = smooth(0.8, 0.9, x);
+        y.copy(vB).negate(); if (x > 0.5) y.lerp(s.up, smooth(0.5, 0.75, x)); y.lerp(nor, smooth(0.05, 0.002, s.low));
+      } else { o.power = x < 0.9985 ? smooth(0, 0.03, x) * (0.95 - 0.35 * smooth(0.75, 0.95, x)) : 0; o.leg = smooth(0.45, 0.7, x); y.copy(vB).negate().lerp(s.up, 0.12 + 0.88 * smooth(0.55, 0.93, x)); y.lerp(nor, smooth(0.05, 0.002, s.low)); }
+      o.dust = o.power * smooth(0.05 * Math.max(1, k.S / 3), 0.004, s.low);
+    } else if (d.phase === 'trabajo') {
+      s.speed = giant ? 0.7 : 0; y.copy(giant ? s.up : nor); if (giant) { x1.copy(vB).cross(s.up); o.scoop = 1; o.rear = 0.7; y.addScaledVector(x1, 0.09 * Math.sin(this.stamp * 0.5)); s.text = 'Vuelo rasante: junta gas entre las nubes'; } else {
+        const stop = d.call || d.pause > 0; o.leg = 1; o.panel = smooth(20, 200, sec) * smooth(T * 3600, T * 3600 - 90, sec) * (d.pause > 0 ? 0.2 : 1); o.drill = smooth(60, 260, sec) * smooth(T * 3600, T * 3600 - 90, sec); o.dig = stop ? 0 : o.drill; s.text = d.call ? 'Espera tu respuesta' : d.pause > 0 ? 'Cerrada, espera que pase el polvo' : PHASES.trabajo; }
+    } else if (d.phase === 'subida') {
+      s.speed = v0 * x ** 1.5; o.power = giant ? 0 : smooth(1, 0.93, x); if (giant) o.rear = 1; o.leg = giant ? 0 : 1 - smooth(0.12, 0.3, x); o.scoop = giant ? 1 - smooth(0, 0.2, x) : 0;
+      if (giant) { y.copy(s.up); x1.copy(vB).cross(s.up); } else y.copy(nor).lerp(vB, 0.95 * smooth(0.02, 0.35, x)); o.dust = o.power * smooth(0.06 * Math.max(1, k.S / 3), 0.004, s.low);
+    } else { // encuentro y espera
+      const left = T - d.t, h = d.phase === 'espera' ? 1 : left / homeGap(T); s.speed = d.phase === 'espera' ? p.w * p.r / 3600 : orbital; ship = 1 - smooth(0.3, 0.6, h); y.copy(vI).lerp(s.up, 0.02);
+      if (d.phase === 'cita') { o.power = 0.8 * Math.max(smooth(0, 0.01, x) * smooth(0.09, 0.07, x), smooth(0.66, 0.68, x) * smooth(0.78, 0.76, x)) + 0.22 * ship * Math.max(0, Math.sin(this.stamp * 5)) * smooth(0.06, 0.2, h); o.panel = smooth(0.1, 0.16, x) * smooth(0.5, 0.75, h); if (h < 0.3) s.text = 'Se acopla'; } else { o.panel = 1; ship = p.here ? 1 : 0; y.copy(s.up); }
+    }
+    if (y.lengthSq() < 1e-6) y.copy(s.up); y.normalize(); x1.addScaledVector(y, -x1.dot(y)); if (x1.lengthSq() < 1e-4) x1.set(1, 0, 0).addScaledVector(y, -y.x); x1.normalize();
+    _q.setFromRotationMatrix(_m.makeBasis(x1, y, _z.crossVectors(x1, y))); if (ship > 0) _q.slerp(this.shipQ, ship);
+    if (d.phase === 'cita' && T - d.t < homeGap(T) * 0.12) rate = 14; if (s.fresh && d.t > 0.02) s.q.copy(_q); else s.q.slerp(_q, 1 - Math.exp(-this.dt * rate));
+    // Hacia dónde mira la cámara: el rumbo sobre el horizonte, sin sacudirse cuando la sonda casi no avanza
+    const f = _a.copy(s.low < 60 ? vB : vI), sp = s.low < 60 ? s.velB.length() : 1e4, flatv = f.addScaledVector(s.up, -f.dot(s.up)).length(); s.head.addScaledVector(s.up, -s.head.dot(s.up)).normalize();
+    s.sep = this.ship.ref === b ? s.rel.distanceTo(this.ship.rel) : Infinity; const by = ship > 0 && s.sep < 30 ? _b.copy(this.ship.rel).sub(s.rel).addScaledVector(s.up, -s.up.dot(_b)) : null; // junto a la nave, la cámara la mira a ella
+    if (by) { if (by.length() > 0.004) toward(s.head, by.normalize(), 1 - Math.exp(-this.dt * 1.6), s.head); } else if (flatv > 0.05 && sp > 60) s.fresh ? s.head.copy(f).normalize() : toward(s.head, f.normalize(), 1 - Math.exp(-this.dt * 1.5), s.head);
+    Object.assign(s, o);
+  }
+  /** Rastro para verla de lejos: puntos del recorrido, sin girar con el mundo */
+  mark(s, rel, b) { const L = s.trail, l = L.at(-1); if (!l || l.distanceTo(rel) > b.radius * 0.006) { L.push(rel.clone()); if (L.length > TRAIL - 1) L.shift(); } }
+
+  /** Para el mapa: {body, rel (km desde el centro, sin girar con el mundo), alt (km), speed (km/s), text} o null */
+  where(d) { const s = d && this.state.get(d.id); return s?.body ? { body: s.body, rel: s.rel, alt: s.alt, speed: s.speed, text: s.text } : null; }
+  /** Cámara detrás de la sonda. yaw y pitch en radianes (0, 0: hacia adelante; desde lo alto baja sola la vista para que se vea el mundo); dist: 1 es la distancia normal */
+  cameraFrom(cam, camera, d, yaw = 0, pitch = -0.25, dist = 1) {
+    const s = d && this.state.get(d.id), b = s?.body; if (!b) return false;
+    const L = this.ship.length, sep = s.phase === 'nave' ? 0 : s.sep ?? Infinity, by = ['nave', 'caida', 'cita', 'espera'].includes(s.phase) ? smooth(2, 0.15, sep) : 0, tight = by * smooth(0.09, 0.015, sep), rise = by && sep > 1e-6 ? Math.asin(clamp(_c.copy(this.ship.rel).sub(s.rel).dot(s.up) / sep, -1, 1)) : 0;
+    const dip = 0.5 * Math.acos(clamp(b.radius / s.rel.length(), 0, 1)) * (1 - 0.7 * by) - by * (1 - tight) * clamp(rise, -0.6, 0.8) * 0.8, q = camera.quaternion.setFromRotationMatrix(_m.lookAt(_a.set(0, 0, 0), s.head, s.up)).multiply(_q.setFromEuler(_e.set(clamp(pitch - dip, -1.55, 1.55), yaw, 0, 'YXZ'))), open = s.chute * smooth(120, 10, s.cut * 6), base = s.spec.S * (3.1 + 8.5 * open) * M, far = (base + Math.max(0, L * 1.3 + sep * 0.8 - base) * tight) * dist, look = _c.copy(s.rel).addScaledVector(s.up, s.spec.S * 3.9 * open * M).clone().lerp(this.ship.rel, 0.45 * tight), p = V(0, 0, far).applyQuaternion(q).add(look); // con el paracaídas abierto, entra entero
+    if (by) { const away = _a.copy(p).sub(this.ship.rel), m = away.length(); if (m < L * 0.85) p.copy(this.ship.rel).addScaledVector(away, L * 0.85 / Math.max(m, 1e-6)); } // ni metida en la nave
+    if (isSolid(b) && b.relief) { // nunca bajo el suelo, ni con una loma en el medio
+      const local = p.clone().applyQuaternion(inv(b)), r = local.length(), min = b.radius + groundAt(b, local.normalize()) + 0.0022;
+      if (r < min) { p.multiplyScalar(min / r); q.setFromRotationMatrix(_m.lookAt(p, look, s.up)); }
+    }
+    cam.copy(b.upos).addVec(p); return true;
+  }
+  /** Datos para terrain.update: si la cámara está junto a una sonda baja, la sombra, el polvo y el foco son los de ella */
+  ground(env, cam) {
+    let best = null, near = 6; for (const s of this.state.values()) if (s.body && s.phase !== 'nave' && !s.giant && s.low < 1.5) { const D = s.body.upos.sub(cam, _a).add(s.rel).length(); if (D < near) { near = D; best = s; this.fake ||= { mesh: { position: V(), quaternion: new THREE.Quaternion(), visible: true }, length: 0 }; this.fake.mesh.position.copy(_a); } }
+    if (!best) return env; const f = this.fake; f.length = best.spec.S * 1.5 * M; _x.copy(best.up).cross(best.head).normalize(); f.mesh.quaternion.setFromRotationMatrix(_m.makeBasis(_x.negate(), best.up, _y.copy(best.head).negate()));
+    const sun = best.up.dot(this.ship.sunDir), night = smooth(0.08, -0.02, sun); f.mesh.position.addScaledVector(best.up, night * best.spec.S * 3.5 * M); f.mesh.quaternion.multiply(_q.setFromAxisAngle(_x.set(1, 0, 0), -0.55 * night)); // de noche alumbra desde arriba
+    return { ...env, ship: f, inside: false, dust: best.dust, lamp: 0.6 * night * smooth(1.5, 0.4, best.low) };
+  }
+
+  // ---------------------------------------- dibujo
+  kind(id) {
+    if (this.kinds[id]) return this.kinds[id];
+    const { k, ...o } = BUILD[id](); return (this.kinds[id] = { ...o, id, geo: null, make: () => { const s = this.kinds[id]; s.geo ||= k.merge(); s.hot ||= shieldGeo(o.shield); s.fire ||= flameGeo(k.jets); return s; } });
+  }
+  view(d, k) {
+    let v = this.views.get(d.id); if (v && v.model === d.model) return v; if (v) this.group.remove(v.g);
+    k.make(); this.cloth ||= chuteGeo(); const mat = skinMaterial(), mesh = (g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; return o; };
+    v = { model: d.model, g: new THREE.Group(), mat, body: mesh(k.geo, mat), shield: mesh(k.hot, mat), flame: mesh(k.fire, flameMaterial()), plasma: null, chute: mesh(this.cloth, mat) };
+    this.shell ||= new THREE.LatheGeometry([[0.02, -0.5], [0.45, -0.44], [0.85, -0.24], [1.08, 0.05], [1.12, 0.5], [1.0, 1.6], [0.82, 3.4], [0.6, 6], [0.38, 9], [0.1, 13]].map(([x, y]) => new THREE.Vector2(x, y)), 44);
+    v.plasma = mesh(this.shell, plasmaMaterial()); v.plasma.renderOrder = 3; v.flame.renderOrder = 2; v.g.add(v.body, v.shield, v.flame, v.plasma, v.chute); v.g.scale.setScalar(M); this.group.add(v.g); this.views.set(d.id, v); return v;
+  }
+  /** Luz del Sol en la sonda, con la sombra del mundo */
+  lit(s, sun) { const b = s.body; if (!b || b.kind === 'star') return 1; const along = -s.rel.dot(sun); return along > 0 ? smooth(b.radius * 0.99, b.radius * 1.015, Math.sqrt(Math.max(0, s.rel.lengthSq() - along * along))) : 1; }
+  /** on: si se ven. sunDir: hacia el Sol. system: el sistema que se está dibujando. Llamalo con todo lo demás ya puesto respecto de la cámara */
+  update({ ship, fleet, bodyOf, camera, time, on = true, sunDir = ship.sunDir, jd, system }) {
+    this.tick({ ship, fleet, bodyOf, time, jd }); const out = on && fleet.out.length > 0; if (this.far) this.far.dots.visible = this.far.lines.visible = out; if (this.puffs) this.puffs.visible = false;
+    for (const [id, v] of this.views) if (!on || !this.state.has(id)) v.g.visible = false; if (!on) return;
+    let best = null, near = 3; const seen = [], tan = 2 * Math.tan(camera.fov * Math.PI / 360);
+    for (const s of this.state.values()) {
+      const d = s.d, docked = s.phase === 'nave', b = s.body, v = this.views.get(d.id);
+      if (docked ? !ship.mesh.visible || (!ship.model.docks && (ship.parked || ship.legs > 0.02)) : !b?.view || (system !== undefined && b.system !== system)) { if (v) v.g.visible = false; continue; }
+      const pos = (s.pos ||= V()); if (docked) pos.copy(this.dock(s, _a)).applyQuaternion(ship.mesh.quaternion).multiplyScalar(M).add(ship.mesh.position); else pos.copy(b.view).add(s.rel);
+      const D = pos.length(), size = s.spec.S * M / D / tan; s.size = size; if (!docked) seen.push(s); // parte del alto de la pantalla
+      if (size < 0.0012) { if (v) v.g.visible = false; continue; }
+      this.draw(this.view(d, s.spec), s, pos, sunDir, time); if (!docked && D < near) { near = D; best = s; }
+    }
+    if (best) this.dust(best, camera, time, sunDir, tan);
+    if (seen.length) this.drawFar(seen, camera, time, sunDir);
+  }
+  draw(v, s, pos, sun, time) {
+    const u = v.mat.userData.u, k = s.spec, S = k.S, l = s.phase === 'nave' ? this.ship.light : this.lit(s, sun), dark = 1 - l; v.g.visible = true; v.g.position.copy(pos); v.g.quaternion.copy(s.q);
+    u.uA.value[LEG] = 1 - s.leg; u.uA.value[PANEL] = 1 - s.panel; u.uA.value[DRILL] = s.drill; u.uA.value[SCOOP] = 1 - s.scoop; u.uA.value[ARM] = (1 - s.drill) * 1.57 + (s.dig ? 0.4 * Math.sin(time * 0.7) * s.drill : 0); u.uSpin.value = s.dig ? time * 9 : 0;
+    u.uSun.value.setRGB(1, 1, 1).multiplyScalar(2.8 * l); const a = 0.1 + (s.low < 1.5 ? 0.24 : 0.06) * dark + s.power * 0.05 + s.heat * 0.12; u.uAmb.value.setRGB(a, a * 0.96, a * 0.88); u.uHeat.value = s.heat; u.uGlow.value = 0.25 + dark; u.uBlink.value = time * 0.8 % 1 < 0.12 ? 1 : 0.06;
+    // Escudo: se abre antes de entrar y cae cuando ya no hace falta
+    const fall = s.gone > 0 ? 0.9 * s.gone ** 2 + 2 * s.gone : 0; v.shield.visible = s.shield > 0.01 && fall < 900; v.shield.scale.setScalar(Math.max(s.shield, 0.01)); v.shield.position.set(fall * 0.12, k.shieldY - fall, 0); v.shield.rotation.set(s.gone * 0.35, 0, s.gone * 0.2);
+    // Paracaídas: se infla y, con los motores prendidos, se suelta
+    const lift = s.cut > 0 ? 6 * s.cut + s.cut ** 2 : 0, c = v.chute, w = S * 2.3; c.visible = s.chute > 0.01 && lift < 900; if (c.visible) { const o = 0.12 + 0.88 * s.chute, wob = 0.04 * Math.sin(time * 1.7); c.scale.set(w * o * (1 + wob), w * (0.75 + 0.25 * s.chute), w * o * (1 - wob)); c.position.set(lift * 0.35, k.top + lift, 0); c.rotation.set(0.05 * Math.sin(time * 1.1), 0, 0.06 * Math.sin(time * 0.8) - Math.min(0.9, lift * 0.01)); }
+    const f = v.flame, fu = f.material.uniforms; f.visible = s.power > 0.01 || s.rear > 0.01; fu.uP.value.set(s.power, s.rear); fu.uTime.value = time; fu.uAir.value = s.body?.look?.atmo && s.alt < s.body.radius * 0.02 ? 1 : 0;
+    const p = v.plasma; p.visible = s.heat > 0.01; if (p.visible) { const g = s.giant, R = g ? S * 0.95 : k.shield * 1.04; p.scale.set(R, R * (g ? 0.9 : 1.25), R); p.position.y = g ? -0.1 : k.shieldY; if (s.velB) { _a.copy(s.velB).applyQuaternion(s.body.quat).normalize().negate().applyQuaternion(_q.copy(s.q).invert()); p.quaternion.setFromUnitVectors(_b.set(0, 1, 0), _a); } const h = p.material.uniforms; h.uHeat.value = s.heat; h.uTime.value = time; h.uCol.value.set(this.glowOf(s)); }
+  }
+  glowOf(s) { return s.giant ? '#b07cff' : s.body.id === 'titan' ? '#c98cff' : '#ff8a48'; }
+  dust(s, camera, time, sun, tan) {
+    const mode = s.giant && ['trabajo', 'entrada'].includes(s.phase) && s.x > (s.phase === 'entrada' ? 0.6 : -1) ? 2 : s.dust > 0.01 ? 0 : s.dig > 0.01 && s.phase === 'trabajo' ? 1 : -1; if (mode < 0) return;
+    if (!this.puffs) { const g = new THREE.BufferGeometry(), n = 260, f = new Float32Array(n * 4).map(() => Math.random()); g.setAttribute('seed', new THREE.BufferAttribute(f, 4)); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); this.puffs = new THREE.Points(g, puffMaterial()); this.puffs.frustumCulled = false; this.puffs.renderOrder = 1; this.group.add(this.puffs); }
+    const P = this.puffs, u = P.material.uniforms, b = s.body, k = s.spec, L = 0.24 + 0.76 * Math.max(0, this.lit(s, sun) * smooth(-0.1, 0.35, s.up.dot(sun))), look = b.look.ground || b.look, c = look.colors?.[mode === 2 ? 2 : 1] || look.tint || '#8f8a82';
+    P.visible = true; P.geometry.setDrawRange(0, mode === 2 ? 90 : mode === 1 ? 110 : 260); P.position.copy(s.pos); P.quaternion.copy(s.q); if (mode === 2) P.quaternion.setFromRotationMatrix(_m.makeBasis(_x.copy(s.head).cross(s.up).normalize(), s.up, _y.copy(s.head).negate())); else P.position.addScaledVector(s.up, -(s.low + k.foot * M));
+    P.scale.setScalar(M); u.uMode.value = mode; u.uAmt.value = mode === 0 ? s.dust : mode === 1 ? s.dig : s.phase === 'entrada' ? smooth(0.6, 0.9, s.x) : 1; u.uTime.value = time % 3600; u.uS.value = k.S * 0.55; u.uG.value = clamp(surfaceGravity(b), 0.6, 12); u.uPx.value = this.high() / tan; u.uBore.value.set(k.bore[0], 0.02, k.bore[1]);
+    u.uCol.value.set(b.id === 'mars' ? '#b9805a' : b.id === 'moon' ? '#a5a19a' : c).multiplyScalar(L * (mode === 2 ? 1 : mode ? 0.85 : 1.15)); if (mode === 2) u.uCol.value.lerp(_w.setRGB(L, L, L), 0.35);
+  }
+  high() { return globalThis.innerHeight * Math.min(globalThis.devicePixelRatio || 1, 2); }
+  /** De lejos: un punto con halo y la estela del recorrido. Una llamada para los puntos y otra para las estelas */
+  drawFar(list, camera, time, sun) {
+    if (!this.far) {
+      const g = new THREE.BufferGeometry(), at = (n, c, k) => { const a = new THREE.BufferAttribute(new Float32Array(n * k), k); a.setUsage(THREE.DynamicDrawUsage); return a; };
+      g.setAttribute('position', at(MOST, 0, 3)); g.setAttribute('col', at(MOST, 0, 4)); g.setAttribute('size', at(MOST, 0, 1));
+      const dots = new THREE.Points(g, glow({}, `attribute vec4 col; attribute float size; varying vec4 vC; void main() { vC = col; vec4 m = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * m; gl_PointSize = size;
+        #include <logdepthbuf_vertex>
+        }`, `varying vec4 vC; void main() {
+        #include <logdepthbuf_fragment>
+        float r = length(gl_PointCoord * 2.0 - 1.0); if (r > 1.0) discard; float c = smoothstep(0.24, 0.1, r), h = exp(-r * 5.0) * (1.0 - r); gl_FragColor = vec4((mix(vC.rgb, vec3(1.0), 0.75) * c + vC.rgb * h) * vC.a, 1.0); }`));
+      const lg = new THREE.BufferGeometry(), N = MOST * TRAIL * 2, idx = []; for (const [n, k] of [['position', 3], ['next', 3], ['col', 4], ['side', 1]]) lg.setAttribute(n, at(N, 0, k));
+      for (let j = 0; j < MOST; j++) for (let i = 0; i < TRAIL - 1; i++) { const a = (j * TRAIL + i) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } lg.setIndex(idx); for (let i = 0; i < N; i++) lg.attributes.side.array[i] = i % 2 ? 1 : -1;
+      const lines = new THREE.Mesh(lg, glow({ uView: new THREE.Vector2(1, 1) }, `attribute vec3 next; attribute vec4 col; attribute float side; uniform vec2 uView; varying vec4 vC; varying float vS;
+        void main() { vC = col; vS = side; vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0), b = projectionMatrix * modelViewMatrix * vec4(next, 1.0); vec2 d = (b.xy / max(b.w, 1e-6) - a.xy / max(a.w, 1e-6)) * uView; d = length(d) > 1e-5 ? normalize(d) : vec2(1.0, 0.0);
+        if (a.w <= 0.0 || b.w <= 0.0) vC.a = 0.0; gl_Position = a; gl_Position.xy += vec2(-d.y, d.x) * side * (1.4 + 2.2 * step(1.0, col.a)) / uView * a.w * 2.0;
+        #include <logdepthbuf_vertex>
+        }`, `varying vec4 vC; varying float vS; void main() {
+        #include <logdepthbuf_fragment>
+        gl_FragColor = vec4(vC.rgb * min(vC.a, 1.6) * (1.0 - vS * vS), 1.0); }`));
+      dots.frustumCulled = lines.frustumCulled = false; dots.renderOrder = 5; lines.renderOrder = 4; this.group.add(lines, dots); this.far = { dots, lines };
+    }
+    const { dots, lines } = this.far, g = dots.geometry.attributes, a = lines.geometry.attributes, px = Math.min(globalThis.devicePixelRatio || 1, 2); lines.material.uniforms.uView.value.set(globalThis.innerWidth * px, this.high()); let n = 0;
+    for (const s of list.slice(0, MOST)) {
+      const hot = s.heat, C = _w.set(hot > 0.05 ? this.glowOf(s) : s.phase === 'entrada' || s.power > 0.3 ? '#ffc27a' : '#8fc4ff'), far = smooth(0.014, 0.004, s.size), down = s.phase === 'trabajo' && !s.giant, A = far * (down ? (time % 1.6 < 0.25 ? 1 : 0.35) : 1.5 + 0.8 * hot);
+      const f = 1 - 4e-4; g.position.setXYZ(n, s.pos.x * f, s.pos.y * f, s.pos.z * f); g.col.setXYZW(n, C.r, C.g, C.b, A); g.size.setX(n, px * (down ? 9 : 18 + 20 * hot + 6 * s.power));
+      const L = s.trail, B = s.body.view, m = L.length, off = s.phase === 'nave' || down ? 0 : 1, at = (i) => (i < m ? _a.copy(L[i]).add(B) : _a.copy(s.pos)).multiplyScalar(f);
+      for (let i = 0; i < TRAIL; i++) {
+        const j = Math.max(0, i - (TRAIL - 1 - m)), k = (n * TRAIL + i) * 2, P = at(j), age = j / Math.max(m, 1), D = P.length(), al = off * age ** 1.6 * smooth(20, 260, D) * (hot > 0.05 ? 0.35 + hot * 1.3 * smooth(0.8, 1, age) : 0.5);
+        for (const e of [0, 1]) { a.position.setXYZ(k + e, P.x, P.y, P.z); a.col.setXYZW(k + e, C.r, C.g, C.b, al); } const Q = at(Math.min(j + 1, m)); if (j >= m) Q.multiplyScalar(2).sub(at(m - 1)); for (const e of [0, 1]) a.next.setXYZ(k + e, Q.x, Q.y, Q.z);
+      }
+      n++;
+    }
+    dots.geometry.setDrawRange(0, n); lines.geometry.setDrawRange(0, n * (TRAIL - 1) * 6); for (const t of [...Object.values(g), a.position, a.next, a.col]) t.needsUpdate = true;
   }
 }
-const _p = new THREE.Vector3();
+const _w = new THREE.Color();

@@ -149,8 +149,8 @@ function rockGeometry() {
 }
 
 export class Terrain {
-  constructor(renderer, scene) {
-    this.renderer = renderer; this.group = new THREE.Group(); scene.add(this.group);
+  constructor(renderer, scene, camera) {
+    this.renderer = renderer; this.group = new THREE.Group(); scene.add(this.group); this.built = false; this.warm(scene, camera);
     this.index = new THREE.BufferAttribute(chunkIndex(), 1);
     this.rock = rockGeometry();
     this.body = null; this.nodes = new Map(); this.want = []; this.flying = new Set(); this.ready = false; this.tick = 0; this.world = 0; this.arrived = [];
@@ -235,6 +235,11 @@ export class Terrain {
     const r = b.relief, u = _a.copy(local).normalize(), t = _b.set(0, 1, 0); if (Math.abs(u.y) > 0.9) t.set(1, 0, 0);
     const e = t.cross(u).normalize().clone(), n = u.clone().cross(e), k = step / b.radius, h = (d, s) => { const p = u.clone().addScaledVector(d, s * k).normalize(); return r.ground(p.x, p.y, p.z); };
     return u.clone().addScaledVector(e, (h(e, -1) - h(e, 1)) / (2 * step)).addScaledVector(n, (h(n, -1) - h(n, 1)) / (2 * step)).normalize();
+  }
+  /** El shader del suelo tarda hasta 20 s en compilar la primera vez: se hace en segundo plano y mientras tanto se ve la esfera lisa */
+  warm(scene, camera) {
+    const g = new THREE.Group(), box = new THREE.BoxGeometry(), m = this.model = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: {} }), done = () => { this.built = true; box.dispose(); };
+    g.add(new THREE.Mesh(box, m), new THREE.InstancedMesh(box, m, 1)); this.renderer.compileAsync(g, camera, scene).then(done, done);
   }
   get settled() { return this.ready && !this.want.length && !this.flying.size && !this.arrived.length; }
 
@@ -345,7 +350,7 @@ export class Terrain {
     this.lowest -= 0.03;
     let all = true;
     for (let f = 0; f < 6; f++) if (!this.draw(this.node(f, 0, 0, 0))) all = false;
-    this.ready = all;
+    all &&= this.built; this.ready = all;
     this.group.visible = all && !(b.look.clouds && this.camAlt > b.look.clouds.alt);
     b.covered = all;
     this.want.sort((x, y) => y[0] - x[0]);

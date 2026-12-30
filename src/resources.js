@@ -5,7 +5,7 @@ import { isSolid } from './solid.js';
 export const GOODS = {
   hielo: { name: 'Hielo de agua', use: 'oxígeno para respirar' },
   regolito: { name: 'Regolito', use: 'se funde en metal' },
-  metal: { name: 'Metal', use: 'estructuras y máquinas' },
+  metal: { name: 'Metal', use: 'estructuras y máquinas', scarce: 0.5 },
   silicio: { name: 'Silicio', use: 'electrónica de las sondas' },
   titanio: { name: 'Titanio', use: 'bodegas, taladros y motor' },
   azufre: { name: 'Azufre', use: 'baterías' },

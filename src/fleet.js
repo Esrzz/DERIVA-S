@@ -8,14 +8,14 @@ import { GOODS, sitesOf, yieldOf } from './resources.js';
 export const DRONES = {
   chingolo: { name: 'Chingolo', cap: 0.5, rate: 100, battery: 60, cost: { metal: 0.2, silicio: 0.03 }, text: 'Baja a lunas y a mundos fríos de poca gravedad' },
   benteveo: { name: 'Benteveo', cap: 3, rate: 400, battery: 240, air: true, heat: true, cost: { metal: 0.8, titanio: 0.2, silicio: 0.15, nitrogeno: 0.05 }, text: 'Aguanta calor y gravedad, y junta gas de las atmósferas' },
-  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, cost: { metal: 4, titanio: 1, silicio: 0.6, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. No entra en una Colibrí' },
+  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, cost: { metal: 4, titanio: 1, silicio: 0.6, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. Pide una bodega de 20 t' },
 };
-export const HANGAR = { colibri: 2, hornero: 4, condor: 8 };
 /** Minutos reales de entrada: Marte, los «siete minutos de terror»; Titán, lo que tardó la Huygens; Venus, las Venera */
 const ENTRY = { mars: 7, titan: 147, venus: 60, earth: 7 };
 export const PHASES = { caida: 'Bajando de la órbita', entrada: 'Entrada y descenso', trabajo: 'Extrayendo', subida: 'Subiendo', cita: 'Encuentro con tu nave', espera: 'Te espera en órbita' };
 const ORDER = ['caida', 'entrada', 'trabajo', 'subida', 'cita'];
 const HOLD = 1; // horas que espera tu respuesta
+export const sum = (bag) => Object.values(bag || {}).reduce((a, b) => a + b, 0);
 
 /** Por qué ese modelo no puede ir. '' si puede */
 export function blocked(model, b) {
@@ -57,9 +57,9 @@ export const CALLS = {
 };
 
 export class Fleet {
-  constructor(o) { this.list = []; this.log = []; this.seq = 0; this.count = 0; this.events = []; if (o) { Object.assign(this, { list: o.list || [], log: o.log || [], seq: o.seq || 0, count: o.count || 0 }); } else this.add('chingolo'); }
+  constructor(o) { this.list = []; this.log = []; this.seq = 0; this.count = 0; this.events = []; if (o) { Object.assign(this, { list: o.list || [], log: (o.log || []).map((l) => (l.bag ? l : { ...l, bag: { [l.res]: l.t } })), seq: o.seq || 0, count: o.count || 0 }); for (const d of this.list) { d.bag ||= {}; if (typeof d.cargo === 'number') d.cargo = { [d.res]: d.cargo }; } } else this.add('chingolo'); }
   save() { const { list, log, seq, count } = this; return { list, log, seq, count }; }
-  add(model) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null }); }
+  add(model) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null, bag: {} }); }
   get(id) { return this.list.find((d) => d.id === +id); }
   get out() { return this.list.filter((d) => d.phase !== 'nave'); }
   get call() { return this.list.find((d) => d.call) || null; }
@@ -71,7 +71,7 @@ export class Fleet {
     const site = sitesOf(b)[order.site]; if (!d || d.phase !== 'nave' || d.charge < 1 || d.cargo || !site || blocked(d.model, b) || !goodsAt(d.model, site).includes(order.res)) return false;
     const t = DRONES[d.model].cap * order.part;
     d.plan = schedule(b, d.model, site, order.res, t, up);
-    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, res: order.res, want: t, got: 0, spent: 0, call: null, asked: false, air: !!ENTRY[b.id], n: ++this.count });
+    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, res: order.res, want: t, got: 0, bag: {}, spent: 0, back: false, path: null, call: null, asked: false, air: !!ENTRY[b.id], n: ++this.count });
     this.events.push(['sale', d]); return true;
   }
   answer(yes) {
@@ -95,17 +95,41 @@ export class Fleet {
     d.t += n; d.spent += n;
     if (d.phase === 'trabajo') d.got = Math.min(d.want, d.want * Math.min(1, d.t / end));
     if (d.phase === 'trabajo' && !d.asked && d.t >= ask - 1e-9) { d.asked = true; const c = this.pick(d); if (c) { d.call = c; d.wait = 0; this.events.push(['consulta', d]); } return h - n; }
-    if (d.t >= end - 1e-9) { const next = ORDER[ORDER.indexOf(d.phase) + 1]; if (d.phase === 'trabajo') d.got = d.want; d.t = 0; if (next) { d.phase = next; this.events.push([next, d]); } else if (near === d.body) this.dock(d, craft); else { d.phase = 'espera'; this.events.push(['espera', d]); } }
+    if (d.t >= end - 1e-9) { let next = ORDER[ORDER.indexOf(d.phase) + 1]; if (next === 'trabajo' && d.back) next = 'subida'; if (d.phase === 'trabajo') d.got = d.want; d.t = 0; if (next) { d.phase = next; this.events.push([next, d]); } else if (near === d.body) this.dock(d, craft); else { d.phase = 'espera'; this.events.push(['espera', d]); } }
     return h - n;
   }
   /** El primer viaje siempre trae una decisión; después, dos de cada tres. En automático no molesta */
   pick(d) { if (d.repeat) return null; if (d.n === 1) return 'veta'; const k = (d.n * 7 + d.id) % 3; return k === 0 ? null : k === 1 ? (d.air ? 'polvo' : 'broca') : d.n % 2 ? 'veta' : 'broca'; }
   dock(d, craft) {
-    d.phase = 'nave'; d.trips++; d.cargo = d.got; d.charge = Math.max(0, 0.7 - 0.6 * d.got / DRONES[d.model].cap);
-    this.log.unshift({ name: d.name, world: d.world, site: d.site, res: d.res, t: d.got, h: d.spent, broke: !!d.broke }); this.log.length = Math.min(this.log.length, 6); d.broke = false;
+    const bag = this.bag(d); d.phase = 'nave'; d.trips++; d.cargo = sum(bag) > 1e-6 ? { ...bag } : null; d.back = false; d.charge = Math.max(0, 0.7 - 0.6 * sum(bag) / DRONES[d.model].cap); d.got = 0; d.bag = {}; d.pause = 0; d.path = null;
+    this.log.unshift({ name: d.name, world: d.world, site: d.site, bag, h: d.spent, broke: !!d.broke }); this.log.length = Math.min(this.log.length, 8); d.broke = false;
     this.events.push(['vuelve', d]); this.unload(d, craft);
   }
-  unload(d, craft) { if (!d.cargo) return; d.cargo -= craft.store(d.res, d.cargo); if (d.cargo < 1e-6) d.cargo = null; }
+  unload(d, craft) { if (!d.cargo) return; for (const r in d.cargo) { d.cargo[r] -= craft.store(r, d.cargo[r]); if (d.cargo[r] < 1e-6) delete d.cargo[r]; } if (!Object.keys(d.cargo).length) d.cargo = null; }
+
+  // ------------------------------------------------------------- órdenes a distancia
+  /** Todo lo que lleva: {recurso: toneladas} */
+  bag(d) { const b = d.phase === 'nave' ? { ...d.cargo } : { ...d.bag }; if (d.phase !== 'nave' && d.got > 1e-9) b[d.res] = (b[d.res] || 0) + d.got; return b; }
+  /** Volver ya. Devuelve lo que va a pasar, o '' si no se puede */
+  recall(d) {
+    if (d.phase === 'nave' || d.phase === 'subida' || d.phase === 'cita' || d.phase === 'espera' || d.back) return '';
+    d.call = null; d.wait = 0; d.pause = 0; d.repeat = false;
+    if (d.phase === 'caida') { d.plan.cita = Math.max(0.4, d.t * 1.1 + 0.3); d.phase = 'cita'; d.t = 0; this.events.push(['aborta', d]); return 'Viaje cancelado: vuelve con las manos vacías'; }
+    if (d.phase === 'entrada') { d.back = true; return 'No puede frenar en plena entrada: toca el suelo y vuelve a subir'; }
+    d.plan.trabajo = Math.max(d.t, 1e-6); d.want = d.got; d.back = true; d.asked = true; return 'Guarda el taladro y vuelve con lo que tiene';
+  }
+  /** Tirar un recurso para hacer lugar. Si está en el suelo, sigue llenando con lo que esté juntando */
+  drop(d, res, b = null, up = {}) {
+    if (d.phase === 'nave') { if (!d.cargo?.[res]) return 0; const t = d.cargo[res]; delete d.cargo[res]; if (!Object.keys(d.cargo).length) d.cargo = null; return t; }
+    const t = this.bag(d)[res] || 0; if (!t) return 0; delete d.bag[res]; if (d.res === res) d.got = 0;
+    if (d.phase === 'trabajo' && !d.back && b) this.dig(d, d.res, b, up); return t;
+  }
+  /** Cambia lo que junta, o sigue hasta llenarse, con el lugar que le queda */
+  dig(d, res, b, up = {}) {
+    const site = sitesOf(b)[d.order.site]; if (d.phase !== 'trabajo' || d.back || !site || !goodsAt(d.model, site).includes(res)) return false;
+    const bag = this.bag(d), room = DRONES[d.model].cap - sum(bag); if (room < 1e-3) return false;
+    d.bag = bag; d.got = 0; d.res = res; d.want = room; d.t = 0; d.asked = true; d.call = null; d.pause = 0; d.plan.trabajo = schedule(b, d.model, site, res, room, up).trabajo; return true;
+  }
   /** Horas que le quedan al viaje */
   left(d) { if (d.phase === 'nave' || d.phase === 'espera') return 0; let s = d.plan[d.phase] - d.t + (d.pause || 0) + (d.call ? HOLD - d.wait : 0); for (const p of ORDER.slice(ORDER.indexOf(d.phase) + 1)) s += d.plan[p]; return s; }
 }

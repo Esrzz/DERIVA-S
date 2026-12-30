@@ -15,12 +15,14 @@
 <body>
   <div id="barra">
     <select id="que" aria-label="Modelo"><option value="colibri">Colibrí</option><option value="hornero">Hornero</option><option value="condor">Cóndor</option><option value="primera">Cabina, primera persona</option><option value="tercera">Cabina, desde afuera</option><option value="piloto">Piloto</option></select>
+    <span id="ampliar"><select id="sala" aria-label="Tipo de sala"></select> <select id="lugar" aria-label="Lugar"></select> <button id="sumar">Sumar sala</button> <button id="sacar">Sacar la última</button></span>
     <span id="piezas"></span>
     <label>Resaltar <select id="resaltar"><option value="">nada</option></select></label>
     <label>Potencia <input id="potencia" type="range" min="0" max="1" step="0.01" value="0" /></label>
     <label>Patas <input id="patas" type="range" min="0" max="1" step="0.01" value="1" /></label>
     <label>Sol <input id="sol" type="range" min="-3.14" max="3.14" step="0.01" value="0.8" /></label>
     <label><input id="extras" type="checkbox" checked /> Datos extra</label>
+    <label><input id="sondas" type="checkbox" /> Volumen de sondas</label>
     <label><input id="nombres" type="checkbox" /> Etiquetas</label>
     <span id="datos"></span>
   </div>

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>DERIVA · Interior</title>
+  <style>
+    body { margin: 0; background: #101114; color: #d9d5cc; font: 14px/1.45 "Segoe UI", sans-serif; overflow: hidden; }
+    canvas { display: block; }
+    #barra { position: fixed; left: 0; top: 0; padding: 6px 12px; background: #101114c0; }
+    select { background: #24262c; color: inherit; border: 1px solid #44474f; border-radius: 4px; padding: 3px 8px; font: inherit; }
+  </style>
+</head>
+<body>
+  <div id="barra">
+    <select id="nave" aria-label="Nave"><option value="colibri">Colibrí</option><option value="hornero">Hornero</option><option value="condor">Cóndor</option></select>
+    WASD camina, arrastrar mira, C se sienta, 1 a 6 cambian la herramienta <span id="datos"></span>
+  </div>
+  <script type="module" src="./interior.js"></script>
+</body>
+</html>

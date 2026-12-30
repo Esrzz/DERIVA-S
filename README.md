@@ -16,12 +16,12 @@ npm run bench    # motor de pruebas de rendimiento (ver tools/bench/README.md)
 npm run data     # regenera public/data desde los catálogos (agregar -- --refresh para volver a bajarlos)
 ```
 
-Los controles están dentro del juego, en el botón **?**.
+Los controles están dentro del juego, en el botón **?**, y todos se pueden cambiar en Ajustes.
 
 ## La partida
 
-- **Historia**: armás la nave en la Luna (motor, tanques, oxígeno), despegás, volás a mano hasta Marte y te ponés en órbita. Eso desbloquea
-  el piloto automático. Después mandás una sonda a juntar recursos, automatizás el taller de la nave y montás un puesto en Marte.
+- **Historia**: armás la nave en la Luna caminando por adentro (motor, combustible, oxígeno), te sentás a pilotar, despegás, volás a mano hasta Marte y te ponés en órbita. Eso desbloquea
+  el piloto automático. Después mandás una sonda a juntar recursos, tendés cables y caños para automatizar la nave, la agrandás y montás un puesto en Marte.
   Solo se aterriza en la Luna y en Marte. En los demás mundos el piloto automático deja la nave en órbita y hay un límite que no se cruza.
 - **Exploración libre**: sin consumos, con un motor irreal que cruza la galaxia y aterrizaje en cualquier mundo con suelo.
 
@@ -42,13 +42,25 @@ metal se construyen más máquinas. Si falta energía o insumos bajan el ritmo, 
 Cerca de Marte actúa la gravedad real y la computadora solo marca hacia dónde empujar: frenar, apuntar de costado y acelerar hasta la
 velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km. El reloj corre a ×25.
 
-### Sondas, taller y recursos (`src/fleet.js`, `src/works.js`, `src/resources.js`)
+### Sondas y recursos (`src/fleet.js`, `src/resources.js`)
 
 - Cada mundo tiene recursos según su suelo y su atmósfera. Están en su ficha, con para qué sirve cada uno.
 - Hay tres modelos de sonda: Chingolo, Benteveo y Carancho. Los tiempos de bajar, entrar, subir y encontrarse con la nave salen de la
   gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 horas de a bordo, de 4 a 8 minutos de juego. A veces la sonda consulta qué hacer.
-- En el taller, el electrolizador, la fundidora y el cargador se reparten la energía por prioridad, y pueden arrancar y parar solos.
-- Los recursos pagan mejoras de la nave y sondas nuevas. Vender todavía no existe.
+- Se las puede seguir con la cámara desde que se sueltan hasta que se acoplan, y mandarles órdenes: volver ya, cancelar, juntar otra cosa
+  o soltar parte de la carga para hacer lugar.
+- Los recursos pagan salas, máquinas, mejoras y sondas nuevas. Vender todavía no existe.
+
+### La nave por dentro (`src/deck.js`, `src/walker.js`, `src/astro.js`, `src/interior.js`)
+
+La nave es un plano de salas de 5 × 5 m sobre una grilla. De ese plano salen el interior, el casco, la masa, el empuje, la bodega y los
+lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del asiento sos el astronauta y la nave sigue su viaje.
+
+- **Líneas**: el cable lleva energía desde un reactor o generador (120 kW como máximo), el tubo lleva sólidos desde la boca de carga y el
+  caño lleva un solo gas. Se tienden con un clic al principio y otro al final. Una máquina sin conectar no trabaja.
+- **Máquinas**: generador, electrolizador, fundidora, reactor Sabatier y cargador de sondas. Apagadas, prendidas o automáticas.
+- **Ampliar**: desde una pared exterior o desde la computadora: sala de máquinas, bodega, motor, tanque, hangar o soporte vital.
+- **Computadora** (`src/computer.js`): plano, máquinas, bodega, sondas, puesto de Marte y mapa.
 
 ## Cómo funciona la escala
 
@@ -72,17 +84,22 @@ velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km.
 | `src/menu.js`, `src/prefs.js` | Menú, preferencias y partida guardada (en el navegador) |
 | `src/intro.js` | Despegue cinematográfico desde la Luna |
 | `src/rules.js`, `src/flight.js`, `src/orbit.js` | Dónde se puede bajar, física del vuelo y órbitas |
-| `src/craft.js`, `src/manage.js` | Motor, combustible, oxígeno y bodega; pantalla de gestión y tutorial |
+| `src/craft.js` | Motor, combustible, oxígeno y bodega, según las salas |
+| `src/deck.js` | Plano de la nave: salas, máquinas y líneas |
+| `src/walker.js`, `src/astro.js` | Caminar, mirar, usar y construir; armado inicial |
+| `src/interior.js` | Modelo del interior en primera persona |
+| `src/computer.js` | Computadora de a bordo y panel de cada máquina |
+| `src/keys.js` | Controles reasignables |
 | `src/outpost.js`, `src/outpostView.js` | Puesto automático de Marte: producción y modelos |
 | `src/insertion.js` | Ponerse en órbita a mano |
 | `src/resources.js` | Recursos de cada mundo y lugares de extracción |
 | `src/fleet.js`, `src/droneView.js` | Sondas: tiempos, viajes, consultas y modelo |
-| `src/works.js`, `src/industryView.js` | Taller y mejoras; pantallas de taller y sondas |
+| `src/works.js` | Producción de las máquinas de la nave y mejoras |
 | `src/surface.js`, `src/gravity.js` | Aterrizar, despegar, posarse y girar con el mundo |
 | `src/relief.js`, `src/terrain.js`, `src/terrain.worker.js` | Alturas, malla y aspecto del suelo |
 | `src/geography.js`, `src/worlds.js` | Continentes, erosión, cráteres y carácter de cada mundo |
 | `src/sites.js`, `src/base.js` | Las 12 bases lunares de salida |
-| `src/ship.js`, `src/hulls.js`, `src/cockpit.js` | Vuelo, modelos de las naves (17, 37 y 109 m) y cabina |
+| `src/ship.js`, `src/hulls.js`, `src/cockpit.js` | Vuelo, casco modular (29 a 44 m en los planos iniciales) y cabina |
 | `src/pilot.js`, `tools/modelos/` | Astronauta y visor de modelos |
 | `src/autopilot.js` | Viaje automático y estimación de tiempo y combustible, con desvío de obstáculos |
 | `src/freecam.js` | Cámara del mapa |

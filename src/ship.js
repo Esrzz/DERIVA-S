@@ -10,6 +10,9 @@ import { Craft, G0 } from './craft.js';
 
 const M = 0.001; // la geometría está en metros; el mundo, en km
 
+/** Sentado, la vista baja un poco para que se vean el tablero y las manos (radianes) */
+export const SEAT_LOOK = 0.19;
+
 export class Ship {
   constructor(hull) {
     this.pos = new UPos();
@@ -25,13 +28,20 @@ export class Ship {
     this.mesh = new THREE.Group(); this.mesh.scale.setScalar(M);
     this.sun = new THREE.DirectionalLight(0xffffff, 3); this.fill = new THREE.HemisphereLight(0x9db4d6, 0x3a2a1c, 0.12);
     this.sunDir = new THREE.Vector3(0, 1, 0); this.light = 1;
-    this.setHull(hull);
+    this.refit();
   }
-  setHull(id) {
-    if (this.hull?.id === id) return;
-    if (this.model) { this.mesh.remove(this.model); this.model.dispose(); }
-    this.model = buildHull(id); this.hull = this.model.spec; this.length = this.hull.length * M; this.radius = this.length / 2;
-    this.mesh.add(this.model); this.craft.swap(id); this.showParts();
+  setHull(id, deck) { if (this.hull && this.craft.hull === id) return; this.craft.swap(id, deck); this.refit(); }
+  /** Rearma el modelo si cambiaron las salas del plano */
+  refit() {
+    const { hull, deck } = this.craft, key = hull + JSON.stringify(deck.rooms.map((r) => [r.type, r.i, r.j])); if (key === this.built) return this.showParts();
+    this.built = key; if (this.model) { this.mesh.remove(this.model); this.model.dispose(); }
+    this.model = buildHull(hull, deck); this.hull = this.model.spec; this.length = this.hull.length * M; this.radius = this.length / 2; this.mesh.add(this.model); this.showParts();
+  }
+  /** Orientación con la que se dibuja el casco, con el rolido */
+  frame(out = new THREE.Quaternion()) { return out.copy(this.body).multiply(_q2.setFromEuler(_e.set(this.parked ? 0 : this.bank.y * 0.12, 0, this.roll || 0))); }
+  /** Cámara en los ojos de quien camina por la cubierta */
+  cameraWalk(cam, camera, eye, yaw, pitch) {
+    const q = this.frame(_q), [cx, cz] = this.craft.deck.center; cam.copy(this.pos).addVec(_d.set(eye[0] - cx, eye[1] - 1.3, eye[2] - cz).multiplyScalar(M).applyQuaternion(q)); camera.quaternion.copy(q).multiply(_q2.setFromEuler(_e.set(pitch, yaw, 0, 'YXZ')));
   }
 
   /** Dirección bajo la nave, en el marco del mundo */
@@ -190,6 +200,7 @@ export class Ship {
     }
     const s = this.shake + (this.calm ? 0 : this.power * 0.0006), t = this.clock * 40;
     if (s) q.multiply(_q.setFromEuler(_e.set(s * (Math.sin(t * 1.1) + Math.sin(t * 2.3)), s * Math.sin(t * 1.7), s * Math.sin(t * 0.9), 'YXZ')));
+    if (first) q.multiply(_q.setFromEuler(_e.set(-SEAT_LOOK, 0, 0)));
   }
   /** Cámara del menú: la nave a la derecha del texto y, si hay un astro cerca, con él de fondo */
   cameraAround(cam, camera, time, aspect) {
@@ -210,7 +221,7 @@ export class Ship {
     this.pos.sub(cam, this.mesh.position);
     const far = this.mesh.position.length();
     this.mesh.visible = !hidden && far > this.length * 0.7 && far < this.length * 1500;
-    this.mesh.quaternion.copy(this.body).multiply(_q.setFromEuler(_e.set(this.parked ? 0 : this.bank.y * 0.12, 0, this.roll || 0)));
+    this.frame(this.mesh.quaternion);
     this.light = 1;
     const s = this.sunDir;
     if (system) {
@@ -225,5 +236,5 @@ export class Ship {
     this.model.update(this.power, time, this.legs || 0);
   }
 }
-const _d = new THREE.Vector3(), _o = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _m = new THREE.Matrix4();
+const _d = new THREE.Vector3(), _o = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler(), _m = new THREE.Matrix4();
 const _u = new THREE.Vector3(), _t = new THREE.Vector3(), _s = new THREE.Vector3(), _b = new THREE.Vector3(), _zero = new THREE.Vector3();

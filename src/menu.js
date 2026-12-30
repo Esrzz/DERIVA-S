@@ -14,7 +14,7 @@ export class Menu {
     $('mSet').onclick = () => this.go('settings');
     $('mHelp').onclick = () => on.help();
     document.querySelectorAll('[data-menu-back]').forEach((b) => { b.onclick = () => this.back(); });
-    $('hExplore').onchange = () => { $('hIntroRow').hidden = !$('hExplore').checked; };
+    $('hExplore').onchange = () => this.kind();
     $('hPrev').onclick = () => this.step(-1);
     $('hNext').onclick = () => this.step(1);
     $('hGo').onclick = () => { const id = HULLS[this.hull].id; if (this.picking === 'new') on.launch(id, $('hIntro').checked, $('hExplore').checked); else { on.hull(id, true); this.go('main'); } };
@@ -34,7 +34,7 @@ export class Menu {
     this.hull = Math.max(0, HULLS.findIndex((h) => h.id === hull));
     $('menu').hidden = false;
     $('mPlay').hidden = !hasGame;
-    $('mHull').hidden = !hasGame;
+    $('mHull').hidden = !hasGame || !explore; // en la historia la nave es una sola, y crece
     $('hIntro').checked = !introSeen; $('hExplore').checked = !!explore && hasGame;
     this.go('main');
   }
@@ -49,13 +49,15 @@ export class Menu {
     if (page === 'settings') { $('mSetSlot').append($('settings')); $('settings').hidden = false; }
     if (page === 'ships') {
       $('hTitle').textContent = this.picking === 'new' ? 'Elegí tu nave' : 'Cambiar de nave';
-      $('hExploreRow').hidden = this.picking !== 'new'; $('hIntroRow').hidden = this.picking !== 'new' || !$('hExplore').checked; // en la historia, el despegue siempre se ve la primera vez
+      $('hExploreRow').hidden = this.picking !== 'new'; this.kind();
       $('hWarn').hidden = !(this.picking === 'new' && this.hasGame);
-      $('hGo').textContent = this.picking === 'new' ? 'Despegar' : 'Usar esta nave';
+      $('hGo').textContent = this.picking === 'new' ? 'Empezar' : 'Usar esta nave';
       this.step(0);
       $('hGo').focus();
     } else document.querySelector(page === 'main' ? '#mMain button:not([hidden])' : '#mSettings [data-menu-back]').focus();
   }
+  /** La historia muestra siempre el primer despegue, y todas las naves tienen el mismo tope de velocidad */
+  kind() { const free = $('hExplore').checked; $('hIntroRow').hidden = this.picking !== 'new' || !free; $('hSpeed').parentElement.hidden = $('hSpeed').parentElement.previousElementSibling.hidden = this.picking === 'new' && !free; }
   back() { if (this.page === 'ships') this.on.hull(this.current); this.hull = HULLS.findIndex((h) => h.id === this.current); this.go('main'); }
   step(d) {
     this.hull = (this.hull + d + HULLS.length) % HULLS.length;
@@ -64,7 +66,7 @@ export class Menu {
     if (this.picking === 'swap' && d === 0) this.current = h.id;
     $('hName').textContent = h.name; $('hRole').textContent = `${h.role}, ${this.hull + 1} de ${HULLS.length}`;
     $('hText').textContent = h.text; $('hCompare').textContent = h.compare;
-    $('hLen').textContent = `${h.length} m`; $('hCrew').textContent = h.crew;
+    $('hLen').textContent = `${this.on.length()} m`; $('hCrew').textContent = h.crew;
     for (const [id, v] of [['hTurn', h.turn / 6], ['hSpeed', h.speed / 1.4], ['hThrust', h.thrust / 4.5]]) $(id).value = v;
   }
   where(list, note) {

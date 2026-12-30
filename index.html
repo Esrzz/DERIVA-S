@@ -25,7 +25,8 @@
         <button id="mHull">Cambiar de nave</button>
         <button id="mObserve">Mapa</button>
         <button id="mSet">Ajustes</button>
-        <button id="mHelp">Controles y datos</button>
+        <button id="mKeys">Controles</button>
+        <button id="mHelp">Ayuda y datos</button>
       </nav>
       <div id="mShips" hidden>
         <h2 id="hTitle"></h2>
@@ -52,9 +53,7 @@
   <header id="top">
     <div class="left">
       <button id="menuBtn" title="Menú (Esc)">Menú</button>
-      <div class="modes" role="group" aria-label="Modo">
-        <button data-mode="ship">Pilotar</button><button data-mode="manage" title="Gestión de la nave (M)">Gestión</button><button data-mode="free" title="Mapa (F)">Mapa</button>
-      </div>
+      <button id="toShip" hidden></button>
       <button id="back" title="Volver a la vista anterior (Retroceso)" hidden></button>
     </div>
     <div id="search">
@@ -70,8 +69,13 @@
   <div id="call" role="dialog" aria-label="Mensaje de una sonda" hidden></div>
   <div id="alert" role="alert" hidden></div>
   <section id="nav"></section>
-  <aside id="manage" tabindex="-1" hidden aria-label="Gestión de la nave"></aside>
-  <div id="tags" hidden></div>
+  <div id="way" hidden><i></i><span></span></div>
+  <div id="aim" hidden></div>
+  <div id="hot" role="toolbar" aria-label="Construir" hidden></div>
+  <aside id="box" tabindex="-1" hidden aria-label="Panel"></aside>
+  <section id="pc" tabindex="-1" hidden aria-label="Computadora de a bordo"></section>
+  <div id="watch" hidden></div>
+  <div id="bar" aria-hidden="true"></div>
 
   <footer id="time">
     <div class="row"><span id="date"></span><span id="rate"></span></div>
@@ -91,14 +95,16 @@
     <div id="perf"></div>
     <label class="row">Sensibilidad del mouse <input type="range" id="mouse" min="0.3" max="2.5" step="0.1" /></label>
     <label><input type="checkbox" id="invert" /> Invertir eje vertical</label>
-    <label><input type="checkbox" id="first" /> Pilotar en primera persona (V)</label>
-    <label><input type="checkbox" data-show="orbits" /> Órbitas (O)</label>
-    <label><input type="checkbox" data-show="labels" /> Nombres (L)</label>
-    <label><input type="checkbox" data-show="small" /> Asteroides y cometas (B)</label>
-    <label><input type="checkbox" data-show="deep" /> Nebulosas y cúmulos (N)</label>
+    <button id="keysBtn">Cambiar controles…</button>
+    <label><input type="checkbox" id="first" /> Pilotar en primera persona (<span data-k="KeyV">V</span>)</label>
+    <label><input type="checkbox" data-show="orbits" /> Órbitas (<span data-k="KeyO">O</span>)</label>
+    <label><input type="checkbox" data-show="labels" /> Nombres (<span data-k="KeyL">L</span>)</label>
+    <label><input type="checkbox" data-show="small" /> Asteroides y cometas (<span data-k="KeyJ">J</span>)</label>
+    <label><input type="checkbox" data-show="deep" /> Nebulosas y cúmulos (<span data-k="KeyN">N</span>)</label>
   </section>
   <button id="helpBtn" aria-label="Ayuda">?</button>
   <dialog id="help"></dialog>
+  <dialog id="binds" aria-label="Controles"></dialog>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

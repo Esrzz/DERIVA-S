@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Kit } from './hulls.js';
-import { buildPilot, HANDS } from './pilot.js';
+import { buildPilot, grip, HANDS, PIVOTS } from './pilot.js';
 import { dist, speed, con, fmt } from './format.js';
 
 const TILT = -0.42, FONT = '"Segoe UI", sans-serif', HALF = 0.6; // HALF: medio ancho de las tres pantallas
@@ -21,7 +21,7 @@ export class Cockpit {
       frame: std({ color: 0x3b3f46, roughness: 0.6, metalness: 0.25 }), dash: std({ color: 0x1d1f24, roughness: 0.85 }), panel: std({ color: 0x4a4e55, roughness: 0.7, metalness: 0.15 }), wall: std({ color: 0xb9b8b2, roughness: 0.8 }),
       trim: std({ color: 0xc8701c, roughness: 0.6 }), lamp: new THREE.MeshBasicMaterial({ color: 0xffc479 }), cool: new THREE.MeshBasicMaterial({ color: 0x8fd3e8 }),
     };
-    this.sides = [new THREE.Group(), new THREE.Group()]; this.scene.add(this.shellFor(mats), ...this.sides); this.shell = this.roomFor(mats); this.scene.add(this.shell);
+    this.sides = [new THREE.Group(), new THREE.Group()]; this.levers = []; this.base = this.shellFor(mats); this.scene.add(this.base, ...this.sides, ...this.levers, this.brow); this.steer({}); this.shell = this.roomFor(mats); this.scene.add(this.shell);
     // Pantallas: van juntas en un grupo que se achica cuando la ventana es angosta
     this.panel = new THREE.Group(); this.panel.position.set(0, -0.362, -0.9); this.scene.add(this.panel);
     this.screens = [-1, 0, 1].map((i) => {
@@ -32,7 +32,7 @@ export class Cockpit {
       b.position.z = -0.017; s.position.z = 0.0005; g.add(b, s);
       return { c, ctx: c.getContext('2d'), tex };
     });
-    this.first = buildPilot({ head: false }); this.scene.add(this.first);
+    this.first = buildPilot({ head: false, live: true }); this.scene.add(this.first);
     this.full = null; // el astronauta entero se arma recién cuando hace falta
     this.t = 0;
   }
@@ -51,16 +51,18 @@ export class Cockpit {
       box('frame', 0.05, 0.05, 0.16, 0.01, [s * 0.84, -0.51, -0.68]); k.bar('trim', [s * 0.84, -0.5, -0.68], [s * 0.84, -0.42, -0.7], 0.012, 8);
       // Palanca: base, fuelle y empuñadura que atraviesa el guante
       const [x, y, z] = HANDS[s < 0 ? 0 : 1];
-      box('panel', 0.17, 0.05, 0.19, 0.014, [x + s * 0.09, -0.555, z]); k.add('dash', new THREE.CylinderGeometry(0.026, 0.05, 0.07, 18), [x, y - 0.125, z]); box('panel', 0.13, 0.03, 0.13, 0.01, [x + s * 0.02, y - 0.165, z]); k.bar('dash', [x, y - 0.1, z], [x, y + 0.055, z], 0.02, 14); box('dash', 0.048, 0.04, 0.06, 0.012, [x, y + 0.068, z - 0.004]); k.add('trim', new THREE.CylinderGeometry(0.009, 0.009, 0.012, 12), [x, y + 0.09, z - 0.008]);
+      box('panel', 0.17, 0.09, 0.19, 0.014, [x + s * 0.06, -0.53, z]); box('panel', 0.13, 0.03, 0.13, 0.01, [x + s * 0.02, y - 0.165, z]);
+      k = new Kit(); k.add('dash', new THREE.CylinderGeometry(0.026, 0.05, 0.07, 18), [x, y - 0.125, z]); k.bar('dash', [x, y - 0.1, z], [x, y + 0.055, z], 0.02, 14); box('dash', 0.048, 0.04, 0.06, 0.012, [x, y + 0.068, z - 0.004]); k.add('trim', new THREE.CylinderGeometry(0.009, 0.009, 0.012, 12), [x, y + 0.09, z - 0.008]);
+      const g = k.build(mats), P = PIVOTS[s < 0 ? 0 : 1]; for (const o of g.children) o.geometry.translate(-P[0], -P[1], -P[2]); this.levers.push(g); k = base; // cada una gira sobre su pie
     }
-    rod([-0.56, 0.6, -0.92], [0.56, 0.6, -0.92], 0.03);
     // Repisa del tablero: anillo, no tapa las piernas
     const s = new THREE.Shape(); s.absarc(0, 0, 1.26, Math.PI / 2 - 0.74, Math.PI / 2 + 0.74, false); s.absarc(0, 0, 0.94, Math.PI / 2 + 0.74, Math.PI / 2 - 0.74, true);
     k.add('dash', new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: false, curveSegments: 40 }), [0, -0.515, 0.02], [-Math.PI / 2, 0, 0]);
     k.add('trim', new THREE.TorusGeometry(1.26, 0.011, 8, 48, 1.48), [0, -0.468, 0.02], [-Math.PI / 2, 0, Math.PI / 2 - 0.74]);
     box('dash', 1.42, 0.3, 0.1, 0.02, [0, -0.415, -0.975], [TILT, 0, 0]); box('panel', 1.3, 0.05, 0.05, 0.01, [0, -0.515, -0.845], [TILT, 0, 0]);
     for (let i = 0; i < 17; i++) box(i % 6 === 2 ? 'lamp' : i % 6 === 5 ? 'cool' : 'frame', 0.032, 0.016, 0.014, 0.004, [(i - 8) * 0.07, -0.506, -0.819], [TILT, 0, 0]);
-    box('dash', 1.0, 0.5, 0.12, 0.03, [0, -0.78, -0.98]); box('panel', 2.1, 0.06, 2.3, 0.02, [0, -1.25, -0.12]); // pie del tablero y piso
+    box('dash', 1.0, 0.5, 0.12, 0.03, [0, -0.78, -0.98]);
+    k = new Kit(); rod([-0.56, 0.6, -0.92], [0.56, 0.6, -0.92], 0.03); box('panel', 2.1, 0.06, 2.3, 0.02, [0, -1.25, -0.12]); this.brow = k.build(mats); k = base; // parante alto y piso: solo sin la sala alrededor
     return k.build(mats);
   }
 
@@ -73,6 +75,9 @@ export class Cockpit {
     k.bar('frame', [-0.66, 0.66, -0.05], [0.66, 0.66, -0.05], 0.028, 14);
     return k.build(mats);
   }
+
+  /** Palancas y manos según el mando {x, y, roll, power}, de −1 a 1 */
+  steer(h) { this.levers.forEach((l, i) => { const g = grip(h, i); l.position.copy(g.pos); l.quaternion.copy(g.quat); }); this.first?.pose(h); }
 
   draw(s) {
     const [L, C, R] = this.screens, ink = '#ffc479', dim = '#a08b6c', cold = '#9fd8ea', bad = '#ff7a5c';
@@ -124,7 +129,7 @@ export class Cockpit {
   render(renderer, camera, sunDir, light, state, dt) {
     const c = this.camera; c.fov = camera.fov; c.aspect = camera.aspect; c.position.set(0, 0, 0); c.quaternion.identity();
     this.panel.scale.setScalar(Math.min(1, Math.tan(c.fov * Math.PI / 360) * c.aspect * 0.86 * 0.96 / HALF)); // en ventana angosta, las tres entran igual
-    this.shell.visible = false; this.sides[0].visible = this.sides[1].visible = true; this.first.visible = true; if (this.full) this.full.visible = false;
+    this.steer(state.helm || {}); this.shell.visible = false; this.sides[0].visible = this.sides[1].visible = true; this.first.visible = true; if (this.full) this.full.visible = false;
     this.key.intensity = this.rim.intensity = 0; this.hemi.intensity = 0.22; this.glow.intensity = 0.25;
     this.paint(renderer, sunDir, light, state, dt);
   }
@@ -136,7 +141,7 @@ export class Cockpit {
   renderCabin(renderer, camera, sunDir, light, state, dt, angle = 0) {
     if (!this.full) { this.full = buildPilot(); this.scene.add(this.full); }
     const c = this.camera; c.fov = 48; c.aspect = camera.aspect; this.cabinView(angle, c);
-    this.panel.scale.setScalar(1); this.shell.visible = c.position.z < 0.9; this.sides[0].visible = c.position.x > -0.5; this.sides[1].visible = c.position.x < 0.5; this.first.visible = false; this.full.visible = true;
+    this.steer({}); this.panel.scale.setScalar(1); this.shell.visible = c.position.z < 0.9; this.sides[0].visible = c.position.x > -0.5; this.sides[1].visible = c.position.x < 0.5; this.first.visible = false; this.full.visible = true;
     this.key.intensity = 2.6; this.rim.intensity = 1.8; this.hemi.intensity = 0.75; this.glow.intensity = 0.5;
     this.paint(renderer, sunDir, light, state, dt);
   }
