@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DERIVA</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23ffb454'/></svg>" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="labels"></div>
+  <div id="cross" hidden></div>
+
+  <div id="loading">Cargando catálogos…</div>
+
+  <header id="top">
+    <div class="left">
+      <div class="modes" role="group" aria-label="Modo">
+        <button data-mode="ship">Nave</button><button data-mode="free">Exploración libre</button>
+      </div>
+      <button id="back" title="Volver a la vista anterior (Retroceso)" hidden></button>
+    </div>
+    <div id="search">
+      <input id="q" type="search" placeholder="Buscar mundo, estrella o galaxia  ( / )" autocomplete="off" aria-label="Buscar" />
+      <ul id="results" hidden></ul>
+    </div>
+  </header>
+
+  <nav id="scales" hidden aria-label="Escalas"></nav>
+  <aside id="info" hidden></aside>
+  <section id="nav"></section>
+
+  <footer id="time">
+    <div class="row"><span id="date"></span><span id="rate"></span></div>
+    <div class="row">
+      <button id="pause" title="Pausar o reanudar ( P )"></button>
+      <input id="speed" type="range" min="0" max="1000" step="1" aria-label="Velocidad de la simulación" />
+      <button id="now" title="Volver a la fecha actual y a tiempo real">Hoy</button>
+    </div>
+  </footer>
+
+  <div id="hint"></div>
+  <button id="setBtn" aria-label="Ajustes" aria-expanded="false">⚙</button>
+  <section id="settings" hidden aria-label="Ajustes">
+    <label>Calidad gráfica <select id="quality">
+      <option value="auto">Automática</option><option value="baja">Baja</option><option value="media">Media</option><option value="alta">Alta</option>
+    </select></label>
+    <div id="perf"></div>
+    <label><input type="checkbox" data-show="orbits" /> Órbitas (O)</label>
+    <label><input type="checkbox" data-show="labels" /> Nombres (L)</label>
+    <label><input type="checkbox" data-show="small" /> Asteroides y cometas (B)</label>
+    <label><input type="checkbox" data-show="deep" /> Nebulosas y cúmulos (N)</label>
+  </section>
+  <button id="helpBtn" aria-label="Ayuda">?</button>
+  <dialog id="help"></dialog>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
