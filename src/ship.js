@@ -100,6 +100,7 @@ export class Ship {
       want = along < safe * 0.999 ? 1 : along > safe * 1.0001 ? 0.8 : 0; this.retro = D.real && want === 0.8 && along > 1;
       push(this.vel, _t.copy(auto.dir).multiplyScalar(safe * facing ** 6).add(lead), (D.real ? accel : Math.max(accel, accelOf(D, H, safe))) * dt);
     } else {
+      if (D.real) safe = Math.min(safe, (C.dv * 0.97 + this.vel.length()) / 2); // la computadora guarda combustible para frenar
       this.vmax = safe * this.throttle;
       if (brake) { push(this.vel, _t.set(0, 0, 0), accel * 1.2 * dt); want = this.vel.lengthSq() > 1e-8 ? 0.6 : 0; this.retro = D.real && this.vel.length() > 0.3; }
       else if (go) { push(this.vel, _t.set(side.x * 0.4, side.y * 0.4, -1).multiplyScalar(this.vmax).applyQuaternion(this.quat), accel * boost * dt); want = clamp(0.45 + 0.4 * this.throttle + (boost > 1 ? 0.3 : 0), 0.2, 1); }
@@ -182,6 +183,9 @@ export class Ship {
     cam.copy(this.pos);
     if (!first) {
       if (this.shot) q.copy(this.shot); // toma cinematográfica
+      if (this.tilt > 0.001) { // maniobra de órbita: la cámara sube para que se vea el mundo debajo
+        const down = _t.copy(this.rel).negate().normalize(), f = _u.set(0, 0, -1).applyQuaternion(q), k = smooth(0.6, -0.1, f.dot(down)); q.premultiply(_q.setFromAxisAngle(_s.crossVectors(f, down).normalize(), this.tilt * k));
+      }
       cam.addVec(_d.set(0, L * 0.5, L * 1.95 * this.pull).applyQuaternion(q));
     }
     const s = this.shake + (this.calm ? 0 : this.power * 0.0006), t = this.clock * 40;

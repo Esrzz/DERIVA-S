@@ -20,7 +20,8 @@ Los controles están dentro del juego, en el botón **?**.
 
 ## La partida
 
-- **Historia**: armás la nave en la Luna (motor, tanques, oxígeno), despegás, viajás a Marte y montás un puesto automático.
+- **Historia**: armás la nave en la Luna (motor, tanques, oxígeno), despegás, volás a mano hasta Marte y te ponés en órbita. Eso desbloquea
+  el piloto automático. Después mandás una sonda a juntar recursos, automatizás el taller de la nave y montás un puesto en Marte.
   Solo se aterriza en la Luna y en Marte. En los demás mundos el piloto automático deja la nave en órbita y hay un límite que no se cruza.
 - **Exploración libre**: sin consumos, con un motor irreal que cruza la galaxia y aterrizaje en cualquier mundo con suelo.
 
@@ -35,6 +36,19 @@ Las velocidades son reales; lo que se acelera es el reloj (en viaje, 1 minuto = 
 
 En Marte: el extractor saca hielo, la excavadora regolito, la fundidora lo convierte en metal y el electrolizador hace oxígeno. Con el
 metal se construyen más máquinas. Si falta energía o insumos bajan el ritmo, y si el depósito se llena, paran. Trabajan igual cuando estás lejos.
+
+### Primera órbita (`src/insertion.js`)
+
+Cerca de Marte actúa la gravedad real y la computadora solo marca hacia dónde empujar: frenar, apuntar de costado y acelerar hasta la
+velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km. El reloj corre a ×25.
+
+### Sondas, taller y recursos (`src/fleet.js`, `src/works.js`, `src/resources.js`)
+
+- Cada mundo tiene recursos según su suelo y su atmósfera. Están en su ficha, con para qué sirve cada uno.
+- Hay tres modelos de sonda: Chingolo, Benteveo y Carancho. Los tiempos de bajar, entrar, subir y encontrarse con la nave salen de la
+  gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 horas de a bordo, de 4 a 8 minutos de juego. A veces la sonda consulta qué hacer.
+- En el taller, el electrolizador, la fundidora y el cargador se reparten la energía por prioridad, y pueden arrancar y parar solos.
+- Los recursos pagan mejoras de la nave y sondas nuevas. Vender todavía no existe.
 
 ## Cómo funciona la escala
 
@@ -60,6 +74,10 @@ metal se construyen más máquinas. Si falta energía o insumos bajan el ritmo, 
 | `src/rules.js`, `src/flight.js`, `src/orbit.js` | Dónde se puede bajar, física del vuelo y órbitas |
 | `src/craft.js`, `src/manage.js` | Motor, combustible, oxígeno y bodega; pantalla de gestión y tutorial |
 | `src/outpost.js`, `src/outpostView.js` | Puesto automático de Marte: producción y modelos |
+| `src/insertion.js` | Ponerse en órbita a mano |
+| `src/resources.js` | Recursos de cada mundo y lugares de extracción |
+| `src/fleet.js`, `src/droneView.js` | Sondas: tiempos, viajes, consultas y modelo |
+| `src/works.js`, `src/industryView.js` | Taller y mejoras; pantallas de taller y sondas |
 | `src/surface.js`, `src/gravity.js` | Aterrizar, despegar, posarse y girar con el mundo |
 | `src/relief.js`, `src/terrain.js`, `src/terrain.worker.js` | Alturas, malla y aspecto del suelo |
 | `src/geography.js`, `src/worlds.js` | Continentes, erosión, cráteres y carácter de cada mundo |
@@ -92,7 +110,7 @@ mismos para cada estrella); en todos los mundos, el detalle del suelo más fino 
 detallada de la Vía Láctea (modelo con barra y brazos según Reid et al. 2019); forma y colores
 de las nebulosas; estrellas de los cúmulos a más de 700 años luz.
 
-**Provisorio:** el motor, los consumos y los caudales de las máquinas. La computadora de vuelo compensa la gravedad y no gasta combustible en hacerlo.
+**Provisorio:** el motor, los consumos, los caudales de las máquinas, los costos y la riqueza de los recursos (tres niveles, según la composición conocida). La computadora de vuelo compensa la gravedad y no gasta combustible en hacerlo.
 
 **Límites conocidos:** 10.225 estrellas de HYG no tienen distancia confiable y se omiten. Las órbitas no incluyen
 perturbaciones: la Luna se desvía unos 6° al cabo de un año. Las estrellas simuladas del resto de la galaxia aún no se pueden visitar.

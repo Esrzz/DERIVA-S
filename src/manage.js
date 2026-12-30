@@ -2,6 +2,8 @@
 import { ENGINE, PARTS } from './craft.js';
 import { fmt, speed } from './format.js';
 import { MACHINES, RES } from './outpost.js';
+import { worksPanel, fleetPanel } from './industryView.js';
+import { GOODS } from './resources.js';
 
 const $ = (id) => document.getElementById(id);
 const BUILD = 2.2, LOAD = 3.5, DRILL = 6; // segundos: montar una pieza, cargar un tanque, extraer una tonelada
@@ -14,7 +16,7 @@ const STEPS = [
 export class Manage {
   /** on: { launch, rescue, drill, convert, refill, say } */
   constructor(ship, on) {
-    this.ship = ship; this.on = on; this.open = false; this.tab = 'nave'; this.job = null; this.yaw = 0.7; this.pitch = -0.25; this.t = 0; this.key = ''; this.asking = false;
+    this.ship = ship; this.on = on; this.open = false; this.tab = 'nave'; this.job = null; this.yaw = 0.7; this.pitch = -0.25; this.t = 0; this.key = ''; this.asking = false; this.trip = { drone: 1, site: 0, res: 'hielo', part: 0.5 };
     // un clic no se pierde aunque el panel se redibuje
     $('manage').onpointerdown = () => { this.held = true; }; addEventListener('pointerup', () => setTimeout(() => { this.held = false; this.key = ''; }, 0));
     $('manage').onkeydown = (e) => { if (e.code === 'Space') this.held = true; }; addEventListener('keyup', () => { if (this.held) setTimeout(() => { this.held = false; this.key = ''; }, 0); });
@@ -30,7 +32,9 @@ export class Manage {
       else if (what === 'load') on.load(b.dataset.res);
       else if (what === 'auto') { this.post.auto = !this.post.auto; }
       else if (what === 'drill') this.job = { kind: 'drill', t: 0, time: DRILL };
-      else on[what]?.();
+      else if (what === 'pick') this.trip[b.dataset.k] = b.dataset.k === 'res' ? b.dataset.v : +b.dataset.v;
+      else if (what === 'order') on.order(this.trip);
+      else on[what]?.(b.dataset);
       this.draw(true); if (what === 'ask') $('manage').scrollTop = 1e5;
     };
     for (const p of [...PARTS, 'bodega']) $('tags').insertAdjacentHTML('beforeend', `<span data-part="${p}">${{ motor: 'Motor', tanque: 'Combustible', oxigeno: 'Oxígeno', bodega: 'Bodega' }[p]}</span>`);
@@ -66,15 +70,15 @@ export class Manage {
     const card = (part, title, on, body) => `<section class="card${on ? '' : ' off'}" data-part="${part}"><h3>${title}</h3>${on ? body : '<p>Sin instalar</p>'}</section>`;
     const rows = (...r) => `<dl>${r.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
     const cargo = Object.entries(c.cargo).filter(([, t]) => t > 0.001);
-    const tabs = `<div class="tabs"><button data-do="tab" data-tab="nave" class="${this.tab === 'nave' ? 'on' : ''}">Nave</button><button data-do="tab" data-tab="cabina" class="${this.tab === 'cabina' ? 'on' : ''}">Cabina</button>${this.place.base ? `<button data-do="tab" data-tab="base" class="${this.tab === 'base' ? 'on' : ''}">Puesto en Marte</button>` : ''}</div>`;
-    const base = this.tab === 'base' && this.place.base, html = base ? tabs + this.base(bar) : `${tabs}
+    const tabs = `<div class="tabs"><button data-do="tab" data-tab="nave" class="${this.tab === 'nave' ? 'on' : ''}">Nave</button><button data-do="tab" data-tab="cabina" class="${this.tab === 'cabina' ? 'on' : ''}">Cabina</button>${this.place.ship ? ['taller', 'sondas'].map((t) => `<button data-do="tab" data-tab="${t}" class="${this.tab === t ? 'on' : ''}">${t[0].toUpperCase()}${t.slice(1)}</button>`).join('') : ''}${this.place.base ? `<button data-do="tab" data-tab="base" class="${this.tab === 'base' ? 'on' : ''}">Marte</button>` : ''}</div>`;
+    const base = this.tab === 'base' && this.place.base, extra = this.place.ship && { taller: () => worksPanel(c, this.world), sondas: () => fleetPanel(c, this.world, this.trip) }[this.tab], html = extra ? tabs + extra() : base ? tabs + this.base(bar) : `${tabs}
       ${tutorial ? `<section class="steps"><h2>${step < 3 ? 'Armá tu nave' : 'Nave lista'}</h2><ol>${STEPS.map((x, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}"><strong>${x.title}</strong>${i === step ? `<p>${x.text}</p>${J ? bar(k) : `<button class="on" data-do="step" data-part="${x.part}">${x.act}</button>`}` : ''}</li>`).join('')}
-        <li class="${step === 3 ? 'now' : ''}"><strong>Subí a la cabina</strong>${step === 3 ? '<p>Todo revisado. Primero vas a quedar en órbita de la Luna; desde ahí, <kbd>G</kbd> te lleva a Marte.</p><button class="on" data-do="launch">Subir y despegar</button>' : ''}</li></ol>
-        ${step < 3 && !J ? '<button class="quiet" data-do="skip">Dejar todo armado y saltar el tutorial</button>' : ''}</section>` : ''}
+        <li class="${step === 3 ? 'now' : ''}"><strong>Subí a la cabina</strong>${step === 3 ? '<p>Todo revisado. El despegue te deja en órbita de la Luna. Desde ahí volás a mano hasta Marte: el piloto automático se gana con tu primera órbita.</p><button class="on" data-do="launch">Subir y despegar</button>' : ''}</li></ol>
+        ${step < 3 && !J ? '<button class="quiet" data-do="skip">Dejar todo armado</button>' : ''}</section>` : ''}
       ${tutorial && step === 0 && !J ? '' : `${card('motor', 'Motor', c.fit.motor, `<p>${ENGINE.name}, provisorio</p>${rows(['Potencia', `${Math.round(s.power * 100)} %`], ['Aceleración máxima', `${fmt(c.spec.g, 2)} g`], ['Empuje', `${fmt(c.thrust, 0)} kN`], ['Velocidad tope', speed(ENGINE.cap)])}`)}
       ${card('tanque', 'Almacenamiento', c.fit.tanque, `<div class="line"><span>Combustible</span><b>${fmt(c.fuel, 1)} de ${sp.fuel} t</b></div>${bar(c.fuel / sp.fuel, c.fuel < sp.fuel * 0.2)}
         <p>Alcanza para cambiar tu velocidad en ${speed(c.dv)}, contando acelerar y frenar.</p>
-        <div class="line"><span>Bodega</span><b>${fmt(c.load, 1)} de ${sp.hold} t</b></div>${bar(c.load / sp.hold)}<p>${cargo.length ? cargo.map(([n, t]) => `${n[0].toUpperCase()}${n.slice(1)}: ${fmt(t, 2)} t`).join(' · ') : 'Vacía'}</p>
+        <div class="line"><span>Bodega</span><b>${fmt(c.load, 1)} de ${sp.hold} t</b></div>${bar(c.load / sp.hold)}<p>${cargo.length ? cargo.map(([n, t]) => `${GOODS[n]?.name || n}: ${t < 1 ? `${fmt(t * 1000, 0)} kg` : `${fmt(t, 2)} t`}`).join(' · ') : 'Vacía'}</p>
         ${rows(['Masa total', `${fmt(c.mass, 1)} t`])}`)}
       ${card('oxigeno', 'Oxígeno', c.fit.oxigeno, `<div class="line"><span>Tanque</span><b>${fmt(c.o2, 1)} de ${sp.o2} kg</b></div>${bar(c.o2 / sp.o2, c.o2 < sp.o2 * 0.2)}<p>Para ${fmt(c.days, 1)} días · ${c.crew} tripulante</p>`)}`}
       ${tutorial ? '' : `<section class="acts">${J ? `<p>${J.kind === 'drill' ? 'Extrayendo hielo…' : 'Cargando tanques…'}</p>${bar(k)}` : `
@@ -87,12 +91,12 @@ export class Manage {
   }
   /** Al final y con confirmación: qué perdés y cuánto tarda */
   rescue(cargo) {
-    const lost = cargo.length ? `Perdés la carga: ${cargo.map(([n, t]) => `${fmt(t, 2)} t de ${n}`).join(' y ')}.` : 'No llevás carga, así que no perdés nada más que tiempo.';
+    const lost = cargo.length ? `Perdés la carga: ${cargo.map(([n, t]) => `${fmt(t * 1000, 0)} kg de ${(GOODS[n]?.name || n).toLowerCase()}`).join(' y ')}.` : 'No llevás carga, así que no perdés nada más que tiempo.';
     return `<section class="help">${this.asking ? `<h3>¿Pedir rescate?</h3><p>Te remolcan hasta la Luna y pasan 3 días. ${lost} Los tanques vuelven llenos${this.post.built ? ' y tu puesto en Marte sigue trabajando' : ''}.</p><div class="acts"><button data-do="keep" class="on">Seguir acá</button><button data-do="rescue" class="danger">Pedir rescate</button></div>` : '<button data-do="ask" class="quiet">Pedir rescate…</button>'}</section>`;
   }
   /** Cambia el contenido sin que el teclado pierda el lugar */
   redraw(html) {
-    const el = $('manage'), a = document.activeElement, inside = el.contains(a), id = (b) => ['do', 'part', 'tab', 'res', 'id'].map((k) => b.dataset[k] || '').join('|'), was = inside && a !== el ? id(a) : '', armed = inside && this.keys;
+    const el = $('manage'), a = document.activeElement, inside = el.contains(a), id = (b) => ['do', 'part', 'tab', 'res', 'id', 'k', 'v'].map((k) => b.dataset[k] || '').join('|'), was = inside && a !== el ? id(a) : '', armed = inside && this.keys;
     el.innerHTML = html; if (!inside) { this.keys = false; return; }
     const all = [...el.querySelectorAll('[data-do]:not(:disabled)')], next = (was && all.find((b) => id(b) === was)) || ((was || armed) && all.find((b) => b.matches('.on:not([data-do="tab"])')));
     this.keys = !!was || !!armed; (next || el).focus({ preventScroll: true });

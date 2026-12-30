@@ -1,0 +1,111 @@
+// Sondas: naves chicas que bajan solas a juntar recursos y vuelven. Los tiempos salen de la física de cada mundo.
+import { gmOf, surfaceGravity } from './gravity.js';
+import { orbitRadius } from './rules.js';
+import { isSolid } from './solid.js';
+import { GOODS, sitesOf, yieldOf } from './resources.js';
+
+/** Toneladas de carga · kg/h de extracción · kWh de batería · cost: toneladas · hold: bodega mínima de la nave madre */
+export const DRONES = {
+  chingolo: { name: 'Chingolo', cap: 0.5, rate: 100, battery: 60, cost: { metal: 0.2, silicio: 0.03 }, text: 'Baja a lunas y a mundos fríos de poca gravedad' },
+  benteveo: { name: 'Benteveo', cap: 3, rate: 400, battery: 240, air: true, heat: true, cost: { metal: 0.8, titanio: 0.2, silicio: 0.15, nitrogeno: 0.05 }, text: 'Aguanta calor y gravedad, y junta gas de las atmósferas' },
+  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, cost: { metal: 4, titanio: 1, silicio: 0.6, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. No entra en una Colibrí' },
+};
+export const HANGAR = { colibri: 2, hornero: 4, condor: 8 };
+/** Minutos reales de entrada: Marte, los «siete minutos de terror»; Titán, lo que tardó la Huygens; Venus, las Venera */
+const ENTRY = { mars: 7, titan: 147, venus: 60, earth: 7 };
+export const PHASES = { caida: 'Bajando de la órbita', entrada: 'Entrada y descenso', trabajo: 'Extrayendo', subida: 'Subiendo', cita: 'Encuentro con tu nave', espera: 'Te espera en órbita' };
+const ORDER = ['caida', 'entrada', 'trabajo', 'subida', 'cita'];
+const HOLD = 1; // horas que espera tu respuesta
+
+/** Por qué ese modelo no puede ir. '' si puede */
+export function blocked(model, b) {
+  const m = DRONES[model], giant = !isSolid(b), g = surfaceGravity(b);
+  if (b.kind !== 'body') return 'No hay nada para juntar';
+  if (giant) return m.giant ? '' : 'Hace falta una sonda para planetas gigantes';
+  if (!m.heat && (b.id === 'venus' || b.temp > 420 || b.id === 'mercury')) return 'El calor la destruiría: hace falta una Benteveo';
+  if (!m.heat && g > 5) return 'Demasiada gravedad: hace falta una Benteveo';
+  return '';
+}
+export const goodsAt = (model, site) => Object.keys({ ...site.ground, ...(DRONES[model].air ? site.air : {}) }).filter((r) => GOODS[r]);
+
+/** Horas de cada etapa para juntar `t` toneladas */
+export function schedule(b, model, site, res, t, up = {}) {
+  const gm = gmOf(b), R = b.radius, r = orbitRadius(b), half = (a) => Math.PI * Math.sqrt(a ** 3 / gm) / 3600, v = Math.sqrt(gm / R), giant = !isSolid(b);
+  return {
+    caida: half((r + R) / 2), entrada: giant ? 0.25 : ENTRY[b.id] ? ENTRY[b.id] / 60 : Math.max(0.05, v / 0.003 / 3600),
+    trabajo: t * 1000 / (DRONES[model].rate * Math.max(1e-6, yieldOf(site, res)) * (up.taladro ? 1.6 : 1)),
+    subida: Math.max(0.03, v / 0.008 / 3600), cita: half((r + R) / 2) + 0.5,
+  };
+}
+export const total = (s) => ORDER.reduce((a, p) => a + s[p], 0);
+
+/** Altura (km), velocidad (km/s) y qué está pasando durante la entrada. x: 0 a 1 */
+export function telemetry(b, x) {
+  const v0 = Math.sqrt(gmOf(b) / b.radius);
+  const T = ENTRY[b.id] ? [[0, 125, 1, 'Toca la atmósfera'], [0.12, 70, 0.96, 'Escudo a 1.300 °C, sin señal'], [0.3, 32, 0.62, 'Frena el aire, no el motor'], [0.57, 11, 0.12, 'Se abre el paracaídas'], [0.72, 7, 0.045, 'Suelta el escudo y busca dónde bajar'], [0.88, 2.1, 0.022, 'Motores encendidos'], [0.97, 0.05, 0.002, 'Patas afuera'], [1, 0, 0, 'Suelo']]
+    : [[0, 15, 1, 'Enciende el motor para frenar'], [0.5, 9, 0.55, 'Sigue frenando: acá no hay aire que ayude'], [0.8, 2.5, 0.12, 'Busca un lugar llano'], [0.95, 0.15, 0.01, 'Últimos metros'], [1, 0, 0, 'Suelo']];
+  let i = 0; while (i < T.length - 2 && x >= T[i + 1][0]) i++;
+  const [a, h0, s0, text] = T[i], [c, h1, s1] = T[i + 1], f = Math.min(1, Math.max(0, (x - a) / (c - a)));
+  return { alt: h0 + (h1 - h0) * f, speed: v0 * (s0 + (s1 - s0) * f), text };
+}
+
+// Decisiones: aparecen a mitad del trabajo. Si no contestás, la sonda elige lo prudente
+export const CALLS = {
+  veta: { title: 'Encontró algo mejor', text: (d) => `El taladro tocó ${GOODS[d.res].name.toLowerCase()} mucho más puro. ¿Se queda una hora más?`, yes: 'Que siga una hora', no: 'Que vuelva como estaba previsto' },
+  polvo: { title: 'Se levanta polvo', text: () => 'Una tormenta de polvo llega en minutos. Puede esperar 2 horas cerrada o volver ya con lo que tiene.', yes: 'Esperar 2 horas', no: 'Volver ya' },
+  broca: { title: 'La broca se calienta', text: () => 'Dio con roca dura. A media marcha tarda más; si insiste, puede romperse y volver con la mitad.', yes: 'Insistir', no: 'Bajar el ritmo' },
+};
+
+export class Fleet {
+  constructor(o) { this.list = []; this.log = []; this.seq = 0; this.count = 0; this.events = []; if (o) { Object.assign(this, { list: o.list || [], log: o.log || [], seq: o.seq || 0, count: o.count || 0 }); } else this.add('chingolo'); }
+  save() { const { list, log, seq, count } = this; return { list, log, seq, count }; }
+  add(model) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null }); }
+  get(id) { return this.list.find((d) => d.id === +id); }
+  get out() { return this.list.filter((d) => d.phase !== 'nave'); }
+  get call() { return this.list.find((d) => d.call) || null; }
+  /** kWh que faltan para cargar las sondas acopladas */
+  need() { return this.list.reduce((a, d) => a + (d.phase === 'nave' ? (1 - d.charge) * DRONES[d.model].battery : 0), 0); }
+  charge(kwh) { for (const d of this.list) if (d.phase === 'nave' && d.charge < 1) { const B = DRONES[d.model].battery, n = Math.min(kwh, (1 - d.charge) * B); d.charge = Math.min(1, d.charge + n / B); if (d.charge > 0.9999) d.charge = 1; kwh -= n; } }
+  /** order: {site (índice), res, part (0 a 1)} */
+  launch(d, b, order, up = {}) {
+    const site = sitesOf(b)[order.site]; if (!d || d.phase !== 'nave' || d.charge < 1 || d.cargo || !site || blocked(d.model, b) || !goodsAt(d.model, site).includes(order.res)) return false;
+    const t = DRONES[d.model].cap * order.part;
+    d.plan = schedule(b, d.model, site, order.res, t, up);
+    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, res: order.res, want: t, got: 0, spent: 0, call: null, asked: false, air: !!ENTRY[b.id], n: ++this.count });
+    this.events.push(['sale', d]); return true;
+  }
+  answer(yes) {
+    const d = this.call; if (!d) return; const c = d.call; d.call = null; d.wait = 0; const rate = d.want / d.plan.trabajo, cap = DRONES[d.model].cap;
+    if (c === 'veta' && yes) { d.want = Math.min(cap, d.want + rate * 1.6); d.plan.trabajo += 1; }
+    if (c === 'polvo') { if (yes) d.pause = 2; else { d.plan.trabajo = Math.max(d.t, 1e-6); d.want = d.got; } }
+    if (c === 'broca') { if (!yes) { const left = d.plan.trabajo - d.t; d.plan.trabajo += left; } else if (d.n % 2) { d.want = Math.max(d.got, d.want / 2); d.broke = true; } }
+    d.choice = [c, !!yes];
+  }
+  /** Avanza h horas. near: id del mundo donde está la nave en órbita (o '') */
+  run(h, near, craft, up = {}, bodyOf = null) {
+    for (const d of this.list) { let left = h; for (let i = 0; i < 40 && left > 1e-9; i++) { const was = left; left = this.step(d, left, near, craft); if (left === was) break; } }
+    for (const d of this.list) if (d.repeat && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.spec.hold - craft.load > DRONES[d.model].cap * d.order.part) this.launch(d, bodyOf(near), d.order, up);
+  }
+  step(d, h, near, craft) {
+    if (d.phase === 'nave') { this.unload(d, craft); return 0; }
+    if (d.phase === 'espera') { if (near !== d.body) return 0; this.dock(d, craft); return 0; }
+    if (d.call) { const n = Math.min(h, HOLD - d.wait); d.wait += n; d.spent += n; if (d.wait >= HOLD - 1e-9) this.answer(d.call === 'polvo'); return h - n; }
+    if (d.pause > 0) { const n = Math.min(h, d.pause); d.pause -= n; d.spent += n; return h - n; }
+    let end = d.plan[d.phase]; const ask = d.phase === 'trabajo' && !d.asked ? end * 0.5 : end, n = Math.min(h, Math.max(0, Math.min(end, ask) - d.t));
+    d.t += n; d.spent += n;
+    if (d.phase === 'trabajo') d.got = Math.min(d.want, d.want * Math.min(1, d.t / end));
+    if (d.phase === 'trabajo' && !d.asked && d.t >= ask - 1e-9) { d.asked = true; const c = this.pick(d); if (c) { d.call = c; d.wait = 0; this.events.push(['consulta', d]); } return h - n; }
+    if (d.t >= end - 1e-9) { const next = ORDER[ORDER.indexOf(d.phase) + 1]; if (d.phase === 'trabajo') d.got = d.want; d.t = 0; if (next) { d.phase = next; this.events.push([next, d]); } else if (near === d.body) this.dock(d, craft); else { d.phase = 'espera'; this.events.push(['espera', d]); } }
+    return h - n;
+  }
+  /** El primer viaje siempre trae una decisión; después, dos de cada tres. En automático no molesta */
+  pick(d) { if (d.repeat) return null; if (d.n === 1) return 'veta'; const k = (d.n * 7 + d.id) % 3; return k === 0 ? null : k === 1 ? (d.air ? 'polvo' : 'broca') : d.n % 2 ? 'veta' : 'broca'; }
+  dock(d, craft) {
+    d.phase = 'nave'; d.trips++; d.cargo = d.got; d.charge = Math.max(0, 0.7 - 0.6 * d.got / DRONES[d.model].cap);
+    this.log.unshift({ name: d.name, world: d.world, site: d.site, res: d.res, t: d.got, h: d.spent, broke: !!d.broke }); this.log.length = Math.min(this.log.length, 6); d.broke = false;
+    this.events.push(['vuelve', d]); this.unload(d, craft);
+  }
+  unload(d, craft) { if (!d.cargo) return; d.cargo -= craft.store(d.res, d.cargo); if (d.cargo < 1e-6) d.cargo = null; }
+  /** Horas que le quedan al viaje */
+  left(d) { if (d.phase === 'nave' || d.phase === 'espera') return 0; let s = d.plan[d.phase] - d.t + (d.pause || 0) + (d.call ? HOLD - d.wait : 0); for (const p of ORDER.slice(ORDER.indexOf(d.phase) + 1)) s += d.plan[p]; return s; }
+}

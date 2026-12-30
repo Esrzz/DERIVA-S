@@ -3,6 +3,7 @@
 import { AU, LY } from './upos.js';
 import { dist, fmt, days, con } from './format.js';
 import { massOf } from './gravity.js';
+import { resourcesOf, GOODS, RICH } from './resources.js';
 import { NEBULA_TYPES, NEBULA_MEANING, NEBULA_MATTER } from './nebulae.js';
 
 const EARTH_KG = 5.972e24, G = 6.674e-11, KPC = 3261.56;
@@ -76,6 +77,11 @@ const REGIONS = {
 };
 
 const times = (x) => (x >= 0.95 && x <= 1.05 ? 'igual a la Tierra' : `${fmt(x)} veces la Tierra`);
+/** Qué se puede sacar: nombre → riqueza y uso */
+function resources(t) {
+  const { ground, air, est } = resourcesOf(t), f = est ? 'g' : 'e', list = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([r, v]) => [GOODS[r].name, `${RICH[v]} · ${GOODS[r].use}`, f]);
+  return [['Recursos del suelo', list(ground)], ['Recursos del aire', list(air)]].filter(([, l]) => l.length);
+}
 const sci = (kg) => { const e = Math.floor(Math.log10(kg)); return `${fmt(kg / 10 ** e)} × 10${String(e).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d])} kg`; };
 const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
 
@@ -110,7 +116,7 @@ function solarBody(t) {
   }
   if (t.moons?.length) o('Lunas en el juego', t.moons.map((m) => m.name).join(', '));
   if (t.ring) o('Anillos', 'Sí');
-  return { type: t.isMoon ? `Luna ${con('de', t.parent.name)}` : t.label === 'Gigante' ? (['uranus', 'neptune'].includes(t.id) ? 'Planeta gigante helado' : 'Planeta gigante gaseoso') : t.label, text, src: 'Datos reales · NASA / JPL', groups: [['El mundo', phys], ['Movimiento', orbit]] };
+  return { type: t.isMoon ? `Luna ${con('de', t.parent.name)}` : t.label === 'Gigante' ? (['uranus', 'neptune'].includes(t.id) ? 'Planeta gigante helado' : 'Planeta gigante gaseoso') : t.label, text, src: 'Datos reales · NASA / JPL', groups: [['El mundo', phys], ...resources(t), ['Movimiento', orbit]] };
 }
 
 function exoplanet(t) {
@@ -129,7 +135,7 @@ function exoplanet(t) {
   o('Luz que recibe', `${fmt(flux)} veces la de la Tierra`, 'e');
   o('Forma de la órbita', t.orbit.e < 0.05 ? 'Casi circular' : t.orbit.e < 0.25 ? 'Algo ovalada' : 'Muy alargada');
   if (t.year) o('Descubierto', `${t.year}, por ${METHODS[t.method] || t.method}`);
-  return { type: `Exoplaneta · ${t.label}`, text, gen, src: gen ? 'Generado por el juego: no se conocen planetas en esta estrella' : 'Planeta real · NASA Exoplanet Archive', groups: [['El mundo', phys], ['Movimiento', orbit]] };
+  return { type: `Exoplaneta · ${t.label}`, text, gen, src: gen ? 'Generado por el juego: no se conocen planetas en esta estrella' : 'Planeta real · NASA Exoplanet Archive', groups: [['El mundo', phys], ...resources(t), ['Movimiento', orbit]] };
 }
 const METHODS = { Transit: 'tránsito (la estrella se atenúa al pasar)', 'Radial Velocity': 'velocidad radial (la estrella se bambolea)', Imaging: 'imagen directa', Microlensing: 'microlente gravitacional', Astrometry: 'astrometría', 'Transit Timing Variations': 'variaciones de tránsito', 'Eclipse Timing Variations': 'variaciones de eclipse' };
 

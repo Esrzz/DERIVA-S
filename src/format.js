@@ -23,3 +23,5 @@ export function con(prep, name) {
 export function days(d) {
   return d < 2 ? `${fmt(d * 24)} h` : d < 800 ? `${fmt(d)} días` : `${fmt(d / 365.25)} años`;
 }
+/** Horas de juego: 0.5 → '30 min', 3.98 → '3 h 59' */
+export const hours = (h) => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };

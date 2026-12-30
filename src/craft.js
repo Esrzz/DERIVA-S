@@ -12,8 +12,13 @@ export const SPECS = {
 export const PARTS = ['motor', 'tanque', 'oxigeno'];
 
 export class Craft {
-  constructor(hull = 'colibri') { this.hull = hull; this.crew = 1; this.fill(); }
-  get spec() { return SPECS[this.hull]; }
+  constructor(hull = 'colibri') { this.hull = hull; this.crew = 1; this.up = {}; this.fill(); }
+  /** Datos del casco con las mejoras puestas */
+  get spec() {
+    const u = this.up, key = this.hull + !!u.bodega + !!u.tanque + !!u.motor + !!u.casco; if (key === this.key) return this.cache;
+    const s = SPECS[this.hull]; this.key = key;
+    return (this.cache = { ...s, dry: s.dry * (u.casco ? 0.8 : 1), hold: s.hold * (u.bodega ? 1.6 : 1), o2: s.o2 * (u.tanque ? 2 : 1), g: s.g * (u.motor ? 1.3 : 1) });
+  }
   fill() { this.fit = { motor: true, tanque: true, oxigeno: true }; this.fuel = this.spec.fuel; this.o2 = this.spec.o2; this.cargo = {}; }
   strip() { this.fit = { motor: false, tanque: false, oxigeno: false }; this.fuel = this.o2 = 0; this.cargo = {}; }
   /** Cambia de casco conservando qué tan llenos están los tanques */
@@ -29,9 +34,9 @@ export class Craft {
   get days() { return this.o2 / (O2_DAY * this.crew); }
   burn(dv) { this.fuel = Math.max(0, this.fuel - this.mass * (1 - Math.exp(-dv / ENGINE.ve))); }
   breathe(sec) { this.o2 = Math.max(0, this.o2 - sec / 86400 * O2_DAY * this.crew); }
-  store(what, t) { const n = Math.min(t, this.spec.hold - this.load); this.cargo[what] = (this.cargo[what] || 0) + n; return n; }
+  store(what, t) { const n = Math.max(0, Math.min(t, this.spec.hold - this.load)); if (!n) return 0; this.cargo[what] = (this.cargo[what] || 0) + n; return n; }
   /** Electrólisis: una tonelada de agua da 889 kg de oxígeno */
   iceToO2() { const kg = Math.min(this.spec.o2 - this.o2, (this.cargo.hielo || 0) * 889); this.o2 += kg; this.cargo.hielo = (this.cargo.hielo || 0) - kg / 889; return kg; }
-  save() { return { hull: this.hull, fit: this.fit, fuel: this.fuel, o2: this.o2, cargo: this.cargo }; }
-  restore(o) { this.fill(); if (!o || !SPECS[o.hull]) return; Object.assign(this, { hull: o.hull, fit: { ...this.fit, ...o.fit }, fuel: +o.fuel || 0, o2: +o.o2 || 0, cargo: { ...o.cargo } }); }
+  save() { return { hull: this.hull, fit: this.fit, fuel: this.fuel, o2: this.o2, cargo: this.cargo, up: this.up }; }
+  restore(o) { this.up = { ...o?.up }; this.fill(); if (!o || !SPECS[o.hull]) return; Object.assign(this, { hull: o.hull, fit: { ...this.fit, ...o.fit }, fuel: +o.fuel || 0, o2: +o.o2 || 0, cargo: { ...o.cargo } }); }
 }

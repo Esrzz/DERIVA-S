@@ -9,7 +9,7 @@ export const ORBIT_WARP = 60; // en órbita, un minuto de juego es una hora
 export const orbitSpeed = (b, r) => Math.sqrt(gmOf(b) / r);
 
 export class Orbiter {
-  constructor() { this.body = null; this.n = new THREE.Vector3(0, 1, 0); this.settled = false; this.look = true; }
+  constructor() { this.body = null; this.n = new THREE.Vector3(0, 1, 0); this.settled = false; this.look = true; this.pace = ORBIT_WARP; }
   get radius() { return orbitRadius(this.body); }
   /** Entra por donde viene la nave: el plano sale de su velocidad o, si cae derecho, de hacia dónde apunta */
   start(ship, body) {
@@ -27,7 +27,7 @@ export class Orbiter {
   update(dt, ship, floor) {
     const b = this.body, R = this.radius, r = ship.rel.length(), up = _u.copy(ship.rel).divideScalar(r), tan = _t.crossVectors(this.n, up).normalize();
     const v = orbitSpeed(b, r), room = Math.max(0, r - floor), low = r < R ? smooth(0.03, 0.5, room / Math.max(R - floor, 1e-6)) : 1; // desde el suelo: primero subir
-    ship.warp += ((this.settled ? ORBIT_WARP : warpAt(rules.drive, room)) - ship.warp) * (1 - Math.exp(-dt * (this.settled ? 0.8 : 1.5)));
+    ship.warp += ((this.settled ? this.pace : warpAt(rules.drive, room)) - ship.warp) * (1 - Math.exp(-dt * (this.settled ? 0.8 : 1.5)));
     const most = Math.max(0.03, Math.min(room * 0.25, R * 0.25)) / ship.warp;
     let vr = ship.vel.dot(up), vt = ship.vel.dot(tan); const was0 = vr, was1 = vt;
     vr += (clamp((R - r) * 0.5 / ship.warp, -most, most) - vr) * (1 - Math.exp(-dt * 3));

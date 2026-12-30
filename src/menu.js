@@ -14,6 +14,7 @@ export class Menu {
     $('mSet').onclick = () => this.go('settings');
     $('mHelp').onclick = () => on.help();
     document.querySelectorAll('[data-menu-back]').forEach((b) => { b.onclick = () => this.back(); });
+    $('hExplore').onchange = () => { $('hIntroRow').hidden = !$('hExplore').checked; };
     $('hPrev').onclick = () => this.step(-1);
     $('hNext').onclick = () => this.step(1);
     $('hGo').onclick = () => { const id = HULLS[this.hull].id; if (this.picking === 'new') on.launch(id, $('hIntro').checked, $('hExplore').checked); else { on.hull(id, true); this.go('main'); } };
@@ -48,7 +49,7 @@ export class Menu {
     if (page === 'settings') { $('mSetSlot').append($('settings')); $('settings').hidden = false; }
     if (page === 'ships') {
       $('hTitle').textContent = this.picking === 'new' ? 'Elegí tu nave' : 'Cambiar de nave';
-      $('hIntroRow').hidden = $('hExploreRow').hidden = this.picking !== 'new';
+      $('hExploreRow').hidden = this.picking !== 'new'; $('hIntroRow').hidden = this.picking !== 'new' || !$('hExplore').checked; // en la historia, el despegue siempre se ve la primera vez
       $('hWarn').hidden = !(this.picking === 'new' && this.hasGame);
       $('hGo').textContent = this.picking === 'new' ? 'Despegar' : 'Usar esta nave';
       this.step(0);
