@@ -4,7 +4,7 @@ import { Relief, FACES, faceDir, chunkIndex, SOILS } from './relief.js';
 import { NOISE, AIR, SURFACE, surfaceUniforms, setGeo } from './bodies.js';
 import { REAL, geoOf, reliefSpec } from './worlds.js';
 import { isSolid } from './solid.js';
-import { SITES } from './sites.js';
+import { SITES, MOON_SITES } from './sites.js';
 import { clamp, smooth, rng } from './util.js';
 
 const DETAIL = [[0.0061, 0.4], [0.053, 1.7], [0.61, 0.9], [7.3, 2.6]].map(([L, a]) => ({ L, c: Math.cos(a), s: Math.sin(a) }));
@@ -188,7 +188,7 @@ export class Terrain {
     return new Promise((ok, no) => { this.jobs.set(id, { ok, no }); w.postMessage({ ...msg, id }, move || []); }).finally(() => { w.busy -= 9; });
   }
   async prepare(b) {
-    const spec = { ...reliefSpec(b), flats: b.id === 'earth' ? SITES : [] };
+    const spec = { ...reliefSpec(b), flats: b.id === 'earth' ? SITES : b.id === 'moon' ? MOON_SITES : [] };
     const got = await this.ask1({ type: 'prepare', url: REAL[b.id] ? new URL(`relief/${b.id}.bin`, document.baseURI).href : null, geo: geoOf(b), spec });
     const all = { ...spec, dem: got.dem, rug: got.rug, dry: got.dry, heights: got.heights }, r = new Relief(all);
     r.spec = all; if (got.paint) this.paint(b, got.paint);

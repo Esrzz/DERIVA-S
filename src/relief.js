@@ -131,7 +131,7 @@ export class Relief {
     this.buildRugged(rug);
     this.levels = Math.max(0, Math.ceil(Math.log2(radius * Math.PI / 2 / SEG / FINEST)));
     this.flats = [];
-    this.flats = flats.map((f, i) => { const c = heights ? heights[i] : Math.max(this.height(...f.dir, 0.05), 0.012); return { ...f, h: c, cos: Math.cos(f.r * 6 / radius) }; });
+    this.flats = flats.map((f, i) => { const c = heights ? heights[i] : Math.max(this.height(...f.dir, 0.05), sea ? 0.012 : -Infinity); return { ...f, h: c, cos: Math.cos(f.r * 6 / radius) }; });
   }
   /** Desnivel local del mapa: donde el terreno real es quebrado, el detalle también lo es */
   buildRugged(done) {

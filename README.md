@@ -18,6 +18,24 @@ npm run data     # regenera public/data desde los catálogos (agregar -- --refre
 
 Los controles están dentro del juego, en el botón **?**.
 
+## La partida
+
+- **Historia**: armás la nave en la Luna (motor, tanques, oxígeno), despegás, viajás a Marte y montás un puesto automático.
+  Solo se aterriza en la Luna y en Marte. En los demás mundos el piloto automático deja la nave en órbita y hay un límite que no se cruza.
+- **Exploración libre**: sin consumos, con un motor irreal que cruza la galaxia y aterrizaje en cualquier mundo con suelo.
+
+### Vuelo (`src/flight.js`, `src/craft.js`, `src/orbit.js`)
+
+Motor provisorio de fusión por pulsos inspirado en el estudio Daedalus: escape a 10.000 km/s, hasta 1 g y 5.000 km/s de tope. El
+combustible sigue la ecuación de Tsiolkovski. No hay marcha atrás: para frenar, la nave se da vuelta y gasta lo mismo que acelerando.
+Las velocidades son reales; lo que se acelera es el reloj (en viaje, 1 minuto = 10 horas; en órbita, 1 hora). De la Luna a Marte son
+2 a 3 días, unos 7 minutos de juego. La estrella más cercana queda a unos 250 años.
+
+### Automatización (`src/outpost.js`)
+
+En Marte: el extractor saca hielo, la excavadora regolito, la fundidora lo convierte en metal y el electrolizador hace oxígeno. Con el
+metal se construyen más máquinas. Si falta energía o insumos bajan el ritmo, y si el depósito se llena, paran. Trabajan igual cuando estás lejos.
+
 ## Cómo funciona la escala
 
 - **Posiciones** (`src/upos.js`): celda entera + resto en km. Precisión menor a un metro en toda la galaxia.
@@ -38,14 +56,18 @@ Los controles están dentro del juego, en el botón **?**.
 | `tools/build_relief.py` | Descarga y conversión de mapas de altura |
 | `src/main.js` | Bucle, modos, selección, entrada |
 | `src/menu.js`, `src/prefs.js` | Menú, preferencias y partida guardada (en el navegador) |
-| `src/intro.js` | Despegue cinematográfico desde la Tierra |
+| `src/intro.js` | Despegue cinematográfico desde la Luna |
+| `src/rules.js`, `src/flight.js`, `src/orbit.js` | Dónde se puede bajar, física del vuelo y órbitas |
+| `src/craft.js`, `src/manage.js` | Motor, combustible, oxígeno y bodega; pantalla de gestión y tutorial |
+| `src/outpost.js`, `src/outpostView.js` | Puesto automático de Marte: producción y modelos |
 | `src/surface.js`, `src/gravity.js` | Aterrizar, despegar, posarse y girar con el mundo |
 | `src/relief.js`, `src/terrain.js`, `src/terrain.worker.js` | Alturas, malla y aspecto del suelo |
 | `src/geography.js`, `src/worlds.js` | Continentes, erosión, cráteres y carácter de cada mundo |
-| `src/sites.js`, `src/base.js` | Los 12 puertos espaciales y su base |
+| `src/sites.js`, `src/base.js` | Las 12 bases lunares de salida |
 | `src/ship.js`, `src/hulls.js`, `src/cockpit.js` | Vuelo, modelos de las naves (17, 37 y 109 m) y cabina |
-| `src/autopilot.js` | Viaje automático, con desvío de obstáculos |
-| `src/freecam.js` | Cámara de observación |
+| `src/pilot.js`, `tools/modelos/` | Astronauta y visor de modelos |
+| `src/autopilot.js` | Viaje automático y estimación de tiempo y combustible, con desvío de obstáculos |
+| `src/freecam.js` | Cámara del mapa |
 | `src/systems.js`, `src/bodies.js` | Sistemas planetarios y sus materiales |
 | `src/stars.js`, `src/galaxy.js` | Estrellas, asteroides, Vía Láctea, Grupo Local |
 | `src/deepsky.js`, `src/nebulae.js` | Nebulosas y cúmulos |
@@ -69,6 +91,8 @@ Relieve medido: Tierra, Luna, Marte, Venus, Mercurio, Plutón y Caronte, con cel
 mismos para cada estrella); en todos los mundos, el detalle del suelo más fino que el mapa y las piedras; edificios de las bases; aspecto de Venus, Saturno, Urano, Neptuno y Titán; distribución
 detallada de la Vía Láctea (modelo con barra y brazos según Reid et al. 2019); forma y colores
 de las nebulosas; estrellas de los cúmulos a más de 700 años luz.
+
+**Provisorio:** el motor, los consumos y los caudales de las máquinas. La computadora de vuelo compensa la gravedad y no gasta combustible en hacerlo.
 
 **Límites conocidos:** 10.225 estrellas de HYG no tienen distancia confiable y se omiten. Las órbitas no incluyen
 perturbaciones: la Luna se desvía unos 6° al cabo de un año. Las estrellas simuladas del resto de la galaxia aún no se pueden visitar.

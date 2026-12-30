@@ -10,7 +10,7 @@ export function dist(km) {
 }
 export function speed(kms) {
   const c = kms / 299792.458;
-  if (c < 0.01) return `${fmt(kms)} km/s`;
+  if (c < 0.05) return `${fmt(kms)} km/s`;
   if (c < 1e5) return `${fmt(c)} c`;
   return `${fmt(kms / LY)} años luz/s`;
 }

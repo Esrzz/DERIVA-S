@@ -4,7 +4,7 @@ import { HULLS } from './hulls.js';
 const $ = (id) => document.getElementById(id);
 
 export class Menu {
-  /** on: { play, observe, launch(hull, intro), hull(id), help } */
+  /** on: { play, observe, launch(hull, intro, explore), hull(id), help } */
   constructor(on) {
     this.on = on; this.page = 'main'; this.hull = 0; this.picking = 'new';
     $('mPlay').onclick = () => on.play();
@@ -16,7 +16,7 @@ export class Menu {
     document.querySelectorAll('[data-menu-back]').forEach((b) => { b.onclick = () => this.back(); });
     $('hPrev').onclick = () => this.step(-1);
     $('hNext').onclick = () => this.step(1);
-    $('hGo').onclick = () => { const id = HULLS[this.hull].id; if (this.picking === 'new') on.launch(id, $('hIntro').checked); else { on.hull(id, true); this.go('main'); } };
+    $('hGo').onclick = () => { const id = HULLS[this.hull].id; if (this.picking === 'new') on.launch(id, $('hIntro').checked, $('hExplore').checked); else { on.hull(id, true); this.go('main'); } };
     addEventListener('keydown', (e) => {
       if (!this.isOpen || e.defaultPrevented || $('help').open || e.target.matches?.('select, input')) return;
       if (e.key === 'Escape' && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); if (this.page !== 'main') this.back(); else if (this.canResume) on.play(); }
@@ -28,13 +28,13 @@ export class Menu {
     });
   }
   get isOpen() { return !$('menu').hidden; }
-  open({ hasGame, inGame, hull, introSeen }) {
+  open({ hasGame, inGame, hull, introSeen, explore }) {
     this.canResume = inGame; this.current = hull; this.hasGame = hasGame;
     this.hull = Math.max(0, HULLS.findIndex((h) => h.id === hull));
     $('menu').hidden = false;
     $('mPlay').hidden = !hasGame;
     $('mHull').hidden = !hasGame;
-    $('hIntro').checked = !introSeen;
+    $('hIntro').checked = !introSeen; $('hExplore').checked = !!explore && hasGame;
     this.go('main');
   }
   close() { this.stash(); $('menu').hidden = true; }
@@ -48,7 +48,7 @@ export class Menu {
     if (page === 'settings') { $('mSetSlot').append($('settings')); $('settings').hidden = false; }
     if (page === 'ships') {
       $('hTitle').textContent = this.picking === 'new' ? 'Elegí tu nave' : 'Cambiar de nave';
-      $('hIntroRow').hidden = this.picking !== 'new';
+      $('hIntroRow').hidden = $('hExploreRow').hidden = this.picking !== 'new';
       $('hWarn').hidden = !(this.picking === 'new' && this.hasGame);
       $('hGo').textContent = this.picking === 'new' ? 'Despegar' : 'Usar esta nave';
       this.step(0);

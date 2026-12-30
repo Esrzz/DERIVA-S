@@ -14,13 +14,19 @@ import { clamp, smooth, galToLy, starPhysics } from './util.js';
 import { dist, speed, con, fmt } from './format.js';
 import { Menu } from './menu.js';
 import { Cockpit } from './cockpit.js';
-import { Autopilot, stopDistance } from './autopilot.js';
+import { tripPlan, Autopilot, stopDistance } from './autopilot.js';
+import { turnTo, warpAt } from './flight.js';
+import { Manage } from './manage.js';
+import { Outpost } from './outpost.js';
+import { OutpostView } from './outpostView.js';
 import * as intro from './intro.js';
 import { prefs, savePrefs, loadGame, saveGame } from './prefs.js';
 import { Terrain } from './terrain.js';
 import { isSolid } from './solid.js';
 import { Surface } from './surface.js';
-import { SITES, bestSite } from './sites.js';
+import { SITES, MOON_SITES, bestSite } from './sites.js';
+import { rules, canLand, orbitRadius, limitRadius, captureRadius } from './rules.js';
+import { Orbiter } from './orbit.js';
 import { buildBase } from './base.js';
 import { toSlider, fromSlider, stepRate, rateName } from './timescale.js';
 
@@ -42,7 +48,8 @@ async function start() {
   const small = makeSmallBodies(cat.small);
   scene.add(small);
   const saved = loadGame();
-  const ship = new Ship(saved?.hull || 'colibri'), free = new FreeCam(), cockpit = new Cockpit(), auto = new Autopilot();
+  const ship = new Ship(saved?.hull || 'colibri'), free = new FreeCam(), cockpit = new Cockpit(), auto = new Autopilot(), orbit = new Orbiter();
+  rules.explore = saved ? saved.explore ?? saved.ref?.[0] !== 0 : false; // las partidas viejas que quedaron fuera del Sistema Solar siguen libres
   ship.view = prefs.view; ship.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   scene.add(ship.mesh, ship.sun, ship.fill);
   const terrain = new Terrain(renderer, scene), surface = new Surface(ship, terrain), base = buildBase();
@@ -83,6 +90,7 @@ async function start() {
   // -------------------------------------------------------------- estado
   let jd = Date.now() / 86400000 + 2440587.5;
   let rate = 1, paused = false, mode = 'menu', selected = null, aligning = false;
+  let tutorial = false, done = {}, post = new Outpost(); // historia: armado inicial, misiones cumplidas y puesto en Marte
   const show = prefs.show;
   const keys = {}, cam = new UPos(), camLy = new THREE.Vector3();
 
@@ -128,18 +136,28 @@ async function start() {
     const t = selected;
     if (!t) return renderInfo(null, cat);
     const acts = [];
-    if (mode !== 'free') acts.push([auto.target === t ? 'Cancelar viaje (G)' : 'Viajar (G)', engage, 1], ...(isSolid(t) && t === ship.ref ? [[surface.landed ? 'Despegar (X)' : surface.lander ? 'Cancelar descenso (X)' : 'Aterrizar (X)', landing]] : []), ['Observar', () => goTo(t)], ['Ficha (I)', toggleCard]);
+    if (mode !== 'free') acts.push(...(t === ship.ref && (orbit.body || surface.landed) ? [] : [[auto.target === t ? 'Cancelar viaje (G)' : 'Viajar (G)', engage, 1]]), ...(canLand(t) && t === ship.ref ? [[surface.landed ? 'Despegar (X)' : surface.lander ? 'Cancelar descenso (X)' : 'Aterrizar (X)', landing]] : []), ['Ver en el mapa', () => goTo(t)]);
     else {
       const here = free.focus === t || (t.kind === 'star' && free.focus?.starIdx === t.starIdx);
-      if (!here) acts.push(['Viajar', () => visit(t), 1]);
+      if (!here) acts.push(['Acercar', () => visit(t), 1]);
+      if (t !== ship.ref && t !== ship) acts.push(['Volver a tu nave', () => { select(ship.ref || t); goTo(ship.ref || milkyWay); }]);
+      if (rules.explore || (t.system === ship.ref?.system && ['body', 'star'].includes(t.kind))) acts.push(['Fijar destino', () => { setMode('ship'); setTarget(t); if (tutorial) setManage(true); else hint(`Destino: ${t.name}. G para ir`, 4000); }, here]);
       if (t.kind === 'star') acts.push(['Ver sistema', () => goTo(t, getSystem(t.starIdx).extent * 2.6)]);
-      if (t.kind === 'body' && t.parent) acts.push([`Ir a ${t.parent.name}`, () => goTo(t.parent)]);
-      if (t.kind !== 'galaxy' && t.kind !== 'region') acts.push(['Traer la nave acá', () => bringShip(t)]);
+      if (t.kind === 'body' && t.parent) acts.push([`Ver ${con('a', t.parent.name)}`, () => goTo(t.parent)]);
+      if (rules.explore && t.kind !== 'galaxy' && t.kind !== 'region') acts.push(['Traer la nave acá', () => bringShip(t)]);
     }
+    acts.push(['Más datos (I)', toggleCard]);
     renderInfo(t, cat, acts);
+    if (rules.explore || !['body', 'star'].includes(t.kind) || t === ship.ref) return;
+    const plan = tripPlan(ship.craft, ship.pos.sub(t.upos, tmp).length() - orbitRadius(t), rules.drive), el = document.createElement('div'); // qué puede hacer la nave ahí
+    el.className = 'trip';
+    el.textContent = !plan ? 'Tu nave no tiene combustible' : t.system !== ship.ref?.system || plan.days > 3650 ? `Fuera de alcance: con este motor tardarías ${plan.days < 36500 ? fmt(plan.days / 365.25, 0) : `unos ${fmt(Math.round(plan.days / 3652.5) * 10, 0)}`} años`
+      : `${canLand(t) ? 'Podés aterrizar' : 'Solo se puede orbitar'} · ${plan.minutes < 1 ? 'menos de 1 min' : `unos ${fmt(plan.minutes, 0)} min`} de vuelo (${fmt(plan.days, 1)} días a bordo) · ${fmt(plan.fuel, 1)} t de combustible de ${fmt(ship.craft.fuel, 1)}`;
+    if (plan && plan.days > ship.craft.days) { el.classList.add('bad'); el.textContent += `. No llegás: tenés oxígeno para ${fmt(ship.craft.days, 0)} días`; }
+    $('info').querySelector('.acts')?.after(el);
   }
   function bringShip(t) {
-    surface.reset();
+    surface.reset(); orbit.stop();
     if (t.kind === 'nebula' || t.kind === 'cluster') { // punto libre, mirando hacia el objeto
       const at = t.upos.clone().addVec(new THREE.Vector3(0, 0, t.radius * 2).applyQuaternion(free.quat));
       ship.placeAt(at, free.quat);
@@ -151,8 +169,17 @@ async function start() {
     setMode('ship');
   }
 
+  /** Vista de gestión: la nave sigue su viaje, pero los mandos quedan sueltos */
+  function setManage(on) {
+    if (on && mode !== 'ship') setMode('ship');
+    if (on) document.exitPointerLock?.();
+    if (!on && tutorial) return hint('Terminá de armar la nave para subir a la cabina', 3500);
+    manage.set(on); drawModes(); refreshInfo(); if (on) hint(tutorial ? 'Arrastrá para mirar la nave' : '', 4000);
+  }
+  const drawModes = () => document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === (mode === 'ship' && manage.open ? 'manage' : mode)));
   function setMode(m, keep = false) {
     if (m === mode && free.focus) return;
+    if (m === 'free') { manage.set(false); if (tutorial) keep = false; }
     auto.stop(); aligning = false; ship.shot = null;
     if (m === 'free') {
       document.exitPointerLock?.();
@@ -174,7 +201,7 @@ async function start() {
     }
     mode = m;
     document.body.dataset.screen = m;
-    hint(m === 'ship' ? 'Clic para tomar el control · W A S D para volar · mouse para girar · G para viajar solo al destino · X para aterrizar' : 'Arrastrá para girar · rueda para alejarte hasta ver la galaxia · clic para ver un astro · doble clic para viajar');
+    hint(m === 'ship' ? surface.landed ? 'X para despegar · M para gestionar la nave · F para el mapa' : 'Clic para tomar el control · W A S D para volar · mouse para girar · G para viajar solo al destino · X para aterrizar' : 'Arrastrá para girar · rueda para alejarte hasta ver la galaxia · clic para ver un astro · doble clic para acercarte');
     document.querySelectorAll('[data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m); });
     $('scales').hidden = m !== 'free';
     $('cross').hidden = m !== 'ship';
@@ -277,7 +304,7 @@ async function start() {
       return b;
     }));
   }
-  document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { setMode(b.dataset.mode); b.blur(); }; });
+  document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { b.blur(); if (b.dataset.mode === 'manage') return setManage(true); if (b.dataset.mode === 'ship' && mode === 'ship') return setManage(false); setMode(b.dataset.mode); if (b.dataset.mode === 'ship' && tutorial) setManage(true); }; });
 
   // ----------------------------------------------------------- buscador
   const proper = cat.meta.proper;
@@ -330,15 +357,17 @@ async function start() {
     if (e.key === '.') setRate(stepRate(rate, 1));
     if (e.code === 'KeyP') togglePause();
     if (e.key === '?') openHelp();
-    if (e.code === 'KeyF') setMode(mode === 'ship' ? 'free' : 'ship');
+    if (e.code === 'KeyF') { setMode(mode === 'ship' ? 'free' : 'ship'); if (mode === 'ship' && tutorial) setManage(true); }
     if (e.code === 'Escape') { e.preventDefault(); if ($('settings').hidden) openMenu(); else { $('settings').hidden = true; $('setBtn').setAttribute('aria-expanded', false); } return; }
-    if (mode === 'ship') {
+    if (e.code === 'KeyI') toggleCard();
+    if (e.code === 'KeyM' && mode === 'ship') return setManage(!manage.open);
+    if (mode === 'ship' && !manage.open) {
       if (e.code === 'KeyG') engage();
       if (e.code === 'KeyX') landing();
-      if (e.code === 'KeyH') { surface.assist = !surface.assist; hint(surface.assist ? 'Asistencia encendida: la nave se sostiene sola' : 'Asistencia apagada: la gravedad te lleva. H para volver a encenderla', 5000); }
+      if (e.code === 'KeyH' && !canLand(ship.ref)) hint('La asistencia solo se apaga cerca de un mundo donde podés aterrizar', 4000);
+      else if (e.code === 'KeyH') { surface.assist = !surface.assist; hint(surface.assist ? 'Asistencia encendida: la nave se sostiene sola' : 'Asistencia apagada: la gravedad te lleva. H para volver a encenderla', 5000); }
       if (e.code === 'KeyR' && selected) { auto.stop(); aligning = true; }
       if (e.code === 'KeyV') setView(ship.view === 'chase' ? 'cockpit' : 'chase');
-      if (e.code === 'KeyI') toggleCard();
     }
     if (e.code === 'KeyT' && mode === 'ship') { const t = pick(innerWidth / 2, innerHeight / 2, 60); if (t) setTarget(t); }
     const toggle = { KeyO: 'orbits', KeyL: 'labels', KeyB: 'small', KeyN: 'deep' }[e.code];
@@ -369,7 +398,7 @@ async function start() {
   $('first').checked = prefs.view === 'cockpit'; $('first').onchange = (e) => { setView(e.target.checked ? 'cockpit' : 'chase'); e.target.blur(); };
 
   // ----------------------------------------------- destino y piloto automático
-  function toggleCard() { $('info').classList.toggle('open'); }
+  function toggleCard() { const on = $('info').classList.toggle('open'), b = [...document.querySelectorAll('#info .acts button')].at(-1); if (b) b.textContent = on ? 'Menos datos (I)' : 'Más datos (I)'; }
   function setTarget(t) { if (t.kind === 'star') t = getSystem(t.starIdx).star; auto.stop(); select(t); }
   function nextTarget(dir) {
     if (!active) return hint('No hay planetas cerca', 2500);
@@ -377,24 +406,37 @@ async function start() {
     const list = [...(near ? [near, ...near.moons] : []), ...active.planets.filter((p) => p !== near), active.star];
     setTarget(list[(list.indexOf(selected) + dir + list.length) % list.length]);
   }
+  const THRUST = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Space'];
+  let idle = 0, freed = null, warned = 0; // freed: el mundo de cuya órbita saliste a mano; no te vuelve a capturar hasta que te alejes
+  function leaveOrbit() { freed = orbit.stop(); refreshInfo(); }
   function engage() {
-    if (auto.target) { auto.stop(); hint('Piloto automático apagado', 2500); return refreshInfo(); }
+    if (auto.target) { auto.stop(); hint('Piloto automático apagado: seguís por inercia. S frena', 4000); return refreshInfo(); }
     if (!selected || selected === ship) return hint('Elegí un destino: T marca lo que tenés en la mira', 4000);
     setTarget(selected);
-    if (selected.upos.sub(ship.pos, tmp).length() < stopDistance(selected) * 1.05) return hint(`Ya estás en ${con('', selected.name)}`, 3000);
-    aligning = false; surface.lander = null; if (surface.landed) surface.takeOff(); auto.start(selected, ship.pos);
+    if (orbit.body === selected) return hint(`Ya estás en órbita ${con('de', selected.name)}`, 3000);
+    if (!rules.explore && (selected.system !== active || !['body', 'star'].includes(selected.kind))) return hint(selected.kind === 'star' ? `Con este motor tardarías ${fmt(selected.upos.sub(ship.pos, tmp).length() / rules.drive.cap / 3.156e7, 0)} años en llegar ${con('a', selected.name)}. Hace falta uno mejor` : 'Con este motor no se puede salir del sistema', 6000);
+    if (!rules.explore && !ship.craft.fuel) return hint('No queda combustible. Pedí rescate desde Gestión (M)', 5000);
+    const plan = rules.explore ? null : tripPlan(ship.craft, selected.upos.sub(ship.pos, tmp).length() - orbitRadius(selected), rules.drive);
+    if (plan && plan.days > ship.craft.days) return hint(`${con('', selected.name)}: ${fmt(plan.days, 0)} días de viaje y tenés oxígeno para ${fmt(ship.craft.days, 0)}. No llegás`, 6000);
+    if (!['body', 'star'].includes(selected.kind) && selected.upos.sub(ship.pos, tmp).length() < stopDistance(selected) * 1.05) return hint(`Ya estás en ${con('', selected.name)}`, 3000);
+    if (orbit.body) leaveOrbit();
+    aligning = false; surface.lander = null; if (surface.landed) launch(); if (surface.landed) return; auto.start(selected, ship.pos);
     hint(`Rumbo ${con('a', selected.name)}`, 3000);
     refreshInfo();
   }
 
+  let rising = false; // en la historia, despegar sigue solo hasta la órbita
   /** X: aterriza en el mundo cercano o despega */
+  function launch() { if (tutorial) return setManage(true); if (!rules.explore && !ship.craft.accel) return hint('No podés despegar sin combustible', 4000); surface.takeOff(); rising = !rules.explore; }
   function landing() {
     const b = surface.body;
-    if (surface.landed) { surface.takeOff(); return refreshInfo(); }
+    if (surface.landed) { launch(); return refreshInfo(); }
     if (surface.lander) { surface.lander = null; hint('Descenso cancelado', 2500); return refreshInfo(); }
-    if (!b) return hint(ship.ref && ship.ref.kind !== 'star' ? `${ship.ref.name} es gaseoso: no tiene suelo donde aterrizar` : 'No hay ningún mundo cerca. Elegí uno y viajá con G', 4500);
+    if (ship.ref && ship.ref.kind !== 'star' && !canLand(ship.ref)) return hint(b ? `Tu nave no está preparada para bajar ${con('a', b.name)}: perderías el control y te estrellarías` : `${ship.ref.name} es gaseoso: no tiene suelo donde aterrizar`, 6000);
+    if (!b) return hint('No hay ningún mundo cerca. Elegí uno y viajá con G', 4500);
     if (surface.alt > b.radius * 5) return hint(`Estás lejos ${con('de', b.name)}: acercate con G`, 4000);
     auto.stop(); aligning = false;
+    if (orbit.body) leaveOrbit();
     if (!surface.land()) { hint('Leyendo el relieve…', 2500); terrain.load(b).then(() => { if (mode === 'ship' && ship.ref === b && surface.land()) refreshInfo(); }).catch(() => hint('No se pudo cargar el relieve', 4000)); return; }
     hint(`Descenso automático ${con('a', b.name)}`, 3500); refreshInfo();
   }
@@ -423,7 +465,7 @@ async function start() {
   const save = () => {
     if (!played || mode === 'cine') return;
     const r = ship.ref;
-    saveGame({ hull: ship.hull.id, jd, at: Date.now(), quat: ship.quat.toArray(), ref: r ? [r.system.idx, r.id] : null, rel: ship.rel.toArray(), surface: surface.save(),
+    saveGame({ hull: ship.hull.id, jd, at: Date.now(), quat: ship.quat.toArray(), ref: r ? [r.system.idx, r.id] : null, rel: ship.rel.toArray(), vel: ship.vel.toArray(), explore: rules.explore, craft: ship.craft.save(), tutorial, done, post: post.save(), orbit: orbit.body ? orbit.n.toArray() : null, surface: surface.save(),
       pos: [ship.pos.cx, ship.pos.cy, ship.pos.cz, ship.pos.x, ship.pos.y, ship.pos.z], target: selected?.kind === 'body' || selected?.kind === 'star' ? [selected.system?.idx ?? selected.starIdx, selected.id] : null });
   };
   setInterval(() => { if (mode === 'ship' || mode === 'free') save(); }, 5000);
@@ -431,14 +473,16 @@ async function start() {
   addEventListener('visibilitychange', () => { if (document.hidden) save(); });
   const findBody = (ref) => (ref && ref[0] < cat.n ? getSystem(ref[0]).bodies.find((b) => b.id === ref[1]) : null);
 
-  /** Pone la nave en un instante de la salida de la Tierra */
+  /** Pone la nave en un instante del despegue de la Luna */
   let site = null, prepared = 0;
-  const inEarth = (v) => v.applyQuaternion(body('earth').quat.clone().invert());
+  const home = body('moon'), dest = body('mars'), inBody = (b, v) => v.applyQuaternion(b.quat.clone().invert());
+  const toDest = () => dest.upos.sub(home.upos, new THREE.Vector3());
+  const pickSite = () => bestSite(inBody(home, sol.star.upos.sub(home.upos, new THREE.Vector3()).normalize()), inBody(home, toDest().normalize()));
   function placeIntro(t) {
-    const earth = body('earth'), up = new THREE.Vector3(...site.dir).applyQuaternion(earth.quat), r0 = earth.radius + (earth.relief ? earth.relief.ground(...site.dir) : 0) + surface.legs;
-    const p = intro.pose(t, up, r0, body('moon').upos.sub(earth.upos, new THREE.Vector3()));
-    surface.reset(); surface.alt = intro.climb(t); surface.gear = 1 - smooth(0.4, 4, surface.alt);
-    ship.place(earth, p.rel); ship.quat.copy(p.quat); ship.body.copy(p.body); ship.level = null; ship.roll = 0;
+    const up = new THREE.Vector3(...site.dir).applyQuaternion(home.quat), r0 = home.radius + (home.relief ? home.relief.ground(...site.dir) : 0) + surface.legs;
+    const p = intro.pose(t, up, r0, toDest());
+    surface.reset(); orbit.stop(); freed = null; surface.alt = intro.climb(t); surface.gear = 1 - smooth(0.4, 4, surface.alt);
+    ship.place(home, p.rel); ship.quat.copy(p.quat); ship.body.copy(p.body); ship.level = null; ship.roll = 0;
     ship.power = p.power; ship.shake = ship.calm ? 0 : p.shake * 0.0026;
     return p;
   }
@@ -448,42 +492,85 @@ async function start() {
     const r = findBody(saved.ref);
     if (r) { ship.place(r, new THREE.Vector3(...saved.rel)); if (isSolid(r)) terrain.load(r).catch(() => {}); } else [ship.pos.cx, ship.pos.cy, ship.pos.cz, ship.pos.x, ship.pos.y, ship.pos.z] = saved.pos;
     ship.quat.fromArray(saved.quat).normalize(); ship.body.copy(ship.quat);
+    if (saved.vel) ship.vel.fromArray(saved.vel);
+    ship.craft.restore(saved.craft || { hull: ship.hull.id, fuel: Infinity }); ship.craft.fuel = Math.min(ship.craft.fuel, ship.craft.spec.fuel); if (!saved.craft) ship.craft.fill();
+    ship.showParts(); tutorial = !!saved.tutorial; done = saved.done || {}; if (saved.post) post.restore(saved.post);
     surface.restore(saved.surface);
+    if (r && saved.orbit) { orbit.start(ship, r); orbit.n.fromArray(saved.orbit).normalize(); orbit.look = false; }
     selected = findBody(saved.target) || selected;
-  } else { site = bestSite(inEarth(body('earth').rel.clone().negate().normalize())); terrain.load(body('earth')).catch(() => {}); placeIntro(34); }
+  } else { site = pickSite(); selected = dest; terrain.load(home).catch(() => {}); placeIntro(34); }
 
   const menu = new Menu({
-    play: () => { menu.close(); setMode(resume, resume === 'free'); },
-    observe: () => { menu.close(); setMode('free'); if (!played) goTo(body('earth')); },
+    play: () => { menu.close(); setMode(resume, resume === 'free'); if (tutorial && mode === 'ship') setManage(true); },
+    observe: () => { menu.close(); setMode('free'); if (!played) goTo(home); },
     hull: (id, keep) => { ship.setHull(id); if (keep) save(); },
     help: () => openHelp(),
-    launch: (id, film) => {
-      ship.setHull(id); menu.close(); played = true;
+    launch: (id, film, explore) => {
+      rules.explore = explore; ship.setHull(id); ship.throttle = 1; menu.close(); played = true;
       jd = Date.now() / 86400000 + 2440587.5; setRate(1); sol.update(jd);
-      setActive(sol); select(body('moon'));
-      site = bestSite(inEarth(body('earth').rel.clone().negate().normalize()));
-      startIntro(film);
+      setActive(sol); select(dest);
+      site = pickSite();
+      done = {}; post = manage.post = new Outpost(); tutorial = !explore; if (tutorial) ship.craft.strip(); else ship.craft.fill(); ship.showParts();
+      wantFilm = film; startIntro(film && explore);
     },
   });
   function openMenu() {
     save();
     resume = mode === 'free' ? 'free' : 'ship';
-    auto.stop(); aligning = false; ship.vel.set(0, 0, 0); ship.shake = 0; mode = 'menu';
+    auto.stop(); aligning = false; ship.shake = 0; mode = 'menu';
     document.exitPointerLock?.();
     document.body.dataset.screen = 'menu';
     $('settings').hidden = true;
-    menu.open({ hasGame: played, inGame: started, hull: ship.hull.id, introSeen: prefs.introSeen });
+    menu.open({ hasGame: played, inGame: started, hull: ship.hull.id, introSeen: prefs.introSeen, explore: rules.explore });
   }
   let started = false, lines = [], line = '';
   $('menuBtn').onclick = (e) => { e.currentTarget.blur(); openMenu(); };
   $('skip').onclick = () => endIntro(true);
   const fade = (k) => { $('fade').style.opacity = k; };
 
-  let film = true;
-  function startIntro(watch = true) {
+  let film = true, wantFilm = true;
+  const outposts = new OutpostView(scene);
+  const atHome = () => surface.landed && surface.body === home;
+  const manage = new Manage(ship, {
+    launch: () => { tutorial = false; setManage(false); if (wantFilm) startIntro(true, true); else { save(); hint('Espacio o X para despegar. Después, G te lleva a Marte', 9000); refreshInfo(); } },
+    refill: () => manage.refill(), build: (id) => build(id), load: (r) => loadCargo(r),
+    drill: () => { ship.craft.store('hielo', 1); done.ice = true; save(); },
+    convert: () => { const kg = ship.craft.iceToO2(); hint(`Oxígeno: +${fmt(kg, 1)} kg`, 3000); save(); },
+    rescue: () => rescue('Te remolcaron hasta la Luna. Perdiste la carga'),
+  });
+  manage.post = post;
+  function build(id) {
+    if (!post.build(id)) return;
+    post.dir ||= ship.surfaceDir(); if (id === 'electrolizador') done.electro = true;
+    if (post.built === 1) hint('Primera pieza del puesto. Las máquinas necesitan energía: empezá por el reactor', 6000);
+    save();
+  }
+  function loadCargo(r) { const n = ship.craft.store(r, post.stock[r]); post.stock[r] -= n; if (r === 'hielo' && n) done.ice = true; hint(n > 0.0005 ? `Cargaste ${fmt(n * 1000, 0)} kg` : 'La bodega está llena', 3000); save(); }
+  /** Sin game over: te traen de vuelta a la base, con los tanques llenos y la bodega vacía */
+  function rescue(text) {
+    auto.stop(); orbit.stop(); manage.job = null; ship.craft.fill(); ship.showParts(); jd += 3;
+    sol.update(jd); setActive(sol); site = pickSite(); parkOnPad(); terrain.load(home).then(() => { if (atHome() && mode === 'ship') { parkOnPad(); hint(text, 8000); } }).catch(() => {});
+    setMode('ship'); hint(text, 8000);
+  }
+  /** Qué hacer ahora */
+  function objective() {
+    if (rules.explore || tutorial) return '';
+    const m = dest, c = ship.craft;
+    if (!done.mars) return surface.landed ? 'Despegá de la Luna' : ship.ref === m || orbit.body === m ? 'Aterrizá en Marte (X)' : auto.target === m ? 'En viaje a Marte' : 'Marcá Marte y viajá con G';
+    const there = surface.landed && surface.body === m;
+    if (!done.electro) {
+      if (!there) return 'Volvé a Marte para seguir con el puesto automático';
+      if (Object.values(post.kit).some((n) => n > 0)) return 'Instalá el equipo inicial: Gestión (M), Puesto en Marte';
+      return post.can('electrolizador') ? 'Ya tenés metal: construí un electrolizador' : `Juntando metal para el electrolizador: ${fmt(post.stock.metal * 1000, 0)} de 60 kg`;
+    }
+    if (!done.home) return c.load > 0.001 ? 'Llevá la carga a la Luna. El puesto sigue trabajando solo' : there ? 'El puesto funciona solo. Cargá lo que produjo y llevalo a la Luna' : 'Volvé a Marte a buscar lo que produjo el puesto';
+    return 'Tutorial completo. Explorá las órbitas del Sistema Solar';
+  }
+  function startIntro(watch = true, armed = false) {
+    skipOutside = armed;
     mode = 'cine'; introT = 0; line = ''; prepared = 0; film = watch;
-    site ||= bestSite(inEarth(body('earth').rel.clone().negate().normalize()));
-    terrain.load(body('earth')).catch(() => {});
+    site ||= pickSite();
+    terrain.load(home).catch(() => {});
     lines = intro.captions(ship.hull.name, new Date().toLocaleDateString('es-AR', { dateStyle: 'long' }), site.name);
     document.body.dataset.screen = 'cine';
     $('cine').hidden = false; $('skip').focus();
@@ -495,22 +582,25 @@ async function start() {
     $('caption').classList.remove('wait');
     $('cine').hidden = true; $('caption').style.opacity = 0; $('skip').blur(); fade(0);
     ship.shake = 0; ship.shot = null; ship.view = prefs.view;
+    if (film) { orbit.start(ship, home); orbit.look = false; }
     prefs.introSeen = true; savePrefs();
     setMode('ship'); save();
   }
+  let skipOutside = false;
   function stepIntro(dt) {
     if (prepared !== true) { // esperar a que esté lista la plataforma
-      prepared += dt; placeIntro(0); ship.view = 'chase'; ship.shot = intro.pose(0, ship.rel.clone().normalize(), ship.rel.length(), body('moon').upos.sub(body('earth').upos, new THREE.Vector3())).shot; fade(1);
+      prepared += dt; placeIntro(0); ship.view = 'chase'; ship.shot = intro.pose(0, ship.rel.clone().normalize(), ship.rel.length(), toDest()).shot; fade(1);
       if (prepared > 0.6 && line !== 'wait') { line = 'wait'; $('caption').textContent = 'Preparando la plataforma…'; $('caption').style.opacity = 1; }
-      if (!(terrain.body === body('earth') && terrain.settled && prepared > 0.4) && !body('earth').noRelief && prepared < 25) return;
+      if (!(terrain.body === home && terrain.settled && prepared > 0.4) && !home.noRelief && prepared < 25) return;
       prepared = true; line = ''; $('caption').style.opacity = 0;
-      if (!film) { endIntro(false); return parkOnPad(); }
+      if (!film) { endIntro(false); parkOnPad(); if (tutorial) setManage(true); return; }
+      if (skipOutside) introT = intro.INSIDE - 1.6; // ya la viste por fuera mientras la armabas
     }
     introT += dt;
     if (introT >= intro.DURATION) return endIntro(false);
     const before = ship.rel.clone();
     const p = placeIntro(introT);
-    ship.speed = introT < intro.IGNITION ? 0 : before.distanceTo(ship.rel) / Math.max(dt, 1e-3);
+    ship.warp = warpAt(rules.drive, intro.climb(introT)); ship.speed = introT < intro.IGNITION ? 0 : Math.min(before.distanceTo(ship.rel) / Math.max(dt, 1e-3), 1.5 * smooth(intro.IGNITION, intro.IGNITION + 32, introT)); // hasta la velocidad orbital
     const out = introT > intro.OUTSIDE || introT < intro.INSIDE;
     ship.shot = out ? p.shot : null;
     ship.view = out ? 'chase' : 'cockpit';
@@ -522,7 +612,7 @@ async function start() {
   function parkOnPad() {
     placeIntro(0); surface.touchDown(new THREE.Vector3(...site.dir)); surface.landed.from = null; surface.gear = 1; surface.carry(); ship.sync();
     surface.events.length = 0; ship.quat.copy(ship.body); save();
-    hint(`${site.name}. Espacio o X para despegar`, 9000); refreshInfo();
+    hint(tutorial ? `${site.name}, en la Luna. Arrastrá para mirar la nave` : `${site.name}, en la Luna. Espacio o X para despegar, G para ir a Marte`, 9000); refreshInfo();
   }
   $('back').onclick = (e) => { goBack(); e.currentTarget.blur(); };
   $('setBtn').onclick = (e) => { const s = $('settings'); s.hidden = !s.hidden; e.currentTarget.setAttribute('aria-expanded', !s.hidden); e.currentTarget.blur(); };
@@ -542,13 +632,13 @@ async function start() {
   const turn = (dx, dy) => {
     if (mode === 'menu' || mode === 'cine') return;
     dx *= prefs.mouse; dy *= prefs.mouse * (prefs.invert && mode === 'ship' ? -1 : 1);
-    if (mode === 'ship') { if (auto.target) return; ship.look(dx * 0.0022, dy * 0.0022); if (Math.hypot(dx, dy) > 2) aligning = false; }
+    if (mode === 'ship') { if (manage.open) return manage.rotate(dx, dy); if (auto.target) return; ship.steer(dx * 0.0022, dy * 0.0022); if (Math.hypot(dx, dy) > 2) aligning = false; }
     else free.rotate(dx * 0.005, dy * 0.005);
   };
   canvas.addEventListener('pointerdown', (e) => {
     document.activeElement?.blur();
     drag = { x: e.clientX, y: e.clientY, moved: 0 };
-    if (mode === 'ship' && e.pointerType === 'mouse') {
+    if (mode === 'ship' && !manage.open && e.pointerType === 'mouse') {
       // Si el navegador no permite capturar el puntero, arrastrar funciona igual.
       try { canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* arrastre */ }
     } else canvas.setPointerCapture(e.pointerId);
@@ -568,7 +658,7 @@ async function start() {
     e.preventDefault();
     const s = clamp(e.deltaY / 100, -4, 4);
     if (mode === 'free') free.zoom(s);
-    else if (mode === 'ship') ship.throttle = clamp(ship.throttle * Math.exp(-s * 0.18), 0.02, 3);
+    else if (mode === 'ship' && !manage.open) ship.throttle = clamp(ship.throttle * Math.exp(-s * 0.18), 0.02, 1);
   }, { passive: false });
 
   /** Objeto bajo un punto de la pantalla (tolerancia en píxeles) */
@@ -702,10 +792,51 @@ async function start() {
   resize();
 
   const fr = Math.fround;
+  /** Consumo y avisos de a bordo. now: segundos de juego · dt: los que corren para la nave */
+  let alarm = 0;
+  function onboard(now, dt) {
+    const c = ship.craft, out = !rules.explore && !tutorial;
+    manage.update(now, { tutorial, moon: atHome(), mars: surface.landed && surface.body === dest, base: out && (post.built > 0 || (surface.landed && surface.body === dest)), away: out && !atHome() });
+    if (!out || !dt) return;
+    const sec = dt * (surface.landed ? pace() : ship.warp);
+    if (post.built) {
+      if (post.auto && surface.landed && surface.body === dest) { const t = Math.min(post.stock.oxigeno, (c.spec.o2 - c.o2) / 1000); post.stock.oxigeno -= t; c.o2 += t * 1000; }
+    }
+    if (!atHome()) c.breathe(sec);
+    if (surface.landed && surface.body === dest) done.mars = true;
+    if (atHome() && done.electro && c.load > 0.001 && !done.home) { done.home = true; hint('Primera entrega hecha: tu puesto en Marte ya abastece a la Luna', 9000); save(); }
+    if (!c.o2) return rescue('Te quedaste sin oxígeno. El equipo de rescate te llevó a la Luna; perdiste la carga');
+    if (sceneT > alarm && !surface.landed && (c.o2 < c.spec.o2 * 0.15 || !c.fuel)) { alarm = sceneT + 25; hint(!c.fuel ? 'Sin combustible: vas a la deriva. Podés pedir rescate desde Gestión (M)' : `Queda oxígeno para ${fmt(c.days, 1)} días`, 7000); }
+  }
+  /** Al acercarse a un mundo, el piloto automático toma la nave y la pone en órbita. Si salís a mano hacia abajo, avisa */
+  function approach() {
+    const b = ship.ref; if (!b || orbit.body || surface.landed || surface.lander || surface.lift > 0) return;
+    if (rising) {
+      rising = false;
+      if (!auto.target && canLand(b) && !keys.KeyW && !keys.KeyS) { orbit.start(ship, b); hint(`Subiendo a la órbita ${con('de', b.name)} · W para volar a mano`, 5000); return refreshInfo(); }
+    }
+    const r = ship.rel.length(), low = limitRadius(b);
+    if (freed && (freed !== b || r > orbitRadius(b) * 1.9)) freed = null;
+    const mine = auto.target === b;
+    if (r < captureRadius(b) && (mine || (!auto.target && ((freed !== b && ship.vel.dot(ship.rel) < 0) || (low && idle > 4))))) {
+      if (mine) auto.stop();
+      aligning = false; freed = null; orbit.start(ship, b); refreshInfo();
+      return hint(`El piloto automático te pone en órbita ${con('de', b.name)}`, 5000);
+    }
+    if (low && r < low + (orbitRadius(b) - low) * 0.75 && sceneT > warned) {
+      warned = sceneT + 5;
+      hint(`¡Peligro! Más cerca ${con('de', b.name)} perderías el control de la nave y te estrellarías`, 4500);
+    }
+  }
+
   let day = 0, clearance = 1000, last = performance.now(), hudT = 0;
 
+  /** Segundos simulados por segundo: en viaje y en órbita el reloj corre con la nave */
+  const flight = () => mode === 'ship' && !surface.landed;
+  const grounded = () => mode === 'ship' && !!surface.landed && !rules.explore && !tutorial; // en el suelo, un minuto es una hora de trabajo
+  const pace = () => (!flight() ? (grounded() ? Math.max(rate, 60 * Math.min(rate, 1)) : rate) : rules.explore ? Math.max(rate, ship.warp) : ship.warp * Math.min(rate, 1));
   function step(dt, time, clock = dt) {
-    if (!paused) jd += clock * rate / 86400;
+    if (!paused) { jd += clock * pace() / 86400; if (post.built && mode !== 'cine' && mode !== 'menu') post.run(clock * pace() / 3600); } // el puesto trabaja estés donde estés
     // Un sistema con foco o con la nave sigue moviéndose aunque no esté a la vista
     const updated = new Set([active, ship.ref?.system, free.focus?.system, selected?.system]);
     for (const s of updated) s?.update(jd);
@@ -713,19 +844,17 @@ async function start() {
     ship.sync();
 
     sceneT += dt;
+    const now = dt; if (mode === 'ship') { dt = paused ? 0 : rules.explore ? dt : dt * Math.min(rate, 1); onboard(now, dt); } // en pausa la nave también se detiene
     if (mode !== 'free') {
       if (mode === 'cine') stepIntro(dt);
-      const flying = mode === 'ship' && !typing(), turnK = dt * 1.1;
-      if (flying && (keys.ArrowLeft || keys.ArrowRight || keys.ArrowUp || keys.ArrowDown)) { auto.stop(); aligning = false; ship.look(((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * turnK, ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * turnK); }
-      if (flying && auto.target && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Space'].some((k) => keys[k])) { auto.stop(); hint('Tomaste el control', 2000); refreshInfo(); }
-      if (flying && (keys.KeyQ || keys.KeyE)) ship.look(0, 0, ((keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0)) * dt * 1.2);
+      const flying = mode === 'ship' && !typing() && !manage.open;
+      if (flying && (keys.ArrowLeft || keys.ArrowRight || keys.ArrowUp || keys.ArrowDown)) { auto.stop(); aligning = false; ship.helm.hold((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0), 0); }
+      idle = flying && THRUST.some((k) => keys[k]) ? 0 : idle + dt;
+      if (flying && auto.target && !idle) { auto.stop(); hint('Tomaste el control', 2000); refreshInfo(); }
+      if (flying && (keys.KeyQ || keys.KeyE)) ship.helm.hold(0, 0, (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0));
       if (mode === 'ship' && aligning && selected) {
-        const to = selected.upos.sub(ship.pos, tmp).normalize(), fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quat);
-        const ang = fwd.angleTo(to);
-        if (ang < 0.0005) aligning = false;
-        const axis = fwd.clone().cross(to);
-        if (axis.lengthSq() < 1e-14) axis.set(0, 1, 0).applyQuaternion(ship.quat);
-        ship.quat.premultiply(new THREE.Quaternion().setFromAxisAngle(axis.normalize(), ang * (1 - Math.exp(-dt * 4)))).normalize();
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(ship.quat), to = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), selected.upos.sub(ship.pos, tmp).normalize(), up));
+        if (turnTo(ship.quat, to, dt, ship.hull, ship.speed) < 0.002) aligning = false;
       }
       ship.pos.toLy(camLy);
       const near = cat.nearest(camLy);
@@ -734,34 +863,40 @@ async function start() {
       if (near.dist < NEAR_SYSTEM) { if (!passing) setActive(getSystem(near.idx)); }
       else if (active && active.origin.sub(ship.pos, tmp).length() > NEAR_SYSTEM * 1.3 * LY) setActive(null);
       if (active) active.update(jd);
-      if (!surface.landed) ship.chooseRef(active);
+      if (!surface.landed && !orbit.body) ship.chooseRef(active);
       surface.sense();
       clearance = near.dist * LY;
       if (active) {
         if (active.idx === near.idx) clearance = Infinity;
-        for (const b of active.bodies) clearance = Math.min(clearance, b === surface.body ? surface.alt : b.upos.sub(ship.pos, tmp).length() - b.radius);
+        for (const b of active.bodies) clearance = Math.min(clearance, b === surface.body && canLand(b) ? surface.alt : b.upos.sub(ship.pos, tmp).length() - (limitRadius(b) || b.radius));
       }
       clearance = Math.max(clearance, 0);
       if (mode === 'ship') {
-        const input = typing() ? {} : keys;
-        if (surface.landed && ['KeyW', 'Space'].some((k) => input[k])) surface.takeOff();
+        const input = flying ? keys : {};
+        if (surface.landed && ['KeyW', 'Space'].some((k) => input[k])) launch();
+        if (orbit.body && ['KeyW', 'KeyA', 'KeyD', 'KeyC', 'Space'].some((k) => input[k])) { hint(`Saliste de la órbita ${con('de', orbit.body.name)}: volás a mano`, 3500); leaveOrbit(); }
+        ship.helm.turn(dt, ship.quat, ship.hull, orbit.body ? 0 : ship.speed);
+        approach();
         if (surface.lander && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].some((k) => input[k])) { surface.lander = null; hint('Tomaste el control', 2000); refreshInfo(); }
         const order = surface.lift > 0 ? surface.climb(dt) : auto.target ? auto.update(ship, active ? active.bodies : [], clearance) : null;
         if (order && !order.hold && surface.body && surface.alt < surface.body.radius * 0.06) order.dir.lerp(surface.up, 0.9 * smooth(0.06, 0.004, surface.alt / surface.body.radius)).normalize(); // salir hacia arriba
-        if (auto.target && !order) { const t = auto.target; auto.stop(); ship.vel.set(0, 0, 0); hint(`Llegaste ${con('a', t.name)}`, 5000); refreshInfo(); }
-        if (surface.lander) surface.descend(dt);
+        if (auto.target && !order) { const t = auto.target; auto.stop(); if (!rules.explore || !['body', 'star'].includes(t.kind)) ship.vel.set(0, 0, 0); hint(`Llegaste ${con('a', t.name)}`, 5000); refreshInfo(); }
+        if (!dt) { /* en pausa */ } else if (orbit.body) {
+          if (orbit.update(dt, ship, canLand(orbit.body) ? surface.floor(orbit.body) : limitRadius(orbit.body))) { const b = orbit.body; hint(`En órbita ${con('de', b.name)}, a ${dist(ship.rel.length() - b.radius)} · W para salir${canLand(b) ? ' · X para aterrizar' : ''}`, 7000); save(); }
+        } else if (surface.lander) surface.descend(dt);
         else if (!surface.landed) ship.move(dt, input, clearance, active, order, surface.env());
-        surface.settle(dt, input, !order);
+        surface.settle(dt, input, !order && !orbit.body);
         for (const [what, a, b] of surface.events.splice(0)) {
           if (what === 'posada') { hint(`${b ? 'Te posaste sobre el agua en' : 'Aterrizaste en'} ${con('', a.name)} · gravedad ${fmt(surface.g * 1000, 2)} m/s² · X para despegar`, 7000); refreshInfo(); save(); }
-          if (what === 'despegue') { hint('Despegue', 2000); refreshInfo(); }
+          if (what === 'despegue') { freed = a; hint(`Despegue. W para subir${selected && selected !== a ? ` · G para ir ${con('a', selected.name)}` : ' · G para entrar en órbita'}`, 5000); refreshInfo(); }
           if (what === 'golpe') hint(`Golpe contra el suelo a ${fmt(a * 3600, 0)} km/h`, 3000);
         }
       } else if (mode === 'menu') { ship.power += (0.12 - ship.power) * Math.min(1, dt * 2); ship.speed = 0; ship.bank.set(0, 0, 0); }
       ship.parked = !!surface.landed; ship.legs = surface.gear;
       if (mode === 'menu' && surface.landed) surface.settle(dt, {}, false);
       ship.settle(dt);
-      if (mode === 'menu') {
+      if (mode === 'ship' && manage.open && manage.tab !== 'cabina') ship.cameraManage(cam, camera, manage.yaw, manage.pitch, camera.aspect > 0.75 ? 0.35 : 0, manage.tab === 'base' ? 5 : 1.25);
+      else if (mode === 'menu') {
         ship.cameraAround(cam, camera, sceneT, camera.aspect);
       } else ship.cameraFrom(cam, camera);
     } else {
@@ -803,13 +938,14 @@ async function start() {
       const h = (near.dist / near.radius - 1) / (near.look.atmo.height / 6), mu = near.view.dot(near.rel) / near.dist / near.rel.length(); // altura del Sol
       day = Math.min(1, near.look.atmo.strength * 1.4) * Math.exp(-Math.max(h, 0)) * smooth(-0.14, 0.15, mu); dusk = day * smooth(0.35, 0, mu);
     }
-    ship.updateView(cam, camera, active, sceneT, inCockpit(), (mode === 'menu' ? 0.9 : 0) + day * 1.1);
+    if (inCabin()) camera.quaternion.copy(ship.quat).multiply(cockpit.cabinQuat(manage.yaw - 0.7, camera.aspect)); // el cielo acompaña el giro de la vista
+    ship.updateView(cam, camera, active, sceneT, inCockpit() || inCabin(), (manage.open ? 0.7 : 0) + (mode === 'menu' ? 0.9 : mode === 'cine' && introT < intro.INSIDE ? 0.7 : 0) + day * 1.1);
     ship.sun.color.setRGB(1, 1 - 0.35 * dusk, 1 - 0.6 * dusk);
     const low = surface.body ? surface.alt : Infinity, sunUp = surface.body ? surface.up.dot(ship.sunDir) : 1;
     terrain.update(near, cam, camera, pixAngle, { bodies: active?.bodies, ship, inside: inCockpit(), detail: quality.preset.terrain, time: sceneT,
       dust: low < 0.12 && !surface.landed ? smooth(ship.length * 4, ship.length * 0.6, low) * clamp(ship.power * 1.6, 0, 1) : 0,
       lamp: low < 1.5 ? 0.85 * smooth(0.08, -0.02, sunUp) * smooth(1.5, 0.6, low) : 0 });
-    drawBase();
+    drawBase(); outposts.update(dest, post, terrain.body === dest && dest.dist < dest.radius * 1.1);
 
     const solDist = sol.star.upos.sub(cam, tmp).length() / AU;
     small.visible = show.small && active === sol && solDist < 3000;
@@ -828,10 +964,10 @@ async function start() {
   }
   let baseSite = null;
   function drawBase() {
-    const e = body('earth'); base.visible = false;
-    if (terrain.body !== e || e.dist > e.radius * 1.12) { baseSite = null; return; }
-    const d = inEarth(e.view.clone().negate()).normalize();
-    baseSite = SITES.find((s) => d.x * s.dir[0] + d.y * s.dir[1] + d.z * s.dir[2] > 0.99995) || null;
+    const e = terrain.body; base.visible = false;
+    if (!e?.relief || (e.id !== 'earth' && e !== home) || e.dist > e.radius * 1.12) { baseSite = null; return; }
+    const d = inBody(e, e.view.clone().negate()).normalize();
+    baseSite = (e === home ? MOON_SITES : SITES).find((s) => d.x * s.dir[0] + d.y * s.dir[1] + d.z * s.dir[2] > 0.99995) || null;
     if (!baseSite) return;
     const up = new THREE.Vector3(...baseSite.dir), north = new THREE.Vector3(0, 1, 0).addScaledVector(up, -up.y).normalize();
     base.position.copy(up).multiplyScalar(e.radius + e.relief.ground(...baseSite.dir)).applyQuaternion(e.quat).add(e.view);
@@ -850,7 +986,10 @@ async function start() {
     base.red.color.setScalar(sceneT % 1.5 < 0.7 ? 1 : 0.15); base.red.color.g *= 0.2; base.red.color.b *= 0.12;
   }
 
-  const inCockpit = () => (mode === 'ship' || mode === 'cine') && ship.view === 'cockpit';
+  const inCabin = () => mode === 'ship' && manage.open && manage.tab === 'cabina';
+  const inCockpit = () => ((mode === 'ship' && !manage.open) || mode === 'cine') && ship.view === 'cockpit';
+  /** Punto de la nave (m) → píxeles de pantalla */
+  const project = (a) => { const v = a.clone().multiplyScalar(0.001).applyQuaternion(ship.mesh.quaternion).add(ship.mesh.position).applyQuaternion(camera.quaternion.clone().invert()), f = H / 2 / Math.tan(camera.fov * Math.PI / 360); return v.z < 0 ? [W / 2 + v.x / -v.z * f, H / 2 - v.y / -v.z * f] : null; };
   let shownT = 0;
   function render() {
     galaxy.render(renderer, camera, camLy);
@@ -858,18 +997,21 @@ async function start() {
     renderer.clear();
     renderer.render(sky, camera);
     renderer.render(scene, camera);
-    if (!inCockpit()) return;
-    const inv = camera.quaternion.clone().invert(), t = mode === 'cine' ? body('moon') : selected, at = t && t !== ship ? t.upos.sub(ship.pos, new THREE.Vector3()) : null;
+    if (manage.open) manage.tags(project);
+    if (!inCockpit() && !inCabin()) return;
+    const inv = (inCabin() ? ship.quat : camera.quaternion).clone().invert(), t = mode === 'cine' ? dest : selected, at = t && t !== ship ? t.upos.sub(ship.pos, new THREE.Vector3()) : null;
     const v = at?.clone().applyQuaternion(inv), d = new Date((jd - 2440587.5) * 86400000);
-    cockpit.render(renderer, camera, ship.sunDir.clone().applyQuaternion(inv), ship.light, { speed: ship.speed, power: ship.power, ref: ship.ref?.name, alt: altitude(), target: t?.name, targetDist: at ? at.length() : 0,
-      aim: v && { x: v.x, y: v.y, ang: Math.atan2(Math.hypot(v.x, v.y), -v.z) }, date: isNaN(d) ? '' : d.toLocaleDateString('es-AR', { dateStyle: 'medium' }) }, sceneT - shownT);
+    const c = ship.craft, state = { ...(rules.explore ? {} : { fuel: c.fuel / c.spec.fuel, o2: c.o2 / c.spec.o2, accel: ship.power > 0.02 ? c.spec.g * Math.min(1, ship.power) : 0, warp: ship.warp }), speed: ship.speed, power: ship.power, ref: ship.ref?.name, alt: altitude(), target: t?.name, targetDist: at ? at.length() : 0,
+      aim: v && { x: v.x, y: v.y, ang: Math.atan2(Math.hypot(v.x, v.y), -v.z) }, date: isNaN(d) ? '' : d.toLocaleDateString('es-AR', { dateStyle: 'medium' }) };
+    if (inCabin()) cockpit.renderCabin?.(renderer, camera, ship.sunDir.clone().applyQuaternion(inv), Math.max(ship.light, 0.6), state, sceneT - shownT, manage.yaw - 0.7);
+    else cockpit.render(renderer, camera, ship.sunDir.clone().applyQuaternion(inv), ship.light, state, sceneT - shownT);
     shownT = sceneT;
   }
 
   /** Marca el destino en pantalla, o señala hacia dónde girar si queda afuera */
   function drawTarget() {
     const el = $('target'), t = selected;
-    el.hidden = !(mode === 'ship' || (mode === 'cine' && introT > 28 && introT < intro.OUTSIDE)) || !t || t === ship || (mode === 'ship' && surface.landed && surface.body === t);
+    el.hidden = manage.open || !(mode === 'ship' || (mode === 'cine' && introT > 28 && introT < intro.OUTSIDE)) || !t || t === ship || (mode === 'ship' && surface.landed && surface.body === t);
     if (el.hidden) return;
     const v = t.upos.sub(ship.pos, new THREE.Vector3()), d = v.length();
     v.copy(t.upos.sub(cam, tmp)).applyQuaternion(camera.quaternion.clone().invert());
@@ -882,10 +1024,11 @@ async function start() {
     el.style.transform = `translate(${(W / 2 + x).toFixed(1)}px,${(H / 2 + y).toFixed(1)}px)`;
     const big = !off && (t.px || 0) > 30; // de cerca, el astro se reconoce solo
     el.firstElementChild.style.opacity = big ? 0 : 1;
-    const text = big && !auto.target ? '' : `${off ? `${t.name} · ` : ''}${dist(Math.max(0, d - (['body', 'star'].includes(t.kind) ? t.radius : 0)))}${auto.target ? ` · ${auto.eta > 90 ? `${Math.round(auto.eta / 60)} min` : `${Math.max(1, Math.round(auto.eta || 1))} s`}` : ''}`;
+    const text = big && !auto.target ? '' : `${off ? `${t.name} · ` : ''}${dist(Math.max(0, d - (['body', 'star'].includes(t.kind) ? t.radius : 0)))}${auto.target ? ` · ${auto.eta > 5400 ? `${fmt(auto.eta / 3600, 1)} h` : auto.eta > 90 ? `${Math.round(auto.eta / 60)} min` : `${Math.max(1, Math.round(auto.eta || 1))} s`}` : ''}`;
     if (el.lastElementChild.textContent !== text) el.lastElementChild.textContent = text;
   }
 
+  const paceName = (x) => (x >= 595 ? '1 min = 10 h' : x > 58 && x < 62 ? '1 min = 1 h' : `tiempo ×${fmt(x, 0)}`);
   function hud(now) {
     updateLevel(now);
     const hide = active ? active.bodies.filter((b) => b.px > 4) : [];
@@ -904,9 +1047,12 @@ async function start() {
     }
     if (mode === 'cine') return;
     if ($('tdist') && selected) $('tdist').textContent = mode === 'ship' && surface.body === selected ? (surface.landed ? 'Estás en la superficie' : dist(Math.max(0, surface.alt))) : dist(Math.max(0, selected.upos.sub(mode !== 'free' ? ship.pos : cam, tmp).length() - (!['body', 'star'].includes(selected.kind) ? 0 : selected.radius)));
+    if (!paused) $('rate').textContent = mode === 'ship' && pace() > 1.5 && pace() !== rate ? `${flight() ? 'En vuelo' : 'En tierra'}: ${paceName(pace())}` : rateName(rate);
+    $('speed').disabled = !rules.explore && flight();
+    $('mission').textContent = mode === 'ship' ? objective() : '';
     if (mode === 'ship') {
-      const ref = ship.ref;
-      $('nav').innerHTML = `<div class="big">${speed(ship.speed || 0)}</div><div class="bar"><b style="width:${Math.min(100, ship.throttle / 3 * 100)}%"></b></div><div>${auto.target ? 'Piloto automático' : surface.lander ? 'Descenso automático' : surface.landed ? 'Motores apagados · X para despegar' : `Potencia ${Math.round(ship.throttle * 100)} % · máx. ${speed(ship.vmax || 0)}`}</div><div>${ref ? `${surface.landed ? (surface.landed.water ? 'Sobre el agua, en ' : 'En la superficie ') : `${dist(altitude())} `}` : 'Espacio interestelar'}<span></span></div>${surface.g > 1e-7 && ref.kind !== 'star' ? `<div>Gravedad ${fmt(surface.g * 1000, surface.g < 1e-5 ? 4 : 2)} m/s²${surface.assist ? '' : ' · sin asistencia'}</div>` : ''}<div class="path"></div>`;
+      const ref = ship.ref, c = ship.craft, tank = (n, v) => `<div class="tank${v < 0.2 ? ' low' : ''}"><span>${n}</span><i><b style="width:${v * 100}%"></b></i></div>`;
+      $('nav').innerHTML = `<div class="big">${speed(ship.speed || 0)}</div>${surface.landed || orbit.body ? '' : `<div class="bar"><b style="width:${ship.throttle * 100}%"></b></div>`}<div>${orbit.body ? (orbit.settled ? 'En órbita · W para salir' : 'Entrando en órbita') : auto.target ? 'Piloto automático' : surface.lander ? 'Descenso automático' : surface.landed ? 'Motores apagados · X para despegar' : `${keys.KeyS ? 'Frenando' : keys.KeyW ? 'Acelerando' : ship.speed > 0.001 ? 'Por inercia' : 'Detenida'} · potencia ${Math.round(ship.throttle * 100)} % · máx. ${speed(ship.vmax || 0)}`}</div><div>${ref ? `${surface.landed ? (surface.landed.water ? 'Sobre el agua, en ' : 'En la superficie ') : `${dist(altitude())} `}` : 'Espacio interestelar'}<span></span></div>${surface.g > 1e-7 && ref.kind !== 'star' ? `<div>Gravedad ${fmt(surface.g * 1000, surface.g < 1e-5 ? 4 : 2)} m/s²${surface.assist ? '' : ' · sin asistencia'}</div>` : ''}${rules.explore ? '' : tank('Combustible', c.fuel / c.spec.fuel) + tank('Oxígeno', c.o2 / c.spec.o2)}<div class="path"></div>`;
       if (ref) $('nav').querySelector('span').textContent = surface.landed?.water ? con('', ref.name) : con('de', ref.name);
       $('nav').querySelector('.path').textContent = where().map((w) => w[1]).join(' › ');
     } else {
@@ -928,7 +1074,7 @@ async function start() {
     hud(now);
   }
   openMenu(); started = true;
-  if (import.meta.env.DEV) window.deriva = { cat, auto, terrain, surface, base, landing, parkOnPad, placeIntro, SITES, set site(s) { site = s; }, get day() { return day; }, set jd(x) { jd = x; }, menu, intro, cockpit, engage, setTarget, openMenu, startIntro, endIntro, setView, prefs, get mode() { return mode; }, get introT() { return introT; }, set introT(t) { introT = t; }, ship, free, goTo, goBack, tap, trail, deep, quality, galaxy, setMode, keys, select, starTarget, getSystem, body, frame, renderer, camera, cam, local, milkyWay, pick,
+  if (import.meta.env.DEV) window.deriva = { get post() { return post; }, build, objective, rules, orbit, manage, setManage, approach, rescue, get done() { return done; }, get tutorial() { return tutorial; }, set tutorial(v) { tutorial = v; }, cat, auto, terrain, surface, base, landing, parkOnPad, placeIntro, SITES: MOON_SITES, set site(s) { site = s; }, get day() { return day; }, set jd(x) { jd = x; }, menu, intro, cockpit, engage, setTarget, openMenu, startIntro, endIntro, setView, prefs, get mode() { return mode; }, get introT() { return introT; }, set introT(t) { introT = t; }, ship, free, goTo, goBack, tap, trail, deep, quality, galaxy, setMode, keys, select, starTarget, getSystem, body, frame, renderer, camera, cam, local, milkyWay, pick,
     get active() { return active; }, get selected() { return selected; }, get jd() { return jd; }, get level() { return level; }, get world() { return world; }, set rate(r) { setRate(r); },
     /** Avanza la simulación sin depender del refresco de pantalla (pruebas) */
     advance(sec) { for (let t = 0; t < sec; t += 1 / 30) step(1 / 30, performance.now() / 1000); render(); hudT = 0; hud(performance.now()); } };

@@ -1,0 +1,54 @@
+// Vista previa de las naves, el piloto y la cabina, sin el juego. Arrastrar gira, la rueda acerca.
+import * as THREE from 'three';
+import { buildHull } from '/src/hulls.js';
+import { buildPilot } from '/src/pilot.js';
+import { Cockpit } from '/src/cockpit.js';
+
+const $ = (id) => document.getElementById(id), PIEZAS = ['motor', 'tanque', 'oxigeno', 'bodega', 'cabina'];
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, preserveDrawingBuffer: true }); document.body.prepend(renderer.domElement);
+renderer.autoClear = false;
+// Mismas escalas y luces que el juego: la geometría en metros dentro de un mundo en km
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 1e-3, 1e22), mundo = new THREE.Group(); mundo.scale.setScalar(0.001); scene.add(mundo);
+const sol = new THREE.DirectionalLight(0xffffff, 2.8), relleno = new THREE.HemisphereLight(0x9db4d6, 0x3a2a1c, 0.35); scene.add(sol, relleno);
+const estrellas = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(Array.from({ length: 4500 }, () => (Math.random() - 0.5) * 2000), 3)), new THREE.PointsMaterial({ color: 0x9aa4b5, size: 1.5, sizeAttenuation: false })); scene.add(estrellas);
+const V = { giro: 0.7, alto: 0.3, lejos: 1.25, angulo: 0, centro: null }; let modelo = null, cual = '', cabina = null, antes = 0;
+export const estado = { speed: 1240, power: 0, ref: 'Luna', alt: 184, target: 'Marte', targetDist: 7.8e7, aim: { x: 0.4, y: 0.3, ang: 0.5 }, date: '21 jun 2026', extras: { fuel: 0.72, o2: 0.93, accel: 1.4, warp: 60, alert: '' } };
+
+for (const p of PIEZAS) { const l = document.createElement('label'); l.innerHTML = `<input type="checkbox" checked data-p="${p}"> ${p}`; $('piezas').append(l, ' '); l.firstChild.onchange = (e) => modelo?.setPart?.(p, e.target.checked); $('resaltar').add(new Option(p, p)); }
+$('resaltar').onchange = (e) => modelo?.highlight?.(e.target.value || null);
+$('que').onchange = (e) => ver(e.target.value);
+
+export function ver(que) {
+  if (modelo) { mundo.remove(modelo); modelo.dispose(); modelo = null; }
+  cual = que; $('que').value = que;
+  if (que === 'primera' || que === 'tercera') { cabina ||= new Cockpit(); $('datos').textContent = ''; return; }
+  modelo = que === 'piloto' ? buildPilot() : buildHull(que); mundo.add(modelo);
+  for (const i of $('piezas').querySelectorAll('input')) modelo.setPart?.(i.dataset.p, i.checked);
+  modelo.highlight?.($('resaltar').value || null);
+  let mallas = 0, tri = 0; modelo.traverse((o) => { if (o.isMesh) { mallas++; tri += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3; } });
+  $('datos').textContent = `${mallas} mallas, ${tri.toLocaleString('es-AR')} triángulos`;
+}
+export function cuadro(t = performance.now()) {
+  const dt = Math.min(0.1, (t - antes) / 1000); antes = t;
+  const w = window.modelos.ancho || innerWidth, h = window.modelos.alto || innerHeight, s = +$('sol').value, dir = new THREE.Vector3(Math.sin(s), 0.55, Math.cos(s)).normalize(); renderer.setSize(w, h); camera.aspect = w / h; camera.near = cual === 'piloto' ? 1e-5 : 1e-3; camera.updateProjectionMatrix();
+  estado.power = +$('potencia').value; sol.position.copy(dir); renderer.clear(); $('rotulos').replaceChildren();
+  if (cual === 'primera' || cual === 'tercera') {
+    const e = { ...estado, ...($('extras').checked ? estado.extras : {}) }; camera.position.set(0, 0, 0);
+    if (cual === 'tercera') camera.quaternion.copy(cabina.cabinQuat(V.angulo, camera.aspect)); else camera.quaternion.identity();
+    renderer.render(scene, camera);
+    if (cual === 'tercera') cabina.renderCabin(renderer, camera, dir, 1, e, dt, V.angulo); else cabina.render(renderer, camera, dir, 1, e, dt);
+    return;
+  }
+  const L = (modelo.spec?.length || 1.6) * V.lejos * 0.001, c = V.centro || (cual === 'piloto' ? [0, -0.5, 0] : [0, 0, 0]), C = new THREE.Vector3(...c).multiplyScalar(0.001);
+  camera.position.set(Math.sin(V.giro) * Math.cos(V.alto), Math.sin(V.alto), Math.cos(V.giro) * Math.cos(V.alto)).multiplyScalar(L).add(C); camera.lookAt(C); camera.updateMatrixWorld();
+  modelo.update?.(estado.power, t / 1000, +$('patas').value);
+  renderer.render(scene, camera);
+  if ($('nombres').checked && modelo.anchors) for (const p of PIEZAS) { const v = modelo.anchors[p].clone().multiplyScalar(0.001).project(camera), e = document.createElement('span'); e.textContent = p; e.style.left = `${(v.x + 1) / 2 * w}px`; e.style.top = `${(1 - v.y) / 2 * h}px`; $('rotulos').append(e); }
+}
+const lienzo = renderer.domElement;
+lienzo.onpointerdown = (e) => lienzo.setPointerCapture(e.pointerId);
+lienzo.onpointermove = (e) => { if (!e.buttons) return; V.giro -= e.movementX * 0.006; V.angulo -= e.movementX * 0.004; V.alto = Math.max(-1.5, Math.min(1.5, V.alto + e.movementY * 0.006)); };
+lienzo.onwheel = (e) => { V.lejos = Math.max(0.15, Math.min(5, V.lejos * Math.exp(e.deltaY * 0.001))); };
+window.modelos = { V, ver, cuadro, estado, renderer, get modelo() { return modelo; }, get cabina() { return cabina; } };
+ver('colibri');
+renderer.setAnimationLoop((t) => { if (!window.modelos.quieto) cuadro(t); });

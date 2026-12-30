@@ -12,7 +12,14 @@ import { readFile } from 'node:fs/promises';
 import { Relief, decodeRelief, fillGaps, basins, faceDir, latLon } from './relief.js';
 import { geography } from './geography.js';
 import { geoOf, reliefSpec, reliefOf } from './worlds.js';
-import { surfaceGravity, influenceOf } from './gravity.js';
+import { surfaceGravity, influenceOf, gmOf } from './gravity.js';
+import { Ship } from './ship.js';
+import { Craft, G0 } from './craft.js';
+import { Orbiter, orbitSpeed } from './orbit.js';
+import { turnRate } from './flight.js';
+import { rules, canLand, orbitRadius, limitRadius, captureRadius } from './rules.js';
+import { Outpost, KIT, MACHINES } from './outpost.js';
+import { MOON_SITES, bestSite } from './sites.js';
 
 test('UPos conserva metros a 50.000 años luz', () => {
   const a = UPos.fromLy(50000, -12000, 300);
@@ -74,10 +81,11 @@ test('Calidad automática: baja solo con lentitud sostenida y la pestaña oculta
   q.set('alta'); run(q, 20, 20); assert.equal(q.level, 'alta'); // elegida a mano: se respeta
 });
 
-test('Piloto automático: llega, no se pasa y rodea un planeta en el camino', () => {
-  const at = (x, y, z) => UPos.fromKm(x, y, z), planet = { kind: 'body', radius: 6371, upos: at(0, 0, 0) };
+test('Piloto automático: llega, no se pasa y rodea un planeta en el camino', (c) => {
+  rules.explore = true; c.after(() => { rules.explore = false; }); // el motor rápido: también entre estrellas
+  const at = (x, y, z) => UPos.fromKm(x, y, z), planet = { look: { type: 'rock' }, kind: 'body', radius: 6371, upos: at(0, 0, 0) };
   for (const [x, y] of [[-6771, 0], [-6771, 10], [-50000, 3000]]) for (const D of [4e5, 6e8, 4e13, 2e19]) {
-    const target = { kind: 'body', radius: 1737, upos: at(D, 0, 0) }, ship = { pos: at(x, y, 0), hull: { speed: 1 } }, ap = new Autopilot();
+    const target = { kind: 'body', id: 'moon', real: true, look: { type: 'rock' }, radius: 1737, upos: at(D, 0, 0) }, ship = { pos: at(x, y, 0), hull: { speed: 1 } }, ap = new Autopilot();
     ap.start(target, ship.pos);
     let t = 0, low = Infinity, o;
     for (; t < 200; t += 1 / 30) {
@@ -93,24 +101,143 @@ test('Piloto automático: llega, no se pasa y rodea un planeta en el camino', ()
   }
 });
 
-test('Despegue: nunca se hunde en la Tierra, no da saltos y termina mirando a la Luna', () => {
-  const up = new THREE.Vector3(1, 0, 0), r0 = 6371.05;
-  for (const a of [0, 0.5, 1.5, 2.6, 3.14, 4.5]) {
-    const moon = new THREE.Vector3(Math.cos(a) * 384400, 20000, Math.sin(a) * 384400);
+test('Despegue: sale de la Luna sin hundirse ni dar saltos y termina en órbita, mirando a Marte', () => {
+  const R = 1737.4, up = new THREE.Vector3(1, 0, 0), r0 = R - 1.9;
+  for (const a of [0, 0.5, 1.5, 2.2, 4.5]) {
+    const mars = new THREE.Vector3(Math.cos(a) * 1.3e8, 4e6, Math.sin(a) * 1.3e8);
     let last = null, high = r0;
     for (let t = 0; t <= DURATION; t += 0.1) {
-      const p = pose(t, up, r0, moon), r = p.rel.length();
-      assert.ok(r > high - 1e-6 && r < 30000, `baja en ${t}`); high = r;
+      const p = pose(t, up, r0, mars), r = p.rel.length();
+      assert.ok(r > high - 1e-6 && r < R * 1.3, `baja en ${t}`); high = r;
       const q = p.quat.clone();
       if (last) assert.ok(last.angleTo(q) < 0.06, `giro brusco en ${t}: ${last.angleTo(q)}`);
       last = q;
     }
-    const p = pose(DURATION, up, r0, moon), f = new THREE.Vector3(0, 0, -1).applyQuaternion(p.quat), to = moon.clone().sub(p.rel);
+    const p = pose(DURATION, up, r0, mars), f = new THREE.Vector3(0, 0, -1).applyQuaternion(p.quat), to = mars.clone().sub(p.rel);
     assert.ok(f.angleTo(to) < 0.01);
-    const c = p.rel.clone().negate(), along = c.dot(f); // la Tierra no tapa la Luna
-    assert.ok(along < 0 || Math.sqrt(c.lengthSq() - along * along) > 6371);
+    const c = p.rel.clone().negate(), along = c.dot(f); // la Luna no tapa Marte
+    assert.ok(along < 0 || Math.sqrt(c.lengthSq() - along * along) > R, `tapado con ${a}`);
   }
-  assert.equal(climb(IGNITION), 0);
+});
+
+test('Base de salida: siempre hay una con el Sol sobre el horizonte', () => {
+  for (let i = 0; i < 24; i++) for (let k = 0; k < 24; k++) {
+    const v = (a) => new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), sun = v(i / 24 * 6.283), s = new THREE.Vector3(...bestSite(sun, v(k / 24 * 6.283)).dir).dot(sun);
+    assert.ok(s > 0.05, `Sol a ${s}`);
+  }
+  assert.equal(MOON_SITES.length, 12);
+});
+
+// ---------------------------------------------------------------- vuelo
+const planet = (id, radius, mass, extra = {}) => ({ id, name: id, kind: 'body', real: true, radius, mass, look: { type: 'rock' }, upos: new UPos(), quat: new THREE.Quaternion(), ...extra });
+const DT = 1 / 30, NOSE = new THREE.Vector3(0, 0, -1);
+/** Nave en un sistema de un solo mundo, a `d` km de su centro, mirándolo */
+const flight = (b, d, hull = 'colibri') => {
+  const s = new Ship(hull); s.place(b, new THREE.Vector3(0, 0, d), new THREE.Vector3(0, 0, -1));
+  const free = () => s.rel.length() - (limitRadius(b) || b.radius);
+  return { s, free, run(sec, keys = {}, order) { for (let t = 0; t < sec - 1e-9; t += DT) { s.helm.turn(DT, s.quat, s.hull, s.speed); s.move(DT, keys, free(), { bodies: [b] }, order?.(), { alt: free(), up: s.rel.clone().normalize(), g: 0, near: canLand(b), radius: b.radius, assist: true }); } } };
+};
+
+test('Vuelo: acelera a 1 g como dice la física, sigue por inercia y no tiene marcha atrás', () => {
+  for (const hull of ['colibri', 'hornero', 'condor']) {
+    const { s, run } = flight(planet('neptune', 24600, 17), 4e10, hull), g = s.craft.spec.g * G0;
+    run(6); assert.ok(s.warp > 599); const full = s.craft.fuel;
+    run(10, { KeyW: true }); assert.ok(Math.abs(s.speed / (g * 600 * 10) - 1) < 0.01, `${hull}: ${s.speed} km/s en 10 s`);
+    s.craft.fuel = full * 50; // tanque de prueba: que alcance para llegar al tope
+    s.vel.setLength(4990); run(20, { KeyW: true }); assert.ok(Math.abs(s.speed - 5000) < 1e-6, `${hull}: tope ${s.speed}`);
+    run(5); assert.ok(Math.abs(s.speed - 5000) < 1e-6, 'pierde velocidad sin tocar nada');
+    s.vel.setLength(50); const dir = s.vel.clone().normalize();
+    run(30, { KeyS: true }); assert.ok(s.speed < 1e-6, `${hull}: no frena`);
+    assert.ok(s.vel.dot(dir) >= -1e-9, 'va marcha atrás');
+  }
+});
+
+test('Combustible: sigue la ecuación del cohete, y sin él no hay empuje', () => {
+  const c = new Craft('colibri'); assert.ok(Math.abs(c.dv - 10000 * Math.log(2)) < 1e-6);
+  for (let i = 0; i < 1000; i++) c.burn(3); assert.ok(Math.abs(c.dv - (10000 * Math.log(2) - 3000)) < 1e-6);
+  const { s, run } = flight(planet('neptune', 24600, 17), 4e10); s.craft.fuel = 0; run(5, { KeyW: true }); assert.equal(s.speed, 0);
+  c.fill(); c.breathe(86400); assert.ok(Math.abs(c.o2 - (12 - 0.84)) < 1e-9);
+  c.store('hielo', 99); assert.equal(c.load, 6); c.iceToO2(); assert.ok(Math.abs(c.o2 - 12) < 1e-9 && c.load < 6);
+  const d = new Craft('colibri'); d.restore(JSON.parse(JSON.stringify(c.save()))); assert.deepEqual(d.save(), c.save());
+});
+
+test('Vuelo: a velocidad de crucero se gira mucho menos, y girar no cambia el rumbo', () => {
+  const { s, run } = flight(planet('neptune', 24600, 17), 2e8);
+  const spin = (v) => { s.vel.copy(NOSE).applyQuaternion(s.quat).multiplyScalar(v); s.speed = v; s.warp = 60; s.helm.stop(); const q = s.quat.clone(); for (let t = 0; t < 1; t += DT) { s.steer(1, 0); s.helm.turn(DT, s.quat, s.hull, v); } return q.angleTo(s.quat); };
+  const slow = spin(0), fast = spin(5000);
+  assert.ok(slow > 0.7 && fast < slow * 0.2, `quieta ${slow}, crucero ${fast}`);
+  assert.ok(turnRate({ turn: 1.6 }, 0) < turnRate({ turn: 6 }, 0));
+  const v = s.vel.clone(); run(1); assert.ok(s.vel.angleTo(v) < 1e-6);
+});
+
+test('Órbita: captura sin pasarse, a la velocidad real, y dura', () => {
+  const cases = [planet('moon', 1737.4, 0.0123), planet('mars', 3389.5, 0.1074), planet('earth', 6371, 1), planet('jupiter', 69911, 317.8, { look: { type: 'gas' } }), planet('saturn', 58232, 95.2, { look: { type: 'gas' }, ring: {} }), planet('phobos', 11.3, 1.8e-9)];
+  for (const b of cases) for (const hull of ['colibri', 'condor']) {
+    const { s, run, free } = flight(b, b.radius * 60 + 2e5, hull), o = new Orbiter(), floor = limitRadius(b) || b.radius;
+    s.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), b.radius / s.rel.length()));
+    let t = 0; while (s.rel.length() > captureRadius(b) && t < 200) { run(DT, { KeyW: true }); t += DT; }
+    assert.ok(t < 200, `${b.id}: no llega`);
+    o.start(s, b); let low = Infinity, done = 0;
+    for (t = 0; t < 40; t += DT) { if (o.update(DT, s, floor)) done = t; low = Math.min(low, s.rel.length()); }
+    assert.ok(done && done < 25, `${b.id} ${hull}: tarda ${done} s`);
+    assert.ok(low > orbitRadius(b) * 0.97, `${b.id}: baja a ${low / b.radius} radios`);
+    const was = s.rel.clone();
+    for (t = 0; t < 60; t += DT) o.update(DT, s, floor);
+    assert.ok(Math.abs(s.rel.length() / orbitRadius(b) - 1) < 1e-3 && Math.abs(s.speed / Math.sqrt(gmOf(b) / orbitRadius(b)) - 1) < 1e-2);
+    const turned = (orbitSpeed(b, orbitRadius(b)) * 60 * 60 / orbitRadius(b)) % (2 * Math.PI), seen = was.angleTo(s.rel);
+    assert.ok(Math.abs(Math.min(turned, 2 * Math.PI - turned) - seen) < 0.05, `${b.id}: giró ${seen}, esperado ${turned}`);
+    assert.ok(free() > 0);
+  }
+});
+
+test('Órbita: también sube desde el suelo sin tocarlo', () => {
+  const b = planet('moon', 1737.4, 0.0123), { s } = flight(b, 1737.4 + 0.03), o = new Orbiter(); o.start(s, b);
+  let ok = 0, last = 0; for (let t = 0; t < 120 && !ok; t += DT) { if (o.update(DT, s, b.radius)) ok = t; assert.ok(s.rel.length() > last - 0.5); last = s.rel.length(); }
+  assert.ok(ok > 10 && ok < 100, `tarda ${ok} s`);
+});
+
+test('Reglas: en la historia solo se aterriza en la Luna y Marte; en lo demás hay un límite que no se cruza', () => {
+  const moon = planet('moon', 1737.4, 0.0123), mars = planet('mars', 3389.5, 0.1), venus = planet('venus', 6051.8, 0.815), jup = planet('jupiter', 69911, 317.8, { look: { type: 'gas' } });
+  assert.deepEqual([moon, mars, venus, jup].map(canLand), [true, true, false, false]);
+  for (const b of [venus, jup]) {
+    const { s, run } = flight(b, orbitRadius(b));
+    for (let i = 0; i < 60; i++) { run(1, { KeyW: true, ShiftLeft: true }); assert.ok(s.rel.length() >= limitRadius(b) - 1e-6, `${b.id} ${i}: ${s.rel.length() - limitRadius(b)} km`); }
+    assert.ok(limitRadius(b) > b.radius * 1.5 && limitRadius(b) < orbitRadius(b));
+  }
+  rules.explore = true; assert.deepEqual([venus, jup].map(canLand), [true, false]); rules.explore = false;
+});
+
+test('Puesto automático: produce lo mismo de a pasos que de un salto, sin pasar límites ni quedar en negativo', () => {
+  const make = () => { const p = new Outpost(); for (const id in KIT) assert.ok(p.build(id)); return p; };
+  const a = make(), b = make(); a.run(240); for (let i = 0; i < 24000; i++) b.run(0.01);
+  for (const r in a.stock) { assert.ok(Math.abs(a.stock[r] - b.stock[r]) < 0.002, `${r}: ${a.stock[r]} y ${b.stock[r]}`); assert.ok(a.stock[r] >= 0 && a.stock[r] <= a.limit + 1e-9); }
+  assert.ok(a.stock.metal > 0.06);
+  const p = make(); p.run(1); assert.ok(Math.abs(p.stock.hielo - 0.4) < 1e-6 && Math.abs(p.stock.metal - 0.03) < 1e-6 && Math.abs(p.stock.regolito - 0.15) < 1e-6);
+  assert.ok(!p.can('electrolizador')); let h = 0; while (!p.can('electrolizador')) { p.run(0.1); h += 0.1; } assert.ok(h < 2); // alcanza el metal en unos minutos de juego
+  assert.ok(p.build('electrolizador') && p.stock.metal < 0.005);
+  const r = p.rates(); assert.ok(r.load <= p.supply + 1e-6 && Object.values(r.why).includes('Falta energía')); // ahora hace falta otro reactor
+  const q = new Outpost(); q.build('extractor'); q.run(10); assert.equal(q.stock.hielo, 0); // sin energía no hay nada
+  const s = new Outpost(JSON.parse(JSON.stringify(p.save()))); assert.deepEqual(s.save(), p.save());
+  a.count.reactor = 5; a.count.electrolizador = 20; a.count.extractor = 1; a.run(1000); const f = a.rates(); assert.ok(f.k.electrolizador < 1 && a.stock.oxigeno > a.limit - 1e-6);
+  assert.ok(Object.values(MACHINES).every((m) => m.cost > 0));
+});
+
+test('Viaje: de la Luna a Marte en unos 8 minutos, con el piloto y la inercia reales', () => {
+  const moon = planet('moon', 1737.4, 0.0123), mars = planet('mars', 3389.5, 0.1074, { upos: UPos.fromKm(1.35e8, 0, 3e6) });
+  for (const [hull, max] of [['colibri', 700], ['condor', 700]]) {
+    const s = new Ship(hull), ap = new Autopilot(); s.place(moon, new THREE.Vector3(0, 0, orbitRadius(moon)), NOSE); ap.start(mars, s.pos);
+    let t = 0, d = Infinity;
+    for (; t < 900; t += DT) {
+      const free = Math.min(...[moon, mars].map((b) => s.pos.sub(b.upos, new THREE.Vector3()).length() - b.radius));
+      d = mars.upos.sub(s.pos, new THREE.Vector3()).length(); if (d < captureRadius(mars)) break;
+      if (d < 3e5) s.setRef(mars); assert.ok(free > 0, 'toca un mundo');
+      s.move(DT, {}, free, { bodies: [moon, mars] }, ap.update(s, [moon, mars], free), {});
+      assert.ok(s.speed <= 5000);
+    }
+    assert.ok(t > 300 && t < max, `${hull}: ${t} s, quedan ${d} km`);
+    const o = new Orbiter(); s.setRef(mars); o.start(s, mars); for (let k = 0; k < 40; k += DT) o.update(DT, s, mars.radius);
+    assert.ok(o.settled);
+  }
 });
 
 const load = async (id) => { const b = await readFile(new URL(`../public/relief/${id}.bin`, import.meta.url)); return decodeRelief(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };

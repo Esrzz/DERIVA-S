@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { isSolid } from './solid.js';
 import { gmOf } from './gravity.js';
+import { canLand, rules } from './rules.js';
 import { clamp, smooth } from './util.js';
 
 const M = 0.001, LOW = 0.03; // LOW: fracción del radio por debajo de la cual la nave gira con el mundo
@@ -45,7 +46,7 @@ export class Surface {
   floor(b) { return isSolid(b) ? b.radius + (b === this.ship.ref ? this.terrain.ground(b, this.ship.rel) : 0) + this.legs : b.radius * 1.0006 + 0.6; }
 
   /** Datos para que la nave se mueva sabiendo dónde está el suelo */
-  env() { return { alt: this.alt, up: this.up, g: this.g, assist: this.assist, near: !!this.body, floor: (b) => this.floor(b), hit: (v) => this.hit(v) }; }
+  env() { return { alt: this.alt, up: this.up, g: this.g, assist: this.assist, near: canLand(this.body), radius: this.ship.ref?.radius || 0, floor: (b) => this.floor(b), hit: (v) => this.hit(v) }; }
   hit(v) { if (v > 0.05) { this.events.push(['golpe', v]); this.ship.shake = Math.min(0.02, v * 0.05); } }
 
   touchDown(dir) {
@@ -55,11 +56,11 @@ export class Surface {
     const water = rel?.water(d.x, d.y, d.z);
     this.landed = { p: d.multiplyScalar(b.radius + h).addScaledVector(n, this.legs), q: look(f, n), ease: 0, water };
     this.landed.from = { p: s.rel.clone().applyQuaternion(inv), q: inv.multiply(s.body) };
-    this.lander = null; s.vel.set(0, 0, 0); s.speed = 0; this.events.push(['posada', b, water]);
+    this.lander = null; s.vel.set(0, 0, 0); s.speed = 0; s.warp = 1; s.retro = false; this.events.push(['posada', b, water]);
   }
   takeOff() {
     if (!this.landed) return;
-    this.landed = null; this.lift = 2.4; this.lander = null; this.events.push(['despegue', this.body]);
+    this.landed = null; this.lift = 2.4; this.lander = null; this.ship.vel.set(0, 0, 0); this.events.push(['despegue', this.body]);
   }
 
   /** Busca dónde bajar: de día, en tierra firme y en lo más llano que haya cerca */
@@ -85,10 +86,10 @@ export class Surface {
   }
   /** Descenso automático */
   land() {
-    const b = this.body, s = this.ship; if (!b?.relief || this.landed) return false;
+    const b = this.body, s = this.ship; if (!b?.relief || this.landed || !canLand(b)) return false;
     const inv = b.quat.clone().invert(), t = this.site();
     this.lander = { t, h: b.relief.ground(t.x, t.y, t.z), time: 0, f: new THREE.Vector3(0, 0, -1).applyQuaternion(s.quat).applyQuaternion(inv) };
-    this.lift = 0; this.assist = true;
+    this.lift = 0; this.assist = true; s.warp = 1; s.helm.stop();
     return true;
   }
   descend(dt) {
@@ -96,16 +97,17 @@ export class Surface {
     L.time += dt;
     const ramp = Math.min(1, L.time / 2.5), base = b.radius + L.h + this.legs, high = r0 - base, ang = d.angleTo(L.t), side = ang * b.radius;
     if (ang > 1e-9) { const ax = d.clone().cross(L.t); if (ax.lengthSq() > 0) d.applyAxisAngle(ax.normalize(), ang * (1 - Math.exp(-dt * 1.15 * ramp))); }
-    const hold = clamp(1.6 - side / Math.max(high, 0.02) / 2, 0.08, 1), down = Math.max(high * 0.62 * hold, 0.0022) * ramp;
+    const hold = clamp(1.6 - side / Math.max(high, 0.02) / 2, 0.08, 1), down = Math.max(high * 0.42 * hold, 0.0022) * ramp;
     let r = r0 - Math.min(down * dt, Math.max(high, 0));
     r = Math.max(r, b.radius + b.relief.ground(d.x, d.y, d.z) + this.legs);
     const now = d.clone().multiplyScalar(r); s.vel.copy(now).sub(p).divideScalar(dt).applyQuaternion(b.quat); s.speed = s.vel.length();
+    s.warp = rules.drive.real ? clamp(1.6 * Math.sqrt(high), 1, 60) : 1; s.speed /= s.warp; s.vel.divideScalar(s.warp);
     s.rel.copy(now).applyQuaternion(b.quat); s.sync();
     const up = d, f = flat(L.f, up); L.f.copy(f);
     const pitch = -1.25 * smooth(0.02, 1.2, high / b.radius) - 0.16 - 0.35 * smooth(0.05, 5, high);
     s.quat.slerp(b.quat.clone().multiply(look(f.clone().multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch)), up)), 1 - Math.exp(-dt * 1.6 * ramp));
     s.power += (clamp(0.35 + 0.4 * smooth(3, 0.01, high), 0, 1) - s.power) * (1 - Math.exp(-dt * 3));
-    this.eta = Math.log(Math.max(high, 0.004) / 0.004) / 0.62;
+    this.eta = Math.log(Math.max(high, 0.004) / 0.004) / 0.42;
     if (high < 0.0005 && side < 0.01) this.touchDown(L.t);
   }
   /** Después de mover la nave: decide si quedó apoyada y nivela el casco */
@@ -132,7 +134,7 @@ export class Surface {
       s.quat.premultiply(new THREE.Quaternion().setFromAxisAngle(f, right.dot(this.up) * k * (1 - Math.exp(-dt * 1.4)))).normalize();
     }
     const vn = s.vel.dot(this.up), side = Math.sqrt(Math.max(0, s.vel.lengthSq() - vn * vn));
-    if (this.alt < 0.0006 && side < 0.012 && vn < 0.001 && !keys.Space) this.touchDown();
+    if (canLand(b) && this.alt < 0.0006 && side < 0.012 && vn < 0.001 && !keys.Space) this.touchDown();
   }
   /** Orden para la nave mientras despega sola */
   climb(dt) {

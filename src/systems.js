@@ -96,6 +96,7 @@ export class Body {
     Object.assign(this, o); // id, name, parent, radius, orbit, look, ring, spin, info
     this.kind = o.kind || 'body';
     this.rel = new THREE.Vector3(); // respecto de la estrella, km
+    this.vel = new THREE.Vector3(); // ídem, km/s
     this.upos = new UPos();
     this.quat = new THREE.Quaternion();
     this.view = new THREE.Vector3(); // respecto de la cámara, km
@@ -111,8 +112,11 @@ export class Body {
 
   updatePosition(jd, origin) {
     if (this.orbit) {
+      const sec = (jd - this.jd) * 86400; if (sec) this.vel.copy(this.rel); // sec es NaN la primera vez
       this.orbit.positionAt(jd, this.rel);
       if (this.parent) this.rel.add(this.parent.rel);
+      if (sec > 0 || sec < 0) this.vel.sub(this.rel).divideScalar(-sec); else if (sec !== 0) this.vel.set(0, 0, 0);
+      this.jd = jd;
     }
     this.upos.copy(origin).addVec(this.rel);
   }

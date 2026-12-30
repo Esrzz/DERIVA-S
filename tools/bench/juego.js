@@ -106,6 +106,7 @@ export class Juego {
     for (const k in D.keys) D.keys[k] = false;
     D.menu.close(); D.setMode('ship'); D.auto.stop(); D.surface.reset(); D.surface.assist = true; D.setView('chase');
     Object.assign(D.ship, { throttle: 1, power: 0, shake: 0, shot: null, speed: 0, calm: false });
+    D.orbit?.stop(); D.setManage?.(false); if (D.rules) D.rules.explore = true; // sin combustible ni límites: se mide el dibujo
     D.rate = 1; D.jd = JD; D.getSystem(0).update(JD);
   }
   vec(x, y, z) { return new this.D.ship.rel.constructor(x, y, z); }
