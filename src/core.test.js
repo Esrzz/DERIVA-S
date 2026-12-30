@@ -6,7 +6,7 @@ import { Orbit, solveKepler } from './orbits.js';
 import { STOPS, MIN, MAX, toSlider, fromSlider, stepRate } from './timescale.js';
 import { pickLevel } from './scales.js';
 import { Quality } from './quality.js';
-import { Autopilot, stopDistance } from './autopilot.js';
+import { Autopilot, stopDistance, tripPlan, range } from './autopilot.js';
 import { pose, climb, DURATION, IGNITION } from './intro.js';
 import { readFile } from 'node:fs/promises';
 import { Relief, decodeRelief, fillGaps, basins, faceDir, latLon } from './relief.js';
@@ -340,4 +340,19 @@ test('Geografía: más gravedad, montañas más bajas; y ninguna luna chica con 
   const rock = (radius, mass) => reliefOf({ kind: 'body', id: 'x', radius, mass }, 'roca');
   assert.ok(rock(100) <= 7.01 && rock(6371) < 12 && rock(12000) < 12 && rock(6371) > 3);
   for (const b of Object.values(SAMPLES)) assert.ok(reliefOf(b, geoOf(b).kind) < b.radius * 0.012);
+});
+
+test('¿Alcanza para volver?: suma los tramos y avisa qué falta', () => {
+  const drive = { cap: 5000, warp: 600 }, c = new Craft('colibri'), far = 1.5e8;
+  const one = tripPlan(c, far, drive), solo = range(c, [far], drive), both = range(c, [far, far], drive);
+  assert.ok(Math.abs(one.fuel - solo.fuel) < 1e-9 && Math.abs(one.days - solo.days) < 1e-9);
+  assert.ok(both.ok && both.fuel > one.fuel * 1.5 && both.fuel < one.fuel * 2, 'la vuelta gasta menos: la nave pesa menos');
+  assert.equal(range(c, [far, 6e9], drive).lack, 'oxígeno');
+  c.fuel = 0.5; assert.equal(range(c, [far], drive, 4000).lack, 'combustible'); // no puede ni frenar
+  assert.ok(range(c, [far], drive, 300).fuel <= 0.5);
+});
+
+test('Título: el ancho de la letra va en una regla aparte (junto a «font», la versión publicada lo pierde)', async () => {
+  const css = await readFile(new URL('./style.css', import.meta.url), 'utf8');
+  for (const [rule] of css.matchAll(/\{[^}]*\}/g)) assert.ok(!(/font:/.test(rule) && /font-stretch:/.test(rule)), rule);
 });

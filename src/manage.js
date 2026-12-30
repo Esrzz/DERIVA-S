@@ -14,13 +14,16 @@ const STEPS = [
 export class Manage {
   /** on: { launch, rescue, drill, convert, refill, say } */
   constructor(ship, on) {
-    this.ship = ship; this.on = on; this.open = false; this.tab = 'nave'; this.job = null; this.yaw = 0.7; this.pitch = -0.25; this.t = 0; this.key = '';
+    this.ship = ship; this.on = on; this.open = false; this.tab = 'nave'; this.job = null; this.yaw = 0.7; this.pitch = -0.25; this.t = 0; this.key = ''; this.asking = false;
     // un clic no se pierde aunque el panel se redibuje
     $('manage').onpointerdown = () => { this.held = true; }; addEventListener('pointerup', () => setTimeout(() => { this.held = false; this.key = ''; }, 0));
+    $('manage').onkeydown = (e) => { if (e.code === 'Space') this.held = true; }; addEventListener('keyup', () => { if (this.held) setTimeout(() => { this.held = false; this.key = ''; }, 0); });
     $('manage').onclick = (e) => {
-      const b = e.target.closest('[data-do]'); if (!b) return; b.blur();
-      const { do: what } = b.dataset;
-      if (what === 'tab') this.tab = b.dataset.tab;
+      const b = e.target.closest('[data-do]'); if (!b) return; if (e.detail) b.blur(); // con el teclado, el foco queda en el panel
+      const { do: what } = b.dataset; if (what !== 'ask') this.asking = false;
+      if (what === 'ask') this.asking = true;
+      else if (what === 'keep') { /* no pedirlo */ }
+      else if (what === 'tab') this.tab = b.dataset.tab;
       else if (what === 'step') this.start(PARTS.indexOf(b.dataset.part));
       else if (what === 'skip') { this.job = null; const c = this.craft; c.fill(); ship.showParts(); }
       else if (what === 'build') on.build(b.dataset.id);
@@ -28,7 +31,7 @@ export class Manage {
       else if (what === 'auto') { this.post.auto = !this.post.auto; }
       else if (what === 'drill') this.job = { kind: 'drill', t: 0, time: DRILL };
       else on[what]?.();
-      this.draw(true);
+      this.draw(true); if (what === 'ask') $('manage').scrollTop = 1e5;
     };
     for (const p of [...PARTS, 'bodega']) $('tags').insertAdjacentHTML('beforeend', `<span data-part="${p}">${{ motor: 'Motor', tanque: 'Combustible', oxigeno: 'Oxígeno', bodega: 'Bodega' }[p]}</span>`);
   }
@@ -36,7 +39,7 @@ export class Manage {
   /** Paso del tutorial en curso (3: todo listo) */
   get step() { const c = this.craft, i = STEPS.findIndex((s) => !c.fit[s.part] || (s.fill && c[s.fill] < c.spec[s.fill] * 0.99)); return i < 0 ? 3 : i; }
   start(i) { if (!this.job && i === this.step) this.job = { kind: 'build', i, t: 0, time: BUILD + (STEPS[i].fill ? LOAD : 0) }; }
-  set(open) { this.open = open; this.key = ''; $('manage').hidden = $('tags').hidden = !open; document.body.dataset.manage = open ? 'on' : ''; if (!open) this.ship.model.highlight?.(null); }
+  set(open) { this.open = open; this.key = ''; this.asking = false; $('manage').hidden = $('tags').hidden = !open; document.body.dataset.manage = open ? 'on' : ''; if (!open) this.ship.model.highlight?.(null); else { this.draw(true); $('manage').focus({ preventScroll: true }); } }
   rotate(dx, dy) { this.yaw -= dx * 0.005; this.pitch = Math.min(1.2, Math.max(-1.2, this.pitch - dy * 0.005)); }
 
   update(dt, place) {
@@ -57,7 +60,7 @@ export class Manage {
   refill() { if (!this.job) this.job = { kind: 'fill', t: 0, time: LOAD }; }
 
   draw(force) {
-    if (!this.open) return;
+    if (!this.open || !this.place) return;
     const c = this.craft, s = this.ship, sp = c.spec, tutorial = this.place.tutorial, step = this.step, J = this.job, k = J ? Math.min(1, J.t / J.time) : 0;
     const bar = (v, low) => `<div class="gauge${low ? ' low' : ''}"><i style="width:${(v * 100).toFixed(1)}%"></i></div>`;
     const card = (part, title, on, body) => `<section class="card${on ? '' : ' off'}" data-part="${part}"><h3>${title}</h3>${on ? body : '<p>Sin instalar</p>'}</section>`;
@@ -78,9 +81,21 @@ export class Manage {
         ${this.place.moon ? `<button data-do="refill" class="on"${c.ready ? ' disabled' : ''}>${c.ready ? 'Tanques llenos' : 'Llenar tanques'}</button>` : ''}
         ${this.place.mars ? `<button data-do="drill" class="on"${c.load >= sp.hold - 0.01 ? ' disabled' : ''}>Extraer hielo (1 t)</button>` : ''}
         ${c.cargo.hielo > 0.001 && c.o2 < sp.o2 * 0.995 ? '<button data-do="convert">Hacer oxígeno con hielo</button>' : ''}
-        ${this.place.away ? '<button data-do="rescue" class="quiet">Pedir rescate</button>' : ''}`}</section>`}`;
-    if (force || html !== this.key) { this.key = html; if (!force && this.held) return; const y = $('manage').scrollTop; $('manage').innerHTML = html; $('manage').scrollTop = y; }
+        `}</section>${this.place.away && !J ? this.rescue(cargo) : ''}`}`;
+    if (force || html !== this.key) { this.key = html; if (!force && this.held) return; const y = $('manage').scrollTop; this.redraw(html); $('manage').scrollTop = y; }
     s.model.highlight?.(tutorial && step < 3 ? STEPS[step].part : null);
+  }
+  /** Al final y con confirmación: qué perdés y cuánto tarda */
+  rescue(cargo) {
+    const lost = cargo.length ? `Perdés la carga: ${cargo.map(([n, t]) => `${fmt(t, 2)} t de ${n}`).join(' y ')}.` : 'No llevás carga, así que no perdés nada más que tiempo.';
+    return `<section class="help">${this.asking ? `<h3>¿Pedir rescate?</h3><p>Te remolcan hasta la Luna y pasan 3 días. ${lost} Los tanques vuelven llenos${this.post.built ? ' y tu puesto en Marte sigue trabajando' : ''}.</p><div class="acts"><button data-do="keep" class="on">Seguir acá</button><button data-do="rescue" class="danger">Pedir rescate</button></div>` : '<button data-do="ask" class="quiet">Pedir rescate…</button>'}</section>`;
+  }
+  /** Cambia el contenido sin que el teclado pierda el lugar */
+  redraw(html) {
+    const el = $('manage'), a = document.activeElement, inside = el.contains(a), id = (b) => ['do', 'part', 'tab', 'res', 'id'].map((k) => b.dataset[k] || '').join('|'), was = inside && a !== el ? id(a) : '', armed = inside && this.keys;
+    el.innerHTML = html; if (!inside) { this.keys = false; return; }
+    const all = [...el.querySelectorAll('[data-do]:not(:disabled)')], next = (was && all.find((b) => id(b) === was)) || ((was || armed) && all.find((b) => b.matches('.on:not([data-do="tab"])')));
+    this.keys = !!was || !!armed; (next || el).focus({ preventScroll: true });
   }
   /** Pantalla del puesto automático */
   base(bar) {

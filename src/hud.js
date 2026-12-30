@@ -111,7 +111,7 @@ export const HELP = `
   <dt><kbd>W A S D</kbd></dt><dd>Acelerar, frenar (<kbd>S</kbd>) y corregir hacia los costados. Al soltar, seguís por inercia; no hay marcha atrás</dd>
   <dt><kbd>Espacio</kbd> <kbd>C</kbd></dt><dd>Subir y bajar</dd><dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>Rolar</dd>
   <dt><kbd>Shift</kbd></dt><dd>Doble aceleración</dd><dt><kbd>Rueda</kbd></dt><dd>Potencia del motor</dd>
-  <dt><kbd>T</kbd></dt><dd>Marcar como destino lo que está en la mira</dd><dt><kbd>Tab</kbd></dt><dd>Pasar al siguiente planeta o luna cercana</dd>
+  <dt><kbd>T</kbd></dt><dd>Marcar como destino lo que está en la mira</dd><dt><kbd>Tab</kbd></dt><dd>Pasar al siguiente planeta o luna cercana. En Gestión recorre los botones</dd>
   <dt><kbd>G</kbd></dt><dd>Piloto automático hacia el destino. Al llegar te deja en órbita. Acelerar te devuelve el control</dd><dt><kbd>R</kbd></dt><dd>Solo apuntar al destino</dd>
   <dt><kbd>X</kbd></dt><dd>Aterrizar o despegar. En la historia solo se puede en la Luna y en Marte</dd><dt><kbd>H</kbd></dt><dd>Encender o apagar la asistencia. Apagada, caés con la gravedad real de cada mundo</dd>
   <dt><kbd>V</kbd></dt><dd>Cambiar entre tercera persona y cabina</dd><dt><kbd>I</kbd></dt><dd>Abrir o cerrar la ficha completa</dd><dt><kbd>Flechas</kbd></dt><dd>Girar sin mouse</dd></dl>
@@ -121,7 +121,7 @@ export const HELP = `
   <dl><dt><kbd>Arrastrar</kbd></dt><dd>Girar alrededor del foco</dd><dt><kbd>Rueda</kbd></dt><dd>Acercar o alejar, de metros a millones de años luz</dd>
   <dt><kbd>Clic</kbd></dt><dd>Seleccionar y ver su ficha, sin moverte</dd><dt><kbd>Doble clic</kbd></dt><dd>Viajar hacia el astro</dd><dt><kbd>Retroceso</kbd></dt><dd>Volver a la vista anterior</dd><dt><kbd>W A S D</kbd></dt><dd>Desplazar la vista</dd></dl>
   <h3>General</h3>
-  <dl><dt><kbd>Esc</kbd></dt><dd>Menú (si el puntero está capturado, primero lo suelta)</dd><dt><kbd>F</kbd></dt><dd>Pasar de la nave al mapa</dd><dt><kbd>M</kbd></dt><dd>Gestión de la nave: motor, combustible, oxígeno y bodega</dd><dt><kbd>/</kbd></dt><dd>Buscar</dd><dt><kbd>,</kbd> <kbd>.</kbd> <kbd>P</kbd></dt><dd>Tiempo: más lento, más rápido, pausa (o el control deslizante)</dd>
+  <dl><dt><kbd>Esc</kbd></dt><dd>Menú (si el puntero está capturado, primero lo suelta)</dd><dt><kbd>F</kbd></dt><dd>Pasar de la nave al mapa. El piloto automático sigue mientras mirás</dd><dt><kbd>M</kbd></dt><dd>Gestión de la nave: motor, combustible, oxígeno y bodega</dd><dt><kbd>/</kbd></dt><dd>Buscar</dd><dt><kbd>P</kbd></dt><dd>Pausar o reanudar</dd>
   <dt><kbd>O</kbd> <kbd>L</kbd> <kbd>B</kbd></dt><dd>Órbitas, etiquetas, asteroides y cometas</dd></dl>
   <h3>Datos</h3>
   <p>Estrellas: <a href="https://www.astronexus.com/projects/hyg" target="_blank" rel="noopener">HYG v4.1</a>, de David Nash (CC BY-SA 4.0), convertida a coordenadas eclípticas y ampliada con estrellas del NASA Exoplanet Archive.

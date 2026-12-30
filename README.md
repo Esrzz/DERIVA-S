@@ -9,7 +9,7 @@ Hecho con JavaScript, Three.js y Vite; Python (solo librería estándar) prepara
 
 ```
 npm install
-npm run dev      # http://localhost:5173
+npm run dev      # http://localhost:5173 (con ?dev al final: control para acelerar o frenar el tiempo, y botón «Hoy»)
 npm test         # pruebas automáticas
 npm run relief   # regenera public/relief desde los altímetros oficiales
 npm run bench    # motor de pruebas de rendimiento (ver tools/bench/README.md)

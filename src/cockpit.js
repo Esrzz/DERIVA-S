@@ -83,14 +83,14 @@ export class Cockpit {
     const big = (x, t, y, size = 60) => { x.fillStyle = ink; x.font = `600 ${size}px ${FONT}`; x.fillText(t, 24, y, 464); };
     const small = (x, t, y) => { x.fillStyle = dim; x.font = `28px ${FONT}`; x.fillText(t, 24, y, 464); };
     const corner = (x, t) => { x.fillStyle = ink; x.font = `600 26px ${FONT}`; x.textAlign = 'right'; x.fillText(t, 488, 40, 200); x.textAlign = 'left'; };
-    const bar = (x, name, v, y, color = ink) => {
+    const bar = (x, name, v, y, color = ink, text = `${Math.round(v * 100)} %`) => {
       const low = v < 0.2; x.fillStyle = low && color !== ink ? bad : dim; x.font = `26px ${FONT}`; x.fillText(name, 24, y + 20, 140);
       x.fillStyle = '#2a251d'; x.fillRect(172, y, 220, 22); x.fillStyle = low && color !== ink ? bad : color; x.fillRect(172, y, 220 * Math.min(1, Math.max(0, v)), 22);
-      x.textAlign = 'right'; x.fillText(`${Math.round(v * 100)} %`, 488, y + 20, 90); x.textAlign = 'left';
+      x.textAlign = 'right'; x.fillText(text, 488, y + 20, 94); x.textAlign = 'left';
     };
     const has = Number.isFinite, extra = has(s.fuel) || has(s.o2);
     let x = base(L, 'Velocidad'); if (has(s.accel)) corner(x, `${fmt(s.accel, 1)} g`); big(x, speed(s.speed || 0), extra ? 104 : 118);
-    if (extra) { let y = 142; bar(x, 'Motor', s.power || 0, y); if (has(s.fuel)) bar(x, 'Tanque', s.fuel, y += 46, cold); if (has(s.o2)) bar(x, 'Oxígeno', s.o2, y += 46, cold); } else bar(x, 'Motor', s.power || 0, 172);
+    if (extra) { let y = 142; bar(x, 'Motor', s.power || 0, y); if (has(s.fuel)) bar(x, 'Tanque', s.fuel, y += 46, cold, s.fuelText); if (has(s.o2)) bar(x, 'Oxígeno', s.o2, y += 46, cold, s.o2Text); } else bar(x, 'Motor', s.power || 0, 172);
     x = base(C, 'Rumbo'); if (s.warp > 1.05) corner(x, `Tiempo ×${fmt(s.warp, s.warp < 10 ? 1 : 0)}`);
     x.strokeStyle = dim; x.lineWidth = 2;
     for (const r of [40, 80, 118]) { x.beginPath(); x.arc(256, 160, r, 0, 7); x.stroke(); }
@@ -104,8 +104,10 @@ export class Cockpit {
       x.font = `600 28px ${FONT}`; const words = String(s.alert).split(' '), rows = ['']; for (const w of words) { const n = rows[rows.length - 1], t = n ? `${n} ${w}` : w; if (n && rows.length < 2 && x.measureText(t).width > 456) rows.push(w); else rows[rows.length - 1] = t; }
       const h = 20 + rows.length * 34; x.fillStyle = '#b8331b'; x.fillRect(0, 288 - h, 512, h); x.fillStyle = '#fff'; x.textAlign = 'center'; rows.forEach((t, i) => x.fillText(t, 256, 288 - h + 37 + i * 34, 480)); x.textAlign = 'left';
     }
-    x = base(R, s.ref ? `Altura sobre ${con('', s.ref)}` : 'Espacio interestelar'); big(x, s.ref ? dist(s.alt) : '—', 118);
-    small(x, s.target ? `${s.target}: ${dist(s.targetDist)}` : 'Sin destino', 184); small(x, s.date || '', 232);
+    x = base(R, s.ref ? `Altura sobre ${con('', s.ref)}` : 'Espacio interestelar'); big(x, s.ref ? dist(s.alt) : '—', 100);
+    x.fillStyle = ink; x.font = `600 28px ${FONT}`; x.fillText(s.status || '', 24, 146, 464);
+    small(x, s.target ? `${s.target}: ${dist(s.targetDist)}` : 'Sin destino', 188); small(x, s.date || '', s.back ? 270 : 230);
+    if (s.back) { x.fillStyle = s.back.ok ? dim : bad; x.font = `28px ${FONT}`; x.fillText(`${s.back.name}: ${s.back.ok ? 'alcanza' : s.back.text}`, 24, 230, 464); }
   }
 
   /** Dibuja la escena propia encima de lo que ya está en pantalla */

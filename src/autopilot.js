@@ -21,9 +21,25 @@ export function avoid(dir, v, radius, reach) {
 
 /** Estimación de un viaje con el motor actual: acelerar, seguir por inercia y frenar. `left` en km */
 export function tripPlan(craft, left, drive) {
-  const a = craft.accel; if (!a || left <= 0) return null;
-  const peak = Math.min(drive.cap, craft.dv * 0.97 / 2, Math.sqrt(a * left)), sec = 2 * peak / a + Math.max(0, left - peak * peak / a) / peak;
-  return { days: sec / 86400, minutes: sec / drive.warp / 60, fuel: craft.mass * (1 - Math.exp(-2 * peak / ENGINE.ve)) };
+  return left > 0 ? leg(craft.mass, craft.fuel, craft.accel, left, drive) : null;
+}
+/** Un tramo que termina frenado. `v`: velocidad con la que ya venís. null: no hay combustible ni para frenar */
+export function leg(mass, fuel, a, left, drive, v = 0) {
+  if (!a || fuel <= 0) return null;
+  const dv = ENGINE.ve * Math.log(mass / (mass - fuel)) * 0.97; if (dv < v) return null;
+  left = Math.max(left, v * v / (2 * a));
+  const peak = Math.max(v, Math.min(drive.cap, (dv + v) / 2, Math.sqrt(a * left + v * v / 2))), use = 2 * peak - v;
+  const sec = use / a + (peak > 0 ? Math.max(0, left - (peak * peak - v * v / 2) / a) / peak : 0);
+  return { days: sec / 86400, minutes: sec / drive.warp / 60, fuel: mass * (1 - Math.exp(-use / ENGINE.ve)) };
+}
+/** ¿Alcanza para todos los tramos seguidos? legs: distancias en km; en el primero se cuenta la velocidad actual */
+export function range(craft, legs, drive, v = 0) {
+  let mass = craft.mass, fuel = craft.fuel, days = 0;
+  for (const left of legs) {
+    const p = leg(mass, fuel, craft.accel, left, drive, v); if (!p) return { ok: false, lack: 'combustible' };
+    mass -= p.fuel; fuel -= p.fuel; days += p.days; v = 0;
+  }
+  return { ok: days <= craft.days, lack: days <= craft.days ? '' : 'oxígeno', fuel: craft.fuel - fuel, days };
 }
 
 export class Autopilot {
