@@ -12,7 +12,7 @@ Juego espacial, JS + three + Vite. Mapa de archivos: tabla de README.md (buscar 
 - Distancias de órbita y aterrizaje: solo desde `rules.js`.
 - Abrir o cerrar la computadora no debe tocar pantalla completa ni captura del mouse.
 - `public/data` y `public/relief` se generan con `tools/*.py`.
-- Repo público: no subir audio de `src/musica`.
+- Repo público: no subir audio de `src/musica`, salvo las copias `.m4a` nombradas en `.gitignore`.
 - No editar `src/` con una prueba de navegador corriendo (recarga). En dev, `window.deriva` expone el estado.
 - `main.js` e `interior.js` pesan 150 KB: grep y leer por partes. Algunos archivos usan CRLF.
 - Al terminar: `npm test`, `npm run build`, verlo en el juego; si cambió lo jugable, ayuda (`hud.js`) y README.

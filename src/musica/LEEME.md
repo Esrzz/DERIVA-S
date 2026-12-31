@@ -7,4 +7,4 @@ El juego toma solo los archivos que dejes acá (`.mp3`, `.ogg`, `.m4a`, `.opus`,
 
 Después de agregar archivos hay que recargar la página o volver a compilar.
 
-Este repositorio es público: subí solo música tuya o con licencia que lo permita. Los archivos de audio de esta carpeta están en `.gitignore`.
+Este repositorio es público: subí solo música tuya o con licencia que lo permita. Los archivos de audio de esta carpeta están en `.gitignore`, salvo las copias `.m4a` nombradas ahí, que van en la versión publicada. Cloudflare acepta hasta 25 MB por archivo. Si un tema está en dos formatos, suena uno solo.

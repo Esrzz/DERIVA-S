@@ -9,3 +9,6 @@ src/musica/**/*.m4a
 src/musica/**/*.opus
 src/musica/**/*.wav
 src/musica/**/*.flac
+# copias comprimidas que sí van en la versión pública
+!src/musica/fondo/Drifting Systems.m4a
+!src/musica/fondo/SpaceS Depths.m4a

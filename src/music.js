@@ -17,9 +17,9 @@ export class Tape {
     this.now = t; this.el.src = this.now.url; if (this.on) this.el.play().catch(() => {});
   }
 }
-/** Ordena los archivos encontrados: { ruta: url } → fondo y emisoras */
+/** Ordena los archivos encontrados: { ruta: url } → fondo y emisoras. Un tema en dos formatos (el .wav y su copia) cuenta una vez */
 export function sortTracks(files) {
-  const back = [], radio = new Map();
-  for (const [path, url] of Object.entries(files)) { const all = path.split('/'), p = all.slice(all.indexOf('musica') + 1), t = { name: p.at(-1).replace(/\.[^.]+$/, ''), url }; if (p[0] === 'fondo') back.push(t); else if (p[0] === 'radio') { const s = p.length > 2 ? p[1] : 'Tu música'; radio.set(s, [...(radio.get(s) || []), t]); } }
+  const back = [], radio = new Map(), seen = new Set();
+  for (const [path, url] of Object.entries(files)) { const id = path.replace(/\.[^.]+$/, ''); if (seen.has(id)) continue; seen.add(id); const all = path.split('/'), p = all.slice(all.indexOf('musica') + 1), t = { name: p.at(-1).replace(/\.[^.]+$/, ''), url }; if (p[0] === 'fondo') back.push(t); else if (p[0] === 'radio') { const s = p.length > 2 ? p[1] : 'Tu música'; radio.set(s, [...(radio.get(s) || []), t]); } }
   return { back, radio: [...radio] };
 }

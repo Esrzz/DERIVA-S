@@ -724,3 +724,6 @@ test('Estrellas dobles: la órbita de llegada de cada una nunca cae en la zona v
   for (const i of cat.pairs.keys()) { const s = new System(cat, i), { star: a, star2: b } = s; if (!b) continue; const { a: A, e } = b.orbit, targets = b.near ? [[a, b]] : [[a, b], [b, a]];
     for (const [t, o] of targets) { const r = orbitRadius(t); assert.ok(r > t.radius * 1.2, t.name); if (b.near) assert.ok(r - A * (1 + e) > limitRadius(o) * 0.98, `${t.name}: ${r} ${A} ${limitRadius(o)}`); else assert.ok(A * (1 - e) - r > 0 || r <= t.radius * 1.31, t.name); } }
 });
+test('Música: un tema en dos formatos cuenta una vez', async () => {
+  const { sortTracks } = await import('./music.js'), r = sortTracks({ './musica/fondo/A.m4a': 'a', './musica/fondo/A.wav': 'b', './musica/fondo/B.wav': 'c', './musica/radio/X/A.mp3': 'd' }); assert.deepEqual(r.back.map((t) => t.url), ['a', 'c']); assert.deepEqual(r.radio, [['X', [{ name: 'A', url: 'd' }]]]);
+});
