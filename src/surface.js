@@ -104,23 +104,33 @@ export class Surface {
     s.warp = rules.drive.real ? clamp(1.6 * Math.sqrt(high), 1, 60) : 1; s.speed /= s.warp; s.vel.divideScalar(s.warp);
     s.rel.copy(now).applyQuaternion(b.quat); s.sync();
     const up = d, f = flat(L.f, up); L.f.copy(f);
-    const pitch = -1.25 * smooth(0.02, 1.2, high / b.radius) - 0.16 - 0.35 * smooth(0.05, 5, high);
+    const pitch = -0.95 * smooth(0.02, 1.2, high / b.radius) - 0.16 - 0.3 * smooth(0.05, 5, high);
     s.quat.slerp(b.quat.clone().multiply(look(f.clone().multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch)), up)), 1 - Math.exp(-dt * 1.6 * ramp));
-    s.power += (clamp(0.35 + 0.4 * smooth(3, 0.01, high), 0, 1) - s.power) * (1 - Math.exp(-dt * 3));
+    s.power += (0 - s.power) * (1 - Math.exp(-dt * 1.2)); // el motor principal se apaga: bajan y frenan los de aterrizaje
     this.eta = Math.log(Math.max(high, 0.004) / 0.004) / 0.42;
     if (high < 0.0005 && side < 0.01) this.touchDown(L.t);
+  }
+  /** Motores de aterrizaje (ship.brake, 0 a 1): sostienen y frenan cerca del suelo, y dan todo en el despegue */
+  hold(dt, keys) {
+    const s = this.ship, b = this.body; let to = 0;
+    if (this.lift > 0) s.power = Math.min(s.power, 0.2); // los primeros metros los levantan estos, no el principal
+    if (b && !this.landed && canLand(b)) {
+      if (this.lift > 0) to = 1; else if (this.lander) to = 0.45 + 0.35 * smooth(12, 1, this.alt) + 0.2 * smooth(0.4, 0.03, this.alt) - 0.35 * smooth(0.012, 0.002, this.alt);
+      else if (this.alt < 3) to = smooth(3, 0.6, this.alt) * clamp(0.32 + Math.max(0, -s.vel.dot(this.up)) * 6 + (keys.Space ? 0.5 : 0) - (keys.KeyC ? 0.18 : 0), 0.1, 1);
+    }
+    s.brake = (s.brake || 0) + (to - (s.brake || 0)) * (1 - Math.exp(-dt * (this.landed ? 5 : 3))); if (s.brake < 0.003) s.brake = 0;
   }
   /** Después de mover la nave: decide si quedó apoyada y nivela el casco */
   settle(dt, keys, flying) {
     const s = this.ship, b = this.body;
     this.gear += ((b && this.alt < Math.max(0.35, s.length * 5) && s.speed < 0.6 ? 1 : 0) - this.gear) * (1 - Math.exp(-dt * 2.2));
-    const L = this.landed;
+    this.hold(dt, keys); const L = this.landed;
     if (L) {
       if (L.from) { // el último metro, suave
         L.ease = Math.min(1, L.ease + dt / 0.8); const k = smooth(0, 1, L.ease);
         s.rel.copy(L.from.p).lerp(L.p, k).applyQuaternion(b.quat); s.body.copy(b.quat).multiply(L.from.q.clone().slerp(L.q, k)); s.sync(); if (L.ease >= 1) L.from = null;
       }
-      s.power *= Math.exp(-dt * 2.5); s.speed = 0; s.level = null; s.roll = 0; s.bank.set(0, 0, 0);
+      s.power *= Math.exp(-dt * 2.5); s.speed = 0; s.level = null; s.roll = 0; s.bank.set(0, 0, 0); s.quat.copy(s.body); s.helm.stop(); // apoyada, la proa es la del casco: no queda ningún giro pendiente
       return;
     }
     s.level = null;
@@ -150,7 +160,7 @@ export class Surface {
   restore(o) {
     const s = this.ship, b = s.ref; this.reset(); if (!o || !b) return;
     s.rel.fromArray(o.rel).applyQuaternion(b.quat); s.quat.fromArray(o.quat).premultiply(b.quat); s.body.fromArray(o.body).premultiply(b.quat); s.sync();
-    if (o.landed) { this.landed = { p: new THREE.Vector3(...o.landed.p), q: new THREE.Quaternion(...o.landed.q), water: o.landed.water }; this.gear = 1; }
+    if (o.landed) { this.landed = { p: new THREE.Vector3(...o.landed.p), q: new THREE.Quaternion(...o.landed.q), water: o.landed.water }; this.gear = 1; s.body.copy(b.quat).multiply(this.landed.q); s.quat.copy(s.body); s.helm.stop(); }
     this.frame = b; this.prev.copy(b.quat);
   }
 }

@@ -29,7 +29,6 @@ import { FreeCam } from './freecam.js';
 import { Deck, MACH, ROOMS, RADIATOR } from './deck.js';
 import { Insertion, apsides, ZONE, scaleOf, canInsert } from './insertion.js';
 import { rules, canLand, orbitRadius, limitRadius, captureRadius } from './rules.js';
-import { Outpost, KIT, MACHINES } from './outpost.js';
 import { MOON_SITES, bestSite } from './sites.js';
 
 test('UPos conserva metros a 50.000 años luz', () => {
@@ -219,19 +218,9 @@ test('Reglas: en la historia solo se aterriza en la Luna y Marte; en lo demás h
   rules.explore = true; assert.deepEqual([venus, jup].map(canLand), [true, false]); rules.explore = false;
 });
 
-test('Puesto automático: produce lo mismo de a pasos que de un salto, sin pasar límites ni quedar en negativo', () => {
-  const make = () => { const p = new Outpost(); for (const id in KIT) assert.ok(p.build(id)); return p; };
-  const a = make(), b = make(); a.run(240); for (let i = 0; i < 24000; i++) b.run(0.01);
-  for (const r in a.stock) { assert.ok(Math.abs(a.stock[r] - b.stock[r]) < 0.002, `${r}: ${a.stock[r]} y ${b.stock[r]}`); assert.ok(a.stock[r] >= 0 && a.stock[r] <= a.limit + 1e-9); }
-  assert.ok(a.stock.metal > 0.06);
-  const p = make(); p.run(1); assert.ok(Math.abs(p.stock.hielo - 0.4) < 1e-6 && Math.abs(p.stock.metal - 0.03) < 1e-6 && Math.abs(p.stock.regolito - 0.15) < 1e-6);
-  assert.ok(!p.can('electrolizador')); let h = 0; while (!p.can('electrolizador')) { p.run(0.1); h += 0.1; } assert.ok(h < 2); // alcanza el metal en unos minutos de juego
-  assert.ok(p.build('electrolizador') && p.stock.metal < 0.005);
-  const r = p.rates(); assert.ok(r.load <= p.supply + 1e-6 && Object.values(r.why).includes('Falta energía')); // ahora hace falta otro reactor
-  const q = new Outpost(); q.build('extractor'); q.run(10); assert.equal(q.stock.hielo, 0); // sin energía no hay nada
-  const s = new Outpost(JSON.parse(JSON.stringify(p.save()))); assert.deepEqual(s.save(), p.save());
-  a.count.reactor = 5; a.count.electrolizador = 20; a.count.extractor = 1; a.run(1000); const f = a.rates(); assert.ok(f.k.electrolizador < 1 && a.stock.oxigeno > a.limit - 1e-6);
-  assert.ok(Object.values(MACHINES).every((m) => m.cost > 0));
+test('Nombre de la sonda: corto, sin signos raros y nunca vacío', () => {
+  const f = new Fleet(); f.add('chingolo', '  Pepa   <b>&"x" $& '); assert.equal(f.list[1].name, 'Pepa bx'); f.add('chingolo', ''); assert.equal(f.list[2].name, 'Chingolo 3');
+  assert.equal(f.rename(f.list[1], 'Una sonda con nombre largo'), 'Una sonda con'); assert.equal(f.rename(f.list[1], ' <> '), 'Una sonda con'); assert.equal(new Fleet(JSON.parse(JSON.stringify(f.save()))).list[1].name, 'Una sonda con');
 });
 
 test('Viaje: de la Luna a Marte en unos 8 minutos, con el piloto y la inercia reales', () => {
@@ -385,21 +374,21 @@ test('Sondas: tiempos reales, mismo resultado de a pasos que de un salto, y la c
   assert.ok(Math.abs(s.entrada * 60 - 7) < 1e-9 && s.caida > 0.8 && s.caida < 1.2 && s.trabajo === 1.25 && s.subida * 60 > 5 && s.subida * 60 < 10 && total(s) > 3.5 && total(s) < 6);
   const go = (dt) => { const f = scanned(), c = new Craft('colibri'); assert.ok(f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); for (let h = 0; h < 12; h += dt) f.run(dt, 'mars', c); return [f, c]; };
   const [f, c] = go(12), [g, d] = go(0.01); assert.equal(f.list[0].phase, 'nave'); assert.equal(g.list[0].phase, 'nave');
-  assert.ok(Math.abs(c.cargo.hielo - 0.25) < 1e-6 && Math.abs(d.cargo.hielo - 0.25) < 1e-6, `${c.cargo.hielo} ${d.cargo.hielo}`);
+  assert.ok(Math.abs(c.bay.hielo - 0.25) < 1e-6 && Math.abs(d.bay.hielo - 0.25) < 1e-6, `${c.bay.hielo} ${d.bay.hielo}`);
   assert.ok(Math.abs(f.log[0].h - g.log[0].h) < 1e-6 && f.log[0].h > total(s)); assert.ok(f.list[0].charge < 1 && f.events.some(([e]) => e === 'consulta'));
-  { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); while (!f.call) f.run(0.05, 'mars', c); f.answer(true); f.run(12, '', c); assert.equal(f.list[0].phase, 'espera'); assert.ok(!c.cargo.hielo); f.run(0.01, 'mars', c); assert.ok(c.cargo.hielo > 0.35, 'quedarse rinde'); }
-  { const f = scanned(), c = new Craft('colibri'); c.store('metal', 5.9); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); f.run(12, 'mars', c); assert.ok(Math.abs(c.load - 6) < 1e-9 && Math.abs(sum(f.list[0].cargo) - 0.15) < 1e-6, 'lo que no entra queda en la sonda'); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); }
+  { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); while (!f.call) f.run(0.05, 'mars', c); f.answer(true); f.run(12, '', c); assert.equal(f.list[0].phase, 'espera'); assert.ok(!c.bay.hielo); f.run(0.01, 'mars', c); assert.ok(c.bay.hielo > 0.35, 'quedarse rinde'); }
+  { const f = scanned(), c = new Craft('colibri'); c.drop('metal', 5.9); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); f.run(12, 'mars', c); assert.ok(Math.abs(c.wait - 6) < 1e-9 && Math.abs(sum(f.list[0].cargo) - 0.15) < 1e-6, 'lo que no entra queda en la sonda'); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); }
   const h = new Fleet(JSON.parse(JSON.stringify(f.save()))); assert.deepEqual(h.save(), f.save());
   const venus = planet('venus', 6051.8, 0.815, { temp: 737 }), jup = planet('jupiter', 69911, 317.8, { look: { type: 'gas' } }); assert.ok(blocked('chingolo', venus) && !blocked('benteveo', venus) && blocked('benteveo', jup) && !blocked('carancho', jup) && !blocked('chingolo', MARS));
 });
 
-test('Taller: sin cable, tubo y caño no hay nada; con todo, la energía se reparte y las reglas mandan', () => {
+test('Taller: sin tubo ni caño no hay nada; con todo, la energía se reparte y las reglas mandan', () => {
   const c = new Craft('colibri'), f = new Fleet(), D = c.deck, m = (k) => D.items.find((x) => x.kind === k), e = m('electro'), h = m('horno'); c.cargo = { hielo: 0.03, regolito: 0.2 }; c.o2 = 8;
-  e.mode = h.mode = 'on'; let r = rates(c); assert.equal(r.k[e.id], 0); assert.equal(r.why[e.id], 'Falta un cable');
+  e.mode = h.mode = 'on'; let r = rates(c); assert.equal(r.k[e.id], 0); assert.match(r.why[e.id], /^Falta un tubo/); assert.ok(D.links(e)[0].ok, 'la energía ya viene puesta');
   assert.deepEqual(D.wire(e), []); assert.deepEqual(D.wire(h, true), []); r = rates(c); assert.equal(r.k[e.id], 1); assert.ok(r.k[h.id] < 0.7 && r.why[h.id] === 'Falta energía' && r.load <= r.supply + 1e-9);
   D.first(h.id); r = rates(c); assert.equal(r.k[h.id], 1); assert.ok(r.k[e.id] < 1);
   D.first(e.id); e.mode = 'auto'; e.level = 90; run(6, c, f); assert.ok(c.o2 >= 10.8 && c.o2 <= 12.001 && c.cargo.metal > 0.02, `${c.o2} ${c.cargo.metal}`);
-  run(4, c, f); assert.ok(pay(c, MACH.generador.cost)); let g = null; for (const [x, z] of [[-2, 8], [2, 8], [0, 12], [-2, 12], [2, 13], [0, 7], [-1, 7]]) { g = D.place('generador', x, z, 0); if (g && D.joined(g, 'cable').length) { D.remove(g); g = null; } if (g) break; } assert.ok(g); assert.equal(rates(c).supply, 60); D.wire(h); D.lay('cable', D.path(D.around(g).find((t) => D.free(...t)), [...D.lines.cable.keys()].map((k) => k.split(',').map(Number)))); assert.equal(rates(c).supply, 100);
+  run(4, c, f); assert.ok(pay(c, MACH.generador.cost)); let g = null; for (const [x, z] of [[-2, 8], [2, 8], [0, 12], [-2, 12], [2, 13], [0, 7], [-1, 7]]) { g = D.place('generador', x, z, 0); if (g) break; } assert.ok(g); D.wire(h); assert.equal(rates(c).supply, 100); assert.equal(rates(c).nets.length, 1);
   for (const v of Object.values(c.cargo)) assert.ok(v >= 0);
   f.list[0].charge = 0; run(2.01, c, f); assert.equal(f.list[0].charge, 1);
   c.up.tanque = true; const d = new Craft('colibri'); d.restore(JSON.parse(JSON.stringify(c.save()))); assert.deepEqual(d.spec, c.spec); assert.deepEqual(d.deck.save(), D.save());
@@ -408,7 +397,7 @@ test('Taller: sin cable, tubo y caño no hay nada; con todo, la energía se repa
 
 test('Plano de la nave: ampliar, no tapar el paso y no mezclar gases', () => {
   const D = new Deck(); assert.ok(D.canPlace('generador', 0, 8, 0)); assert.equal(D.canPlace('generador', 2, 8, 0), ''); assert.ok(D.canPlace('cargador', 2, 8, 0)); assert.ok(D.canRoom('sala', 0, 4)); assert.equal(D.canRoom('motor', 1, 3), ''); assert.ok(D.canRoom('sala', 1, 0));
-  const c = new Craft(); c.deck = D; const g = c.spec.g, hold = c.spec.hold; assert.ok(D.addRoom('bodega', 1, 2)); assert.equal(c.spec.hold, hold + 6); assert.ok(D.addRoom('motor', 1, 3)); assert.ok(c.spec.g > g); assert.equal(D.canDropRoom(D.room(1, 3)), ''); assert.ok(D.canDropRoom(D.room(0, 2)));
+  const c = new Craft(); c.deck = D; const g = c.spec.g, hold = c.spec.hold; assert.ok(D.addRoom('bodega', 1, 2)); assert.equal(c.spec.bay, 12); assert.ok(D.place('silo', 3, 13, 2)); assert.equal(c.spec.hold, hold + 6); assert.ok(D.addRoom('motor', 1, 3)); assert.ok(c.spec.g > g); assert.equal(D.canDropRoom(D.room(1, 3)), ''); assert.ok(D.canDropRoom(D.room(0, 2)));
   const e = D.items.find((m) => m.kind === 'electro'); D.wire(e, true); assert.ok(D.ready(e)); const n = D.links(e).filter((l) => l.line === 'cano'); assert.ok(n[0].ok);
   const a = [n[0].x, n[0].z], h = n[1]; D.lay('cano', D.path([h.x, h.z], a)); assert.ok(D.links(e).some((l) => /mezcla/.test(l.why)));
   const len = D.lines.cable.size, roll = D.spool.cable, [x, z] = [...D.lines.cable.keys()][0].split(',').map(Number); D.cut('cable', x, z); assert.equal(D.lines.cable.size, len - 1); assert.equal(D.spool.cable, roll + 1);
@@ -417,10 +406,10 @@ test('Plano de la nave: ampliar, no tapar el paso y no mezclar gases', () => {
 
 test('Sondas: cancelar, volver antes, tirar y cambiar de recurso', () => {
   const start = () => { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); return { f, c, d: f.list[0] }; };
-  { const { f, c, d } = start(); f.run(0.2, 'mars', c); assert.ok(f.recall(d)); assert.equal(d.phase, 'cita'); f.run(1, 'mars', c); assert.equal(d.phase, 'nave'); assert.equal(c.load, 0); }
+  { const { f, c, d } = start(); f.run(0.2, 'mars', c); assert.ok(f.recall(d)); assert.equal(d.phase, 'cita'); f.run(1, 'mars', c); assert.equal(d.phase, 'nave'); assert.equal(c.wait, 0); }
   { const { f, c, d } = start(); while (d.phase !== 'entrada') f.run(0.01, 'mars', c); assert.ok(f.recall(d)); while (d.phase === 'entrada') f.run(0.01, 'mars', c); assert.equal(d.phase, 'subida'); }
   { const { f, c, d } = start(); while (d.phase !== 'trabajo') f.run(0.01, 'mars', c); f.run(0.5, 'mars', c); const got = d.got; assert.ok(got > 0); assert.ok(f.dig(d, 'regolito', MARS)); f.run(0.4, 'mars', c); assert.ok(Math.abs(f.bag(d).hielo - got) < 1e-9 && f.bag(d).regolito > 0);
-    assert.ok(f.drop(d, 'hielo', MARS) > 0); assert.ok(!f.bag(d).hielo); f.recall(d); f.run(6, 'mars', c); assert.equal(d.phase, 'nave'); assert.ok(c.cargo.regolito > 0 && !c.cargo.hielo); }
+    assert.ok(f.drop(d, 'hielo', MARS) > 0); assert.ok(!f.bag(d).hielo); f.recall(d); f.run(6, 'mars', c); assert.equal(d.phase, 'nave'); assert.ok(c.bay.regolito > 0 && !c.bay.hielo); }
 });
 
 test('Órbita a mano: siguiendo la marca se logra, sin hacer nada no te estrellás', () => {
@@ -474,20 +463,36 @@ test('a pie: recorre toda la nave, choca con paredes y máquinas, y mira lo que 
 
 test('controles: reasignar intercambia si la tecla ya estaba en uso', async () => {
   const k = await import('./keys.js'); k.resetKeys(); assert.equal(k.translate('KeyF'), 'KeyF');
-  assert.equal(k.bind('KeyF', 'KeyY'), ''); assert.equal(k.translate('KeyY'), 'KeyF'); assert.equal(k.translate('KeyF'), ''); assert.equal(k.keyText('[F]'), 'Y');
-  assert.ok(k.bind('KeyF', 'KeyM')); assert.equal(k.translate('KeyM'), 'KeyF'); assert.equal(k.translate('KeyY'), 'KeyM'); assert.ok(k.bind('KeyF', 'Escape')); assert.equal(k.translate('Escape'), 'Escape'); k.resetKeys();
+  assert.equal(k.bind('KeyF', 'KeyP'), ''); assert.equal(k.translate('KeyP'), 'KeyF'); assert.equal(k.translate('KeyF'), ''); assert.equal(k.keyText('[F]'), 'P');
+  assert.ok(k.bind('KeyF', 'KeyM')); assert.equal(k.translate('KeyM'), 'KeyF'); assert.equal(k.translate('KeyP'), 'KeyM'); assert.ok(k.bind('KeyF', 'Escape')); assert.equal(k.translate('Escape'), 'Escape'); k.resetKeys();
 });
 
 test('Cadena del metano: hielo → hidrógeno → Sabatier, aunque el oxígeno sobre', () => {
   const c = new Craft('colibri'), D = c.deck, e = D.items.find((x) => x.kind === 'electro'); c.cargo = { hielo: 1, co2: 1, metal: 1 }; c.o2 = c.spec.o2; e.mode = 'on';
   assert.deepEqual(D.wire(e, true), []); assert.deepEqual(D.wire(D.items.find((x) => x.kind === 'horno'), true), []); assert.equal(rates(c).k[e.id], 1);
-  const s = D.place('sabatier', -2, 12, 1); assert.ok(s); assert.deepEqual(D.wire(s, true, c), []); s.mode = 'on'; run(48, c, null); assert.ok(c.cargo.metano > 0.05, `${c.cargo.metano}`); assert.equal(c.o2, c.spec.o2);
+  const s = D.place('sabatier', 1, 12, 1); assert.ok(s); assert.deepEqual(D.wire(s, true, c), []); s.mode = 'on'; run(48, c, null); assert.ok(c.cargo.metano > 0.05, `${c.cargo.metano}`); assert.equal(c.o2, c.spec.o2);
 });
 
+test('Cables solos: todo equipo queda con energía, en cualquier nave, y se rehacen al mover, sumar o sacar', () => {
+  const live = (D, at) => { for (const m of D.items) if (MACH[m.kind].use) assert.ok(D.links(m)[0].ok, `${at}: ${m.kind} ${D.links(m)[0].why}`); for (const [k, v] of D.lines.cable) { const [x, z, h = 0] = k.split(',').map(Number); assert.ok(D.open(x, z, h), `${at}: ${k}`); assert.ok(!(v & 16) || D.free(x, z), `${at}: baja en ${k}`); } };
+  for (const id of ['colibri', 'hornero', 'condor']) { const t0 = performance.now(), D = new Deck(id), ms = performance.now() - t0; live(D, id); assert.ok(ms < 400, `${id}: ${ms} ms`); assert.ok([...D.lines.cable.keys()].filter((k) => k.split(',').length > 2).length > D.lines.cable.size * 0.6, `${id}: casi nada por el piso`); }
+  const D = new Deck('colibri'), g = D.place('generador', 2, 8, 0); assert.ok(g && D.joined(g, 'cable').length); live(D, 'generador'); assert.equal(D.canPlace('taller', 1, 12, 2), ''); assert.ok(D.place('taller', 1, 12, 2)); live(D, 'taller'); assert.ok(D.move(g, 2, 7, 0) || D.move(g, -2, 7, 0)); live(D, 'mudar'); assert.ok(D.remove(g)); live(D, 'sacar');
+  const E = new Deck(); E.pushRoom('sala', 1, 1); let ok = null; for (const [x, z, r] of [3, 4, 5, 6, 7].flatMap((x) => [5, 6, 7, 8, 9].flatMap((z) => [0, 1, 2, 3].map((r) => [x, z, r])))) if (!ok && !E.canStair(1, x, z, r).why) ok = E.stair(1, x, z, r); assert.ok(ok); let up = null; for (let x = 163; x < 168 && !up; x++) for (let z = 5; z < 10 && !up; z++) up = E.place('bateria', x, z, 0); assert.ok(up); assert.ok(E.joined(up, 'cable').some((n) => E.grid('cable')[n].supply >= 60), 'la energía sube al otro piso');
+});
+test('Módulo de sonda: lo que traen las sondas espera ahí hasta que un tubo lo lleva al depósito', () => {
+  const c = new Craft('colibri'), D = c.deck, b = D.items.find((m) => m.kind === 'boca'), e = D.items.find((m) => m.kind === 'electro'); assert.equal(c.spec.hold, 6); assert.equal(c.drop('hielo', 0.03), 0.03); assert.equal(c.drop('regolito', 9), 5.97); assert.ok(Math.abs(c.mass - c.spec.dry - c.fuel - 6) < 1e-9);
+  run(1, c, null); assert.equal(c.load, 0); assert.equal(D.links(b)[0].why, 'Falta un tubo hasta el depósito'); assert.deepEqual(D.wire(e), []); e.mode = 'on'; c.o2 = 1; if (!D.links(b)[0].ok) assert.match(rates(c).why[e.id], /módulo de sonda/); assert.deepEqual(D.wire(b), []); assert.ok(D.links(b)[0].ok && rates(c).haul > 0);
+  run(1, c, null); assert.ok(c.load > 1.1 && c.o2 > 1, `${c.load} ${c.o2}`); run(9, c, null); assert.ok(c.wait < 1e-6 && c.load <= 6 + 1e-9); assert.equal(D.canRemove(D.items.find((m) => m.kind === 'silo')), 'Es tu único depósito');
+  const d = new Craft(); d.drop('hielo', 1); const f = new Craft(); f.restore(JSON.parse(JSON.stringify(d.save()))); assert.equal(f.wait, 1); assert.ok(!f.fits(5.5) && f.fits(4) && !f.fits(12));
+});
+test('Partida de antes del depósito: suma uno, tiende los cables y lo que andaba sigue andando', () => {
+  const c = new Craft('colibri'), o = JSON.parse(JSON.stringify(c.save())); delete o.deck.auto; delete o.bay; o.deck.items = o.deck.items.filter((m) => m.kind !== 'silo'); o.deck.lines.cable = [[0, 8, 0]]; o.cargo = { hielo: 1 }; const n = new Craft(); n.restore(o); assert.equal(n.spec.hold, 6); assert.equal(n.load, 1); assert.ok(!n.deck.links(n.deck.items.find((m) => m.kind === 'boca'))[0].ok);
+  const e = c.deck.items.find((m) => m.kind === 'electro'), K = c.deck, p = K.shape(e).ports, b = K.items.find((m) => m.kind === 'boca'); assert.deepEqual(K.wire(e), []); K.lines.tubo.clear(); assert.ok(K.lay('tubo', K.path([p[0].x, p[0].z], K.around(b).filter((t) => K.free(...t))))); const old = K.save().lines; o.deck.lines.tubo = old.tubo; o.deck.lines.cano = old.cano; const q = new Craft(); q.restore(o); assert.ok(q.deck.ready(q.deck.items.find((m) => m.kind === 'electro')) && q.deck.links(q.deck.items.find((m) => m.kind === 'boca'))[0].ok);
+});
 test('Cables, salas de fábrica y peso', () => {
   const c = new Craft('colibri'), D = c.deck; for (const i of [1, -1]) assert.ok(D.addRoom('sala', i, 1)); assert.ok(D.rooms.filter((r) => r.base).length === 4 && !D.room(1, 1).base); assert.deepEqual(new Deck(D.save()).save(), D.save());
   const n = D.nets('cable').values().next().value; D.items.push({ id: 90, kind: 'generador', x: 0, z: 0, r: 0 }, { id: 91, kind: 'generador', x: 0, z: 0, r: 0 }); D.touch(); D.joined = ((f) => (m, k) => (m.id >= 90 && k === 'cable' ? [n] : f.call(D, m, k)))(D.joined);
-  assert.equal(rates(c).nets[n].supply, 120, 'de más se pierde, pero nada se apaga');
+  assert.equal(rates(c).nets[n].supply, 140, 'el cable no tiene tope');
   const d = new Craft('colibri'), kn = d.thrust, a = d.accel; d.store('metal', 6); assert.equal(d.thrust, kn); assert.ok(d.accel < a); d.fuel = 1; assert.ok(d.accel > a);
 });
 
@@ -495,7 +500,7 @@ test('Escáner: las vetas aparecen de a poco, son siempre las mismas y se agotan
   const f = new Fleet(), c = new Craft('colibri'), all = sitesOf(MARS), S = f.survey, o = { site: 0, res: 'hielo', part: 0.5 }; assert.ok(!f.launch(f.list[0], MARS, o), 'sin escanear no se puede'); S.on = 'mars';
   let n = 0; for (let i = 0; i < 400 && S.done(MARS) < 1; i++) { S.run(0.01, MARS, 2); assert.ok(S.found(MARS).length >= n); n = S.found(MARS).length; } assert.equal(n, all.length); assert.equal(S.on, ''); assert.ok(f.launch(f.list[0], MARS, o));
   for (const id of Object.keys(MASS)) { const b = planet(id, 1000, 0.01, { look: { type: ['jupiter', 'saturn', 'uranus', 'neptune'].includes(id) ? 'gas' : 'rock' } }), L = sitesOf(b); assert.ok(L.length >= 3 && L.length <= 9, `${id} ${L.length}`); for (const s of L) { assert.ok(Math.abs(Math.hypot(...s.dir) - 1) < 1e-9 && GOODS[s.main] && (s.ground[s.main] || s.air[s.main]), `${id} ${s.name}`); } const have = resourcesOf(b).ground; for (const g in have) assert.ok(L.some((s) => s.ground[g]), `${id}: ${g} no está en ninguna veta`); }
-  f.run(20, 'mars', c); assert.ok(Math.abs(S.left(MARS, 0, 'hielo') - (400 - c.cargo.hielo)) < 1e-6); S.take('mars', 0, { hielo: 1e3 }); f.list[0].charge = 1; assert.ok(!f.launch(f.list[0], MARS, o), 'agotada');
+  f.run(20, 'mars', c); assert.ok(Math.abs(S.left(MARS, 0, 'hielo') - (400 - c.bay.hielo)) < 1e-6); S.take('mars', 0, { hielo: 1e3 }); f.list[0].charge = 1; assert.ok(!f.launch(f.list[0], MARS, o), 'agotada');
   assert.deepEqual(new Fleet(JSON.parse(JSON.stringify(f.save()))).save(), JSON.parse(JSON.stringify(f.save())));
 });
 
@@ -538,7 +543,7 @@ test('Centro de masa: simétrica no pierde nada, torcida empuja menos y gira', (
 
 test('Averías: frenan lo suyo, no se amontonan y el arreglo la devuelve a la normalidad', () => {
   const c = new Craft('colibri'), D = c.deck, e = D.items.find((m) => m.kind === 'electro'); assert.equal(start(D, 'fuga'), null); D.wire(e, true); e.mode = 'on'; c.cargo = { hielo: 1, sellos: 0.001 }; c.o2 = 1;
-  for (const kind of ['fuga', 'corte', 'atasco']) { const f = start(D, kind); assert.ok(f, kind); assert.ok(D.lines[f.line].has(`${f.x},${f.z}`)); for (let i = 0; i < 20 && D.faults.length < 2; i++) assert.equal(wear(c, 1e5), null); assert.equal(repair(c, f), kind !== 'corte'); assert.equal(rates(c).k[e.id], 1); }
+  for (const kind of ['fuga', 'corte', 'atasco']) { const f = start(D, kind); assert.ok(f, kind); assert.ok(D.lines[f.line].has(`${f.x},${f.z}${f.h ? `,${f.h}` : ''}`)); for (let i = 0; i < 20 && D.faults.length < 2; i++) assert.equal(wear(c, 1e5), null); assert.equal(repair(c, f), kind !== 'corte'); assert.equal(rates(c).k[e.id], 1); }
   e.wear = 50; const f = start(D, 'filtro'); assert.equal(f.item, e.id); assert.ok(rates(c).k[e.id] < 0.5); repair(c, f); assert.equal(e.wear, 0); assert.equal(rates(c).k[e.id], 1); let n = 0; for (let i = 0; i < 3600; i++) if (wear(c, 1)) { n++; repair(c, D.faults[0]); } assert.ok(n >= 3 && n <= 24, `${n} por hora`);
 });
 test('plano: cada vista se dibuja en cualquier nave y marca en rojo la línea que no sirve', async () => {
@@ -586,14 +591,14 @@ test('auditoría: el taller reparte el metal, el separador busca el tanque y las
 test('auditoría: un cable cortado o una llave cerrada se dicen por su nombre', () => {
   const c = new Craft('colibri'), D = c.deck, e = D.items.find((m) => m.kind === 'electro'); D.wire(e, true); const why = () => D.links(e)[0].why; assert.equal(why(), '');
   const n = D.links(e)[0].net, tile = [...D.nets('cable')].filter(([, k]) => k === n).map(([k]) => k.split(',').map(Number)); let seen = 0;
-  for (const [x, z] of tile) { D.valve('cable', x, z); D.valve('cable', x, z); if (why()) { assert.equal(why(), 'Llave cerrada en el cable'); seen++; } D.valves.clear(); D.touch(); } assert.ok(seen);
+  for (const [x, z, h] of tile) { D.valve('cable', x, z, h); D.valve('cable', x, z, h); if (why()) { assert.equal(why(), 'Llave cerrada en el cable'); seen++; } D.valves.clear(); D.touch(); } assert.ok(seen);
 });
 test('Cola de viajes: dos de hematita y después sílice, sin preguntar y contando las vueltas', () => {
   const f = scanned(), c = new Craft('hornero'), all = sitesOf(MARS), h = all.findIndex((s) => s.main === 'hematita'), q = all.findIndex((s) => s.main === 'silice'), d = f.list[0], of = () => MARS;
   f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); f.enqueue(d, MARS, { site: q, res: 'silice', part: 0.5 }); assert.deepEqual(d.queue.map((x) => [x.res, x.n]), [['hematita', 2], ['silice', 1]]);
   f.run(1, 'moon', c, {}, of); assert.equal(d.phase, 'nave', 'en otro mundo espera'); let asked = 0;
   for (let i = 0; i < 4000 && (d.queue.length || d.phase !== 'nave'); i++) { f.run(0.05, 'mars', c, {}, of); f.charge(5); if (f.call) asked++; }
-  assert.equal(asked, 0); assert.ok(Math.abs(c.cargo.hematita - 0.5) < 1e-6 && Math.abs(c.cargo.silice - 0.25) < 1e-6, JSON.stringify(c.cargo));
+  assert.equal(asked, 0); assert.ok(Math.abs(c.bay.hematita - 0.5) < 1e-6 && Math.abs(c.bay.silice - 0.25) < 1e-6, JSON.stringify(c.bay));
   f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); d.repeat = true; d.charge = 1; f.run(0.01, 'mars', c, {}, of); assert.deepEqual(d.queue.map((x) => x.n), [1], 'al repetir vuelve al final'); f.recall(d); assert.ok(d.paused && d.queue.length);
   f.requeue(d, 0, -1); assert.equal(d.queue.length, 0);
 });
@@ -661,12 +666,13 @@ test('Pasos: la cadencia depende de la velocidad y la vista baja justo cuando su
   assert.ok(falls >= 2 && falls / t < 3.2, `${falls} pasos en ${t} s`); w.step = W.STRIDE * 3; w.pace = 1; const low = w.eye(false)[1]; w.step = W.STRIDE * 3.5; assert.ok(w.eye(false)[1] > low + 0.02);
 });
 test('Rocas: el piloto automático las esquiva todas, a mano chocan si no hacés nada y la indicación alcanza para pasar', async () => {
-  const { Rocks } = await import('./rocks.js'); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, go = (k, d, e, sec = 21) => { let hit = 0; for (let i = 0; i < sec * 30; i++) { k.update(1 / 30, { on: true, dir: d, size: k.size, ...e }); for (const x of k.events.splice(0)) if (x[0] === 'choque') { hit++; assert.ok(x[1] > 0 && x[1] <= 1); } } return hit; };
+  const { Rocks } = await import('./rocks.js'); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, go = (k, d, e, sec = 105) => { let hit = 0; for (let i = 0; i < sec * 30; i++) { k.update(1 / 30, { on: true, dir: d, size: k.size, ...e }); for (const x of k.events.splice(0)) if (x[0] === 'choque') { hit++; assert.ok(x[1] > 0 && x[1] <= 1); } } return hit; };
   let threats = 0; for (let s = 0; s < 150; s++) for (const mode of ['auto', 'nada', 'aviso']) {
-    const k = new Rocks(rnd), d = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(); k.size = [14, 25, 40][s % 3]; k.spawn(d); k.wait = 99; if (!k.threat) { assert.equal(go(k, d, mode === 'nada' ? {} : { auto: true }), 0); continue; } threats++;
-    if (mode === 'nada') assert.ok(go(k, d, {}) >= 1); else if (mode === 'auto') assert.equal(go(k, d, { auto: true }), 0); else { const x = new THREE.Vector3(0.3, 1, 0.2).cross(d).normalize(), y = x.clone().cross(d), best = k.way([x, x.clone().negate(), y, y.clone().negate()]); k.update(1.5, { on: true, dir: d, size: k.size }); let hit = 0; for (let i = 0; i < 600; i++) { k.update(1 / 30, { on: true, dir: d, size: k.size, side: k.list.length ? best : null }); hit += k.events.splice(0).filter((e) => e[0] === 'choque').length; } assert.equal(hit, 0); }
+    const k = new Rocks(rnd), d = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(); k.size = [14, 25, 40][s % 3]; k.spawn(d); k.wait = k.loose = 999; const near = () => k.list.some((r) => k.hits(r)); if (!near()) { assert.equal(go(k, d, mode === 'nada' ? {} : { auto: true }), 0); continue; } threats++;
+    if (mode === 'nada') assert.ok(go(k, d, {}) >= 1); else if (mode === 'auto') assert.equal(go(k, d, { auto: true }), 0); else { const x = new THREE.Vector3(0.3, 1, 0.2).cross(d).normalize(), y = x.clone().cross(d), dirs = [x, x.clone().negate(), y, y.clone().negate()]; let best = null, hit = 0; for (let i = 0; i < 105 * 30; i++) { if (k.threat) best ||= k.way(dirs); const go_ = best && k.time(k.threat || k.list[0] || { p: d, a: d }) < 13.5 && k.list.some((r) => k.time(r) > 0); k.update(1 / 30, { on: true, dir: d, size: k.size, side: go_ ? best : null }); hit += k.events.splice(0).filter((e) => e[0] === 'choque').length; } assert.equal(hit, 0); }
   }
-  assert.ok(threats > 250); const k = new Rocks(rnd), d = new THREE.Vector3(1, 0, 0); k.size = 14; k.add(d, 0, 0, 30); k.update(0.1, { on: false }); assert.equal(k.list.length, 0); assert.equal(k.threat, null);
+  assert.ok(threats > 250); const k = new Rocks(rnd), d = new THREE.Vector3(1, 0, 0); k.size = 14; k.add(d, 0, 0, 30, 14); assert.ok(k.threat); k.wait = k.loose = 999; for (let i = 0; i < 90; i++) k.update(1 / 30, { on: true, dir: d, size: 14 }); k.update(0.1, { on: false }); assert.equal(k.threat, null, 'sin viaje no hay choque'); assert.equal(k.list.length, 1, 'no desaparece de golpe'); assert.equal(go(k, d, { on: false }, 60), 0); assert.equal(k.list.length, 0);
+  const f = new Rocks(rnd); f.size = 14; let most = 0, last = new Map(); for (let i = 0; i < 400 * 30; i++) { f.update(1 / 30, { on: true, dir: d, size: 14, auto: true }); f.events.length = 0; most = Math.max(most, f.list.filter((r) => f.time(r) > 0).length); const now = new Map(f.list.map((r) => [r.id, r.show])); for (const [id, v] of now) assert.ok(Math.abs(v - (last.get(id) ?? 0)) < 0.01, 'aparecen de a poco'); for (const [id, v] of last) if (!now.has(id)) assert.ok(v < 0.05, `se van de a poco: ${v}`); last = now; } assert.ok(most >= 3 && f.list.length <= 20, `${most} a la vista`);
 });
 test('Golpes: lastiman el casco, abren agujeros que se tapan a pie y todo se guarda', async () => {
   const { strike, patchCost } = await import('./faults.js'), c = new Craft('hornero'); let f = strike(c, 0.1); assert.equal(f.length, 0); assert.ok(c.hurt > 0 && c.hurt < 0.1); f = strike(c, 0.5); assert.equal(f[0].kind, 'brecha'); assert.ok(c.deck.walk().has(`${f[0].x},${f[0].z}`)); strike(c, 0.5); strike(c, 0.5); assert.equal(c.deck.faults.filter((x) => x.kind === 'brecha').length, 2); assert.ok(patchCost(c) > 0);

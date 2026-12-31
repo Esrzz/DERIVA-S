@@ -1,4 +1,4 @@
-// Producción de a bordo: las máquinas del plano trabajan si les llega energía por cable y materiales por tubo o caño. También las mejoras.
+// Producción de a bordo: las máquinas del plano trabajan si les llega energía y materiales por tubo o caño. Lo que traen las sondas pasa del módulo al depósito. También las mejoras.
 import { goodName } from './resources.js';
 import { MACH, LINES, GASES } from './deck.js';
 
@@ -37,7 +37,7 @@ export function recipe(m, craft) {
 }
 /** ¿Todavía falta algún producto para llegar al nivel pedido? */
 const short = (m, craft, R) => Object.keys(R.out).some((r) => r !== 'oxigeno' && r !== 'hielo' && kgIn(craft, r) < m.level * (R.share || 1) - 1e-6);
-/** Con el hidrógeno conectado y lugar en la bodega, el electrolizador sigue y larga afuera el oxígeno que sobra */
+/** Con el hidrógeno conectado y lugar en el depósito, el electrolizador sigue y larga afuera el oxígeno que sobra */
 const vents = (m, craft) => craft.deck.links(m).some((l) => l.res === 'hidrogeno' && l.ok) && craft.spec.hold - craft.load > 1e-6;
 const toTank = (craft, l) => l.res === 'deuterio' && craft.deck.grid('cano')[l.net]?.fuel;
 /** Por qué no quiere trabajar ahora. '' si está lista */
@@ -47,28 +47,32 @@ function idle(m, craft, need, R) {
   if (m.kind === 'electro' && o2 >= 0.9999 && (m.mode === 'auto' || !vents(m, craft))) return 'Tanque lleno';
   const shut = links.find((l) => l.ok && l.from && !l.from.some((x) => x.mode !== 'off')); if (shut) return `Falta ${low(goodName(shut.res))}: la máquina que lo hace está apagada`;
   if (m.kind === 'cargador') return need <= EPS ? 'Sin sondas para cargar' : '';
-  if (!R) return D.recipes.regolito ? 'Falta mineral: traelo con una sonda' : 'Falta material';
-  const lack = Object.keys(R.in).find((r) => (craft.cargo[r] || 0) <= 1e-6); if (lack) return `Falta ${low(goodName(lack))}`;
+  const stuck = (l) => l.some((r) => craft.bay[r] > 1e-6) && !hauls(craft); if (!R) return stuck(Object.values(D.recipes).flatMap((x) => Object.keys(x.in))) ? STUCK : D.recipes.regolito ? 'Falta mineral: traelo con una sonda' : 'Falta material';
+  const lack = Object.keys(R.in).find((r) => (craft.cargo[r] || 0) <= 1e-6); if (lack && stuck([lack])) return STUCK; if (lack) return `Falta ${low(goodName(lack))}`;
   if (m.kind === 'separador' && links.some((l) => toTank(craft, l))) { if (craft.fuel >= craft.spec.fuel - 1e-6) return 'Tanque lleno'; } else if (m.mode === 'auto' && m.kind !== 'electro' && !short(m, craft, R)) return `En espera: ya hay ${m.level} kg de ${low(goodName(Object.keys(R.out)[0]))}`;
   if (m.mode === 'auto' && m.kind === 'electro' && (m.run ? o2 >= Math.min(0.995, m.level / 100 + 0.05) : o2 >= m.level / 100)) return 'En espera: hay oxígeno de sobra';
-  const net = Object.entries(R.out).filter(([r]) => r !== 'oxigeno').reduce((a, [, t]) => a + t, 0) - Object.values(R.in).reduce((a, b) => a + b, 0); if (net > 0 && craft.spec.hold - craft.load < 1e-6) return 'Bodega llena';
+  const net = Object.entries(R.out).filter(([r]) => r !== 'oxigeno').reduce((a, [, t]) => a + t, 0) - Object.values(R.in).reduce((a, b) => a + b, 0); if (net > 0 && craft.spec.hold - craft.load < 1e-6) return 'Depósito lleno';
   return '';
 }
+export const HAUL = 1.2; // t/h por cada boca de descarga (**)
+const STUCK = 'El material quedó en el módulo de sonda: falta un tubo hasta el depósito';
+/** Bocas de descarga unidas al depósito */
+const hauls = (craft) => craft.deck.items.filter((m) => m.kind === 'boca' && craft.deck.links(m)[0].ok).length;
 const linkOf = (links, r) => links.find((l) => l.dir === 'out' && (l.res === r || (l.res === '#out' && !GASES.has(r))));
 /**
  * Qué hace cada máquina ahora. k: 0 a 1 · why: qué la frena · rec: receta · bat: kW que entran (+) o salen (−) de cada batería
- * nets: por cable, {supply: kW de generadores, load, extra: kW de baterías, tight: llega al máximo del cable}. need: kWh que piden las sondas acopladas
+ * nets: por cable, {supply: kW de generadores, load, extra: kW de baterías}. need: kWh que piden las sondas acopladas · haul: t/h que pasan del módulo de sonda al depósito
  */
 export function rates(craft, need = 0) {
   const deck = craft.deck, all = machines(deck), k = {}, why = {}, rec = {}, bat = {}, grid = deck.grid('cable'), net = (m) => nets[deck.links(m)[0].net], cool = craft.cool ?? 1;
-  const nets = grid.map((n) => ({ supply: Math.min(n.supply, LINES.cable.cap), extra: 0, load: 0, want: 0, tight: n.supply > LINES.cable.cap, store: n.store }));
+  const nets = grid.map((n) => ({ supply: n.supply, extra: 0, load: 0, want: 0, store: n.store }));
   const on = all.filter((m) => { k[m.id] = 0; const R = recipe(m, craft), w = idle(m, craft, need, R); rec[m.id] = R; if (w) { why[m.id] = w; if (m.mode === 'auto') m.run = false; } return !w; }), top = {};
   for (const m of on) { const clog = deck.faults.some((f) => f.item === m.id); top[m.id] = cool * (clog ? 0.4 : 1); if (top[m.id] < 0.999) why[m.id] = cool < 0.999 ? 'Demasiado calor: faltan radiadores' : 'Filtro tapado'; net(m).want += MACH[m.kind].use * top[m.id]; }
-  for (const n of nets) { const can = n.store.reduce((a, b) => a + (b.kwh > 1e-6 ? MACH.bateria.power : 0), 0); n.extra = Math.min(Math.max(0, Math.min(n.want, LINES.cable.cap) - n.supply), can); }
+  for (const n of nets) { const can = n.store.reduce((a, b) => a + (b.kwh > 1e-6 ? MACH.bateria.power : 0), 0); n.extra = Math.min(Math.max(0, n.want - n.supply), can); }
   for (const m of on) {
     const n = net(m), D = MACH[m.kind], full = n.supply + n.extra;
     m.run = true; k[m.id] = Math.min(top[m.id], Math.max(0, full - n.load) / D.use); n.load += k[m.id] * D.use;
-    if (k[m.id] < top[m.id] - 1e-3) why[m.id] = n.tight || full > LINES.cable.cap - 1e-6 ? `El cable no lleva más de ${LINES.cable.cap} kW: tendé otro aparte` : k[m.id] > 0 ? 'Falta energía' : 'Sin energía';
+    if (k[m.id] < top[m.id] - 1e-3) why[m.id] = k[m.id] > 0 ? 'Falta energía' : 'Sin energía';
   }
   for (const n of nets) { // las baterías ponen lo que falta o guardan lo que sobra
     const live = n.store.filter((b) => b.kwh > 1e-6), room = n.store.filter((b) => b.kwh < MACH.bateria.store - 1e-6), out = Math.max(0, n.load - n.supply), spare = Math.max(0, n.supply - n.load);
@@ -79,7 +83,7 @@ export function rates(craft, need = 0) {
     for (const m of on) for (const l of mine(m)) flow[l.net] = (flow[l.net] || 0) + k[m.id] * kg(m, l);
     for (const m of on) for (const l of mine(m)) { const f = LINES[line].cap / flow[l.net]; if (f < 0.999 && k[m.id] * f < k[m.id]) { k[m.id] *= f; why[m.id] = `${line === 'cano' ? 'El caño' : 'El tubo'} no da abasto`; } }
   }
-  return { k, why, rec, bat, nets, load: nets.reduce((a, n) => a + n.load, 0), supply: nets.reduce((a, n) => a + n.supply, 0) };
+  return { k, why, rec, bat, nets, haul: craft.wait > 1e-6 && craft.spec.hold - craft.load > 1e-6 ? HAUL * hauls(craft) : 0, load: nets.reduce((a, n) => a + n.load, 0), supply: nets.reduce((a, n) => a + n.supply, 0) };
 }
 /** Saldo de cada recurso ahora, en t/h: {recurso: {in: lo que se hace, out: lo que se gasta}} */
 export function flows(craft, need = 0, r = rates(craft, need)) {
@@ -96,7 +100,7 @@ const HOUR = 24; // horas de historia que guarda el tablero
 /** Avanza h horas. fleet: need() y charge(kWh) */
 export function run(h, craft, fleet) {
   const deck = craft.deck, busy = machines(deck).some((m) => m.mode !== 'off') || deck.items.some((m) => m.kind === 'bateria'), leak = deck.faults.some((f) => f.kind === 'fuga' && f.o2);
-  record(craft, h); if (!busy && craft.temp <= 21.001 && !leak) return;
+  record(craft, h); if (craft.wait > 0) unload(craft, h); if (!busy && craft.temp <= 21.001 && !leak) return;
   for (let i = 0; h > EPS && i < 4000; i++) {
     const dt = Math.min(h, STEP), { k, rec, bat, load } = rates(craft, fleet?.need() || 0); h -= dt; craft.warm(dt, load); if (leak) craft.o2 = Math.max(0, craft.o2 - 0.15 * dt);
     for (const m of deck.items) if (m.kind === 'bateria' && bat[m.id]) m.kwh = Math.min(MACH.bateria.store, Math.max(0, (m.kwh || 0) + bat[m.id] * dt));
@@ -114,5 +118,7 @@ export function run(h, craft, fleet) {
     }
   }
 }
+/** El tubo se lleva lo que espera en el módulo, un material atrás de otro */
+export function unload(craft, h) { let t = HAUL * hauls(craft) * h; for (const r in craft.bay) { const n = craft.store(r, Math.min(t, craft.bay[r])); craft.bay[r] -= n; t -= n; if (craft.bay[r] < 1e-7) delete craft.bay[r]; if (t <= EPS) break; } }
 /** Guarda cuánto hay de cada cosa una vez por hora, para los gráficos */
 function record(craft, h) { const H = craft.hist ||= { t: 1, rows: [] }; H.t += h; if (H.t < 1) return; H.t %= 1; H.rows.push({ ...craft.cargo }); if (H.rows.length > HOUR) H.rows.shift(); }

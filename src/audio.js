@@ -50,10 +50,11 @@ export class Sound {
     this.knock((side ? 236 : 251) * r(0.05), 0.16, 0.035 * g, 'triangle', 228, 0.008, p); // la chapa resuena apenas
   }
   /** 'alarm': algo viene de frente · 'hit': golpe contra el casco
-   *  'step': un paso sobre la chapa · 'place': una pieza que encaja · 'tap': dedo en una pantalla */
-  play(name) {
+   *  'step': un paso sobre la chapa · 'place': una pieza que encaja · 'tap': dedo en una pantalla · 'boton': tecla del tablero, más aguda hacia la derecha (tone 0 a 1) */
+  play(name, tone = 0.5) {
     if (this.ctx?.state !== 'running') return;
     if (name === 'step') this.stride(0); if (name === 'tap') { this.puff(0.03, 2100, 0.16, 'bandpass'); this.knock(880, 0.05, 0.05); }
+    if (name === 'boton') { this.puff(0.02, 3000, 0.3, 'bandpass'); this.knock(190, 0.05, 0.22, 'triangle', 120); this.knock(620 + 520 * tone, 0.09, 0.06, 'sine', 620 + 520 * tone, 0.03); this.puff(0.015, 2200, 0.14, 'bandpass', 0.09); }
     if (name === 'alarm') for (const [f, at] of [[740, 0], [988, 0.13]]) this.knock(f, 0.16, 0.16, 'triangle', f, at);
     if (name === 'hit') { this.puff(0.9, 260, 1.5); this.puff(0.25, 1700, 0.7, 'bandpass'); this.knock(62, 0.8, 1.1, 'sine', 30); this.knock(143, 0.5, 0.4, 'triangle', 96, 0.02); for (let i = 0; i < 5; i++) this.puff(0.06, 2400 + 900 * Math.random(), 0.18, 'bandpass', 0.25 + 0.9 * Math.random()); }
     if (name === 'place') { this.puff(0.14, 1100, 0.6); this.knock(165, 0.18, 0.5, 'triangle', 85); this.puff(0.05, 3200, 0.25, 'bandpass', 0.11); this.knock(1250, 0.09, 0.07, 'sine', 1180, 0.11); }

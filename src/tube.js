@@ -1,4 +1,4 @@
-// Reproductor oficial de YouTube montado sobre un monitor de la cabina. Abre listas públicas o no listadas de YouTube y de YouTube Music.
+// Reproductor oficial de YouTube: se ve en un monitor de la cabina, en la computadora o junto a Nova. Abre listas públicas o no listadas de YouTube y de YouTube Music.
 // No se descarga nada de YouTube hasta que la persona pone una lista.
 import { prefs, savePrefs } from './prefs.js';
 
@@ -22,6 +22,8 @@ export class Tube {
   constructor(box, { on, volume }) { this.box = box; this.on = on; this.volume = volume; this.p = null; this.ready = false; this.state = -1; this.error = ''; this.bad = 0; this.active = false; this.held = false; this.asked = false; this.css = ''; addEventListener('blur', () => setTimeout(() => { if (document.activeElement === this.frame) { this.frame.blur(); window.focus(); } }, 0)); } // el teclado vuelve al juego después de tocar el video
   get has() { return !!(prefs.tube.list || prefs.tube.video); }
   get playing() { return this.state === 1 || this.state === 3; }
+  /** Está pasando de un video a otro: no suena, pero no hay que tomarlo como un corte */
+  get changing() { return this.ready && this.active && !this.error && (this.state === -1 || this.state === 0 || this.state === 5) && performance.now() - this.since < 5000; }
   /** Pone una lista nueva. Devuelve false si el enlace no sirve */
   set(text) { const l = readLink(text); if (!l) return false; Object.assign(prefs.tube, l); savePrefs(); this.error = ''; this.bad = 0; this.alone = false; if (this.ready) this.cue(true); else this.open(true); return true; }
   open(play = false) {
@@ -30,7 +32,7 @@ export class Tube {
     if (window.YT?.Player) return make(); window.onYouTubeIframeAPIReady = make; const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.onerror = () => { this.loading = false; this.error = 'No se pudo conectar con YouTube'; s.remove(); }; document.head.append(s);
   }
   cue(play) { const { list, video } = prefs.tube; if (list) this.p[play ? 'loadPlaylist' : 'cuePlaylist']({ listType: 'playlist', list, index: 0 }); else this.p[play ? 'loadVideoById' : 'cueVideoById'](video); if (play) this.active = true; }
-  change(s) { const was = this.playing; this.state = s; if (s === 1) { this.error = ''; this.bad = 0; this.active = true; this.held = this.asked = false; } if (s === 2) { this.held = !this.asked; this.asked = false; } if (this.playing !== was) this.on(this.playing, this.held); if (navigator.mediaSession) navigator.mediaSession.playbackState = this.playing ? 'playing' : this.held ? 'paused' : 'none'; }
+  change(s) { const was = this.playing; if (was) this.since = performance.now(); this.state = s; if (s === 1) { this.error = ''; this.bad = 0; this.active = true; this.held = this.asked = false; } if (s === 2) { this.held = !this.asked; this.asked = false; } if (this.playing !== was) this.on(this.playing, this.held); if (navigator.mediaSession) navigator.mediaSession.playbackState = this.playing ? 'playing' : this.held ? 'paused' : 'none'; }
   fail(code) {
     if (prefs.tube.list && !this.p.getPlaylist?.()?.length) { // la lista no abre: si el enlace traía un tema, suena ese
       if (prefs.tube.video && !this.alone) { this.alone = true; this.p.loadVideoById(prefs.tube.video); return; }
@@ -49,9 +51,10 @@ export class Tube {
   loud(force) { const v = Math.round(prefs.tube.vol * this.volume()); if (this.ready && (force || v !== this.v)) { this.v = v; if (v) this.p.unMute(); this.p.setVolume(v); } }
   /** Lo que muestran el monitor y la radio */
   get info() { const d = this.ready ? this.p.getVideoData?.() || {} : {}; this.loud(); return { has: this.has, on: this.playing, loading: !this.ready && !!this.loading, title: d.title || '', by: String(d.author || '').replace(/ - Topic$/, ''), at: this.ready ? this.p.getCurrentTime?.() || 0 : 0, of: this.ready ? this.p.getDuration?.() || 0 : 0, vol: prefs.tube.vol, error: this.error }; }
-  /** Dónde se ve: cuatro puntos (sobre el monitor), 'mini' (ventana chica) o null (escondido) */
-  place(at) {
-    const shown = !!at && this.ready, css = !shown ? 'none' : at === 'mini' ? 'mini' : quadCss(W, H, at).map((x) => +x.toFixed(7)).join(','); if (css === this.css) return; this.css = css;
-    this.box.hidden = !shown; this.box.classList.toggle('mini', css === 'mini'); this.box.style.transform = shown && css !== 'mini' ? `matrix3d(${css})` : '';
+  /** Dónde se ve: cuatro puntos de la pantalla o null (escondido) · how: 'nova', 'pc' o '' (monitor) · wide y tall: medidas del cuadro antes de llevarlo a esas esquinas · cut: parte tapada a la derecha y abajo, de 0 a 1 */
+  place(at, how = '', tall = H, wide = W, cut = null) {
+    const clip = cut && (cut[0] > 0.002 || cut[1] > 0.002) ? `inset(0 ${(cut[0] * 100).toFixed(1)}% ${(cut[1] * 100).toFixed(1)}% 0)` : ''; if (clip !== this.clip) { this.clip = clip; this.box.style.clipPath = clip; }
+    const shown = !!at && this.ready, css = !shown ? 'none' : `${how}|${wide}|${tall}|${quadCss(wide, tall, at).map((x) => +x.toFixed(7)).join(',')}`; if (css === this.css) return; this.css = css;
+    this.box.hidden = !shown; if (!shown) return; if (this.box.dataset.at !== how) this.box.dataset.at = how; if (tall !== this.tall || wide !== this.wide) { this.tall = tall; this.wide = wide; this.box.style.width = `${wide}px`; this.box.style.height = `${tall}px`; } this.box.style.transform = `matrix3d(${css.slice(css.lastIndexOf('|') + 1)})`;
   }
 }

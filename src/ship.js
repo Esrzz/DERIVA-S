@@ -243,7 +243,7 @@ export class Ship {
       }
     } else { s.set(0.4, 0.8, 0.45).normalize(); this.light = 0.25; }
     this.sun.position.copy(s); this.sun.intensity = 2.8 * this.light; this.fill.intensity = 0.14 + lift;
-    this.model.update(this.power, time, this.legs || 0);
+    this.model.update(this.power, time, this.legs || 0, this.brake || 0);
   }
 }
 const _d = new THREE.Vector3(), _o = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler(), _m = new THREE.Matrix4();

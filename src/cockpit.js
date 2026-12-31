@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { Kit } from './hulls.js';
 import { buildPilot, grip, HANDS, PIVOTS } from './pilot.js';
 import { dist, speed, con, fmt } from './format.js';
+import { SpaceMaps } from './spacemapsView.js';
 
 const TILT = -0.42, FONT = '"Segoe UI", sans-serif', HALF = 0.6; // HALF: medio ancho de las tres pantallas
 
@@ -25,13 +26,14 @@ export class Cockpit {
     // Pantallas: van juntas en un grupo que se achica cuando la ventana es angosta
     this.panel = new THREE.Group(); this.panel.position.set(0, -0.362, -0.9); this.scene.add(this.panel);
     this.screens = [-1, 0, 1].map((i) => {
-      const c = document.createElement('canvas'); c.width = 512; c.height = 288;
+      const c = document.createElement('canvas'); const k = i ? 1 : 2; c.width = 512 * k; c.height = 288 * k; // la del medio es un mapa: el doble de fina
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
       const g = new THREE.Group(); g.position.set(i * 0.398, 0, Math.abs(i) * 0.03); g.rotation.set(TILT, -i * 0.12, 0, 'YXZ'); this.panel.add(g);
       const b = new THREE.Mesh(new RoundedBoxGeometry(0.386, 0.226, 0.03, 2, 0.01), mats.frame), s = new THREE.Mesh(new THREE.PlaneGeometry(0.355, 0.2), new THREE.MeshBasicMaterial({ map: tex }));
       b.position.z = -0.017; s.position.z = 0.0005; g.add(b, s);
       return { c, ctx: c.getContext('2d'), tex };
     });
+    this.maps = new SpaceMaps(this.screens[1].c);
     this.first = buildPilot({ head: false, live: true }); this.scene.add(this.first);
     this.full = null; // el astronauta entero se arma recién cuando hace falta
     this.t = 0;
@@ -76,8 +78,10 @@ export class Cockpit {
   /** Palancas y manos según el mando {x, y, roll, power}, de −1 a 1 */
   steer(h) { this.levers.forEach((l, i) => { const g = grip(h, i); l.position.copy(g.pos); l.quaternion.copy(g.quat); }); this.first?.pose(h); }
 
+  /** SpaceMaps, en la pantalla del medio */
+  map(s) { this.maps.draw(s.maps?.(), s.alert); this.screens[1].tex.needsUpdate = true; }
   draw(s) {
-    const [L, C, R] = this.screens, ink = '#ffc479', dim = '#a08b6c', cold = '#9fd8ea', bad = '#ff7a5c';
+    this.map(s); const [L, , R] = this.screens, ink = '#ffc479', dim = '#a08b6c', cold = '#9fd8ea', bad = '#ff7a5c';
     const base = (o, title) => {
       const x = o.ctx; x.fillStyle = '#0a0b0d'; x.fillRect(0, 0, 512, 288);
       x.fillStyle = dim; x.font = `26px ${FONT}`; x.textAlign = 'left'; x.fillText(title, 24, 40, 300); o.tex.needsUpdate = true; return x;
@@ -90,22 +94,9 @@ export class Cockpit {
       x.fillStyle = '#2a251d'; x.fillRect(172, y, 220, 22); x.fillStyle = low && color !== ink ? bad : color; x.fillRect(172, y, 220 * Math.min(1, Math.max(0, v)), 22);
       x.textAlign = 'right'; x.fillText(text, 488, y + 20, 94); x.textAlign = 'left';
     };
-    const has = Number.isFinite, extra = has(s.fuel) || has(s.o2);
-    let x = base(L, 'Velocidad'); if (has(s.accel)) corner(x, `${fmt(s.accel, 1)} g`); big(x, speed(s.speed || 0), extra ? 104 : 118);
-    if (extra) { let y = 142; bar(x, 'Motor', s.power || 0, y); if (has(s.fuel)) bar(x, 'Tanque', s.fuel, y += 46, cold, s.fuelText); if (has(s.o2)) bar(x, 'Oxígeno', s.o2, y += 46, cold, s.o2Text); } else bar(x, 'Motor', s.power || 0, 172);
-    x = base(C, 'Rumbo'); if (s.warp > 1.05) corner(x, `Motor ×${fmt(s.warp, s.warp < 10 ? 1 : 0)}`);
-    x.strokeStyle = dim; x.lineWidth = 2;
-    for (const r of [40, 80, 118]) { x.beginPath(); x.arc(256, 160, r, 0, 7); x.stroke(); }
-    x.beginPath(); x.moveTo(120, 160); x.lineTo(392, 160); x.moveTo(256, 40); x.lineTo(256, 284); x.stroke();
-    if (s.target && s.aim) {
-      const a = Math.atan2(s.aim.y, s.aim.x), k = Math.min(1, s.aim.ang / 1.6) * 118;
-      x.fillStyle = ink; x.beginPath(); x.arc(256 + Math.cos(a) * k, 160 - Math.sin(a) * k, 9, 0, 7); x.fill();
-      if (!s.alert) { x.font = `24px ${FONT}`; x.fillText(s.target, 24, 270, 130); }
-    }
-    if (s.alert) { // aviso: ocupa el pie de la pantalla central, en hasta dos renglones
-      x.font = `600 28px ${FONT}`; const words = String(s.alert).split(' '), rows = ['']; for (const w of words) { const n = rows[rows.length - 1], t = n ? `${n} ${w}` : w; if (n && rows.length < 2 && x.measureText(t).width > 456) rows.push(w); else rows[rows.length - 1] = t; }
-      const h = 20 + rows.length * 34; x.fillStyle = '#b8331b'; x.fillRect(0, 288 - h, 512, h); x.fillStyle = '#fff'; x.textAlign = 'center'; rows.forEach((t, i) => x.fillText(t, 256, 288 - h + 37 + i * 34, 480)); x.textAlign = 'left';
-    }
+    const has = Number.isFinite, extra = has(s.fuel) || has(s.o2), push = (s.brake || 0) > (s.power || 0) + 0.02 ? ['Descenso', s.brake] : ['Motor', s.power || 0]; // qué motores empujan más
+    let x = base(L, 'Velocidad'); if (s.warp > 1.05) corner(x, `Motor ×${fmt(s.warp, s.warp < 10 ? 1 : 0)}`); else if (has(s.accel)) corner(x, `${fmt(s.accel, 1)} g`); big(x, speed(s.speed || 0), extra ? 104 : 118);
+    if (extra) { let y = 142; bar(x, ...push, y); if (has(s.fuel)) bar(x, 'Tanque', s.fuel, y += 46, cold, s.fuelText); if (has(s.o2)) bar(x, 'Oxígeno', s.o2, y += 46, cold, s.o2Text); } else bar(x, ...push, 172);
     x = base(R, s.ref ? `Altura sobre ${con('', s.ref)}` : 'Espacio interestelar'); big(x, s.ref ? dist(s.alt) : '—', 100);
     x.fillStyle = ink; x.font = `600 28px ${FONT}`; x.fillText(s.status || '', 24, 146, 464);
     small(x, s.target ? `${s.target}: ${dist(s.targetDist)}` : 'Sin destino', 188); small(x, s.date || '', s.back ? 270 : 230);

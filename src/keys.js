@@ -4,7 +4,7 @@ import { prefs, savePrefs } from './prefs.js';
 /** [tecla original, qué hace] por grupo */
 export const ACTIONS = [
   ['Volar y caminar', [['KeyW', 'Acelerar · caminar adelante'], ['KeyS', 'Frenar · caminar atrás'], ['KeyA', 'Ir a la izquierda'], ['KeyD', 'Ir a la derecha'], ['Space', 'Subir'], ['KeyC', 'Bajar'], ['KeyQ', 'Rolar a la izquierda'], ['KeyE', 'Rolar a la derecha'], ['ShiftLeft', 'Doble aceleración · correr']]],
-  ['Nave', [['KeyG', 'Piloto automático'], ['KeyR', 'Apuntar al destino · girar la pieza'], ['KeyX', 'Aterrizar o despegar'], ['KeyV', 'Primera o tercera persona'], ['KeyH', 'Asistencia'], ['KeyT', 'Marcar lo que está en la mira'], ['Tab', 'Siguiente destino'], ['KeyZ', 'Volver a mirar al frente'], ['KeyK', 'Prender o apagar la radio'], ['KeyU', 'Otra emisora']]],
+  ['Nave', [['KeyY', 'Hacer lo que pide la misión'], ['KeyG', 'Piloto automático'], ['KeyR', 'Apuntar al destino · girar la pieza'], ['KeyX', 'Aterrizar o despegar'], ['KeyV', 'Primera o tercera persona'], ['KeyH', 'Asistencia'], ['KeyT', 'Marcar lo que está en la mira'], ['Tab', 'Siguiente destino'], ['KeyZ', 'Volver a mirar al frente'], ['KeyK', 'Prender o apagar la radio'], ['KeyU', 'Otra emisora'], ['Semicolon', 'Chatear con Nova']]],
   ['Astronauta', [['KeyF', 'Usar · levantarse del asiento'], ['KeyB', 'Construir']]],
   ['Pantallas', [['KeyM', 'Computadora'], ['F2', 'Mapa'], ['KeyI', 'Ficha completa'], ['KeyO', 'Órbitas'], ['KeyL', 'Nombres'], ['KeyN', 'Nebulosas'], ['KeyJ', 'Asteroides y cometas']]],
 ];
@@ -28,4 +28,4 @@ export function bind(action, code) {
 }
 export function resetKeys() { prefs.keys = {}; back = null; savePrefs(); }
 /** Cambia [G], [Espacio] o [F2] por el nombre de la tecla que hoy hace eso */
-export const keyText = (s) => String(s).replace(/\[(Espacio|Tab|Shift|F2|[A-Z])\]/g, (_, n) => nameOf(keyOf({ Espacio: 'Space', Shift: 'ShiftLeft', Tab: 'Tab', F2: 'F2' }[n] || `Key${n}`)));
+export const keyText = (s) => String(s).replace(/\[(Espacio|Tab|Shift|F2|[A-ZÑ])\]/g, (_, n) => nameOf(keyOf({ Espacio: 'Space', Shift: 'ShiftLeft', Tab: 'Tab', F2: 'F2', Ñ: 'Semicolon' }[n] || `Key${n}`)));

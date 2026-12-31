@@ -19,7 +19,7 @@ const ICON = {
   generador: 'M1.5-7L-4 1H0L-1.5 7L4-1H0Z', reactor: 'M0-2.2A2.2 2.2 0 1 1 0 2.2A2.2 2.2 0 1 1 0-2.2M-8 0A8 3.2 0 1 1 8 0A8 3.2 0 1 1-8 0M0-8A3.2 8 0 1 1 0 8A3.2 8 0 1 1 0-8', electro: 'M0-7C3-3 5-1 5 2A5 5 0 0 1-5 2C-5-1-3-3 0-7Z',
   horno: 'M0-7C1-3 5-2 5 2.5A5 5 0 0 1-5 2.5C-5 0-3-1-3-3C-1-2 0-4 0-7ZM0 7C-2 5-2 3 0 1C2 3 2 5 0 7', taller: 'M-7 6L1-2M-1-4L4-7L7-4L4 1ZM-5 8L3 0', impresora: 'M-7 7H7V-7H-7ZM-4 7V3H4V7M0-7V-3M-2-3H2L0 0Z',
   separador: 'M-3-1A3 3 0 1 1-3 5A3 3 0 1 1-3-1M4-6A2.4 2.4 0 1 1 4-1.2A2.4 2.4 0 1 1 4-6M-1 0L2-2', bateria: 'M-4 7H4V-5H-4ZM-2-5V-7H2V-5M-2 4H2M-2 1H2', sabatier: 'M-2-7H2M-1-7V-2L-6 6H6L1-2V-7M-4 3H4', cargador: 'M-3-7V-3M3-7V-3M-5-3H5V0A5 4 0 0 1-5 0ZM0 4V8',
-  o2: 'M-3 7H3V-3A3 3 0 0 0-3-3ZM0-6V-8M-2-8H2', computadora: 'M-6 3H6V-6H-6ZM-3 7H3M0 3V7', boca: 'M-7 5H7M-7-5H7M0-3V3M-2.5 0.5L0 3L2.5 0.5', valvula: 'M-6-4V4L6-4V4ZM0 0V-7M-3-7H3', deposito: 'M-9 0A9 9 0 1 1 9 0A9 9 0 1 1-9 0M-4 0H4M0-4V4', compuerta: 'M-8 0A8 8 0 1 1 8 0A8 8 0 1 1-8 0M-5-5L5 5M5-5L-5 5',
+  o2: 'M-3 7H3V-3A3 3 0 0 0-3-3ZM0-6V-8M-2-8H2', computadora: 'M-6 3H6V-6H-6ZM-3 7H3M0 3V7', boca: 'M-7 5H7M-7-5H7M0-3V3M-2.5 0.5L0 3L2.5 0.5', silo: 'M-6-6H6V7H-6ZM-6-1.5H6M-6 2.7H6M-2-6V-8H2V-6', valvula: 'M-6-4V4L6-4V4ZM0 0V-7M-3-7H3', deposito: 'M-9 0A9 9 0 1 1 9 0A9 9 0 1 1-9 0M-4 0H4M0-4V4', compuerta: 'M-8 0A8 8 0 1 1 8 0A8 8 0 1 1-8 0M-5-5L5 5M5-5L-5 5',
 };
 export const icon = (kind, size = 18) => `<svg class="ic" viewBox="-9 -9 18 18" width="${size}" height="${size}" aria-hidden="true"><path d="${ICON[kind] || ''}"/></svg>`;
 const SHORT = { sala: 'Máquinas', soporte: 'Soporte' };
@@ -29,7 +29,7 @@ export function cargoOf(deck, line, n, rec = {}) {
   return [...new Set((deck.grid(line)[n]?.ends || []).flatMap((e) => (e.res === '#in' ? Object.keys(rec[e.m.id]?.in || {}) : e.res === '#out' ? Object.keys(rec[e.m.id]?.out || {}).filter((g) => GOODS[g].kind !== 'gas') : [e.res])))];
 }
 /** Una red sirve si algún extremo quedó bien unido; los cables, si tienen quién les dé energía */
-const useful = (deck, line, n) => { const g = deck.grid(line)[n]; return line === 'cable' ? g.supply > 0 || g.store.length > 0 : g.ends.some((e) => deck.links(e.m).some((l) => l.line === line && l.net === n && l.ok)); };
+const useful = (deck, line, n) => { const g = deck.grid(line)[n]; return line === 'cable' ? g.supply > 0 || g.store.length > 0 : (g.bay && g.silo) || g.ends.some((e) => deck.links(e.m).some((l) => l.line === line && l.net === n && l.ok)); };
 const tint = (deck, line, n, solo) => (n === undefined || !useful(deck, line, n) ? BAD : solo && line === 'cano' ? GAS[deck.grid(line)[n].ends[0]?.res] || LINE.cano[0] : LINE[line][0]);
 
 /** Casco: morro, vidrios, paredes, motor con su tobera y paneles, según las salas */

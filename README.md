@@ -17,13 +17,26 @@ npm run data     # regenera public/data desde los catálogos (agregar -- --refre
 ```
 
 Para tocar el código, leer antes [CLAUDE.md](CLAUDE.md): reglas del proyecto y trampas conocidas.
+### Claves del chat con Nova
+
+El juego anda sin claves; solo el chat las necesita. Van en `.deriva/claves.txt`, dentro de tu carpeta de usuario (fuera del repositorio), y se leen en cada mensaje:
+
+```
+CLOUDFLARE_CUENTA=   # Account ID
+CLOUDFLARE_CLAVE=    # token de Workers AI (Workers AI > Use REST API)
+YOUTUBE_CLAVE=       # clave de Google para YouTube Data API v3, solo para buscar música
+```
+
+`IA_MODELO` cambia el modelo e `IA_URL` el servicio (cualquiera compatible con Chat Completions). `npm run dev` y `npm run preview` atienden el chat; una copia estática de `dist` no. Antes de publicarlo hace falta un tope de mensajes por jugador.
+
 Los controles están dentro del juego, en el botón **?**, y todos se pueden cambiar en Ajustes.
 
 ## La partida
 
-- **Historia**: bajás a la Luna a buscar la sonda Chingolo, una roca te arranca el motor y caés. Arreglás la nave caminando por adentro (motor, combustible, oxígeno, electrolizador), encontrás la sonda girando la antena y despegás.
-  Llega una orden nueva: ir a Marte a juntar recursos y traer al Ñandú, un robot varado. Volás a mano y, al ponerte en órbita, se desbloquea el piloto automático. Mandás la sonda, terminás la nave, bajás por el robot, montás un puesto y te vas de Marte.
-- **Nova** (`src/talk.js`, `src/talkView.js`): la IA de la nave. Guía cada paso, lee los mensajes que llegan y cuenta algo de cada lugar una sola vez (se apaga en Opciones). [Enter] o un clic pasan el mensaje.
+- **Historia**: bajás a la Luna a buscar la sonda Chingolo, una roca te arranca el motor y caés. Arreglás la nave caminando por adentro (motor, combustible, oxígeno, tubos del hielo y electrolizador), encontrás la sonda girando la antena y despegás.
+  Llega una orden nueva: ir a Marte a juntar recursos y traer al Ñandú, un robot varado. Volás a mano y, al ponerte en órbita, se desbloquea el piloto automático. Mandás la sonda, terminás la nave, bajás por el robot, plantás una bandera, armás una segunda sonda con las piezas de su cohete, le ponés nombre, la mandás a juntar recursos y volvés a la Luna con la carga.
+- **Nova** (`src/talk.js`, `src/talkView.js`, `src/novaFace.js`): la IA de la nave. Está siempre arriba a la izquierda, con una cara que mueve la boca según el texto y cambia de gesto con las alertas y la música. El recuadro crece y se achica con animación, y un estado nuevo espera a confirmarse (al pasar de canción no salta). En reposo, un clic abre las opciones. Guía cada paso, lee los mensajes que llegan y cuenta algo de cada lugar una sola vez (se apaga en Opciones). También comenta la música de a ratos y contesta cuando elegís una opción; las frases están en `src/talk.js` (`MUSIC` y `QUIPS`). Con la computadora abierta se muda a esa pantalla, abajo a la derecha, con el video en chico debajo. [Enter] o un clic pasan el mensaje.
+  **Chat** (`[Ñ]`, un clic en el monitor «Chat con Nova» o la pestaña Nova de la computadora, que guarda los últimos 300 mensajes): contesta una IA que consulta los datos reales de la partida (`src/novaTools.js`). Encadena hasta 5 consultas por mensaje. Viajar, aterrizar, despegar y poner música solo los propone: se hacen con [Y]. No tiene ninguna herramienta para tuberías, construir, reparar, sondas ni el Ñandú, y el piloto se le habilita después de la primera órbita a mano. Antes de mostrar una respuesta, el juego la revisa (`doubt`, en `src/chat.js`): si trae números que no salieron de una consulta, o propone algo sin usar la herramienta, se la devuelve una vez para que la corrija. Las frases de la historia siguen escritas en `src/talk.js`.
   La meta larga es armar un motor estelar por etapas y llegar a la primera estrella. Solo se aterriza en la Luna y en Marte. En los demás mundos solo se orbita, y hay un límite que no se cruza.
 - **Mapa** (menú principal): recorrer el universo mirando, sin nave ni misiones. Al acercarse al suelo la cámara se pone a volar bajo y mira al horizonte.
 - **Exploración libre**: sin consumos, con un motor irreal que cruza la galaxia y aterrizaje en cualquier mundo con suelo.
@@ -37,10 +50,9 @@ lejos de los mundos se multiplica (`ship.warp`, hasta ×600) y supera la velocid
 De la Luna a Marte son unos 7 minutos. Para ir a otra estrella hace falta el motor estelar (**), que se arma en órbita en cuatro etapas:
 Próxima Centauri queda a unos 5 minutos. Máquinas, sondas y oxígeno van a un ritmo propio: una hora de sus cuentas es un minuto real (`WORK`, en `src/timescale.js`) (**).
 
-### Automatización (`src/outpost.js`)
+### Visita a Marte (`src/flagView.js`)
 
-En Marte: el extractor saca hielo, la excavadora regolito, la fundidora lo convierte en metal y la planta de oxígeno hace aire. Con el
-metal se construyen más máquinas. Si falta energía o insumos bajan el ritmo, y si el depósito se llena, paran. Trabajan igual cuando estás lejos.
+En Marte no se construye una base: queda una baliza de visita, un mástil con luz y una bandera que flamea (**: con el aire real casi no se movería). Los recursos los juntan las sondas.
 
 ### Primera órbita (`src/insertion.js`)
 
@@ -56,29 +68,32 @@ velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km.
 - **Cola de viajes**: varios viajes anotados salen solos, uno atrás del otro, y pueden empezar de nuevo al terminar.
 - Se las puede seguir con la cámara desde que se sueltan hasta que se acoplan, y mandarles órdenes: volver ya, cancelar, juntar otra cosa
   o soltar parte de la carga para hacer lugar.
-- **Módulos** intercambiables en el hangar: taladro pesado, bodega extra, escudo térmico y brazo mecánico. Las brocas se gastan.
+- **Módulos** intercambiables con la sonda a bordo: taladro pesado, bodega extra, escudo térmico y brazo mecánico. Las brocas se gastan.
 - Los recursos pagan salas, máquinas, mejoras y sondas nuevas. Vender todavía no existe.
 
 ### La nave por dentro (`src/deck.js`, `src/walker.js`, `src/astro.js`, `src/interior.js`)
 
-La nave es un plano de salas de 5 × 5 m sobre una grilla. De ese plano salen el interior, el casco, la masa, el empuje, la bodega y los
+La nave es un plano de salas de 5 × 5 m sobre una grilla. De ese plano salen el interior, el casco, la masa, el empuje, la carga y los
 lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del asiento sos el astronauta y la nave sigue su viaje.
 
-- **Líneas**: el cable lleva energía desde un reactor o generador (120 kW como máximo), el tubo lleva sólidos desde la boca de carga y el
-  caño lleva un solo gas. Se tienden con un clic al principio y otro al final. Una máquina sin conectar no trabaja. Las llaves de paso cortan una línea.
+- **Cables**: se tienden solos desde el reactor o los generadores (120 kW por tendido), por el piso, la pared o el techo según haga falta.
+- **Depósito**: las sondas descargan en el módulo de sonda. Un tubo desde la boca de descarga lleva la carga al depósito, y de ahí salen tubos a las máquinas.
+- **Líneas**: el tubo lleva sólidos y el caño lleva un solo gas. Se tienden con un clic al principio y otro al final. Una máquina sin conectar no trabaja. Las llaves de paso cortan una línea.
   Antes del segundo clic, la vista previa dice qué une y qué falta. Con la rueda se elige el alto: bajo el piso, por el piso, por la pared o por el techo.
 - **Pisos**: una escalera hacia arriba o hacia abajo trae la sala del otro piso, y las líneas pasan por su hueco. Hay hasta dos pisos arriba y dos abajo; el plano se mira de a uno.
 - **Mover**: las máquinas instaladas se mudan sin costo, con la herramienta Mover o desde su ficha.
+- **SpaceMaps** (`src/spacemaps.js`, `src/spacemapsView.js`): la pantalla del medio de la cabina. Muestra la nave, el destino, la ruta más rápida con su tiempo, las órbitas que cruza y los desvíos. Marca las rocas de la ruta hasta 80 segundos antes, y varias a la vez. Al elegir destino se ve el sistema entero, y Nova aparece ahí para avisar cada cambio. El viaje sin motor se compara con una órbita de Hohmann (*).
+- **Motores de aterrizaje** (`src/surface.js` · `hold`, `src/hulls.js`): cuatro toberas en la panza que frenan el descenso, sostienen la nave cerca del suelo y la levantan al despegar. El motor de atrás se apaga al bajar.
 - **Pantallas de a bordo** (`src/monitor.js`): el lector de mano mide lo que tenés enfrente (trabajo, carga, energía o material por hora) y, sin nada delante, el aire, la temperatura y la energía. Los dos monitores del costado
-  de la cabina muestran mapa, viaje, sondas, bodega, energía, nave o avisos, y se cambian con un clic. La radio también es una pantalla que el piloto toca con la mano.
+  de la cabina muestran mapa, viaje, sondas, depósito, energía, nave o avisos, y se cambian con un clic. La radio también es una pantalla que el piloto toca con la mano.
 - **Producción** (`src/works.js`): la fundidora refina hematita, ilmenita, sílice, sulfatos o regolito, cada uno con su producto; el taller hace placas,
   circuitos y bobinas; la impresora, brocas, filtros y sellos. También hay electrolizador, reactor Sabatier, cargador, generador y batería.
-- **Combustible**: el separador saca deuterio del hielo y lo manda al tanque; si no hay camino hasta la válvula, a la bodega. Rinde casi kilo por kilo de hielo, y un 40 % más con helio-3. La base de la Luna da medio tanque después de la primera sonda.
+- **Combustible**: el separador saca deuterio del hielo y lo manda al tanque; si no hay camino hasta la válvula, al depósito. Rinde casi kilo por kilo de hielo, y un 40 % más con helio-3. La base de la Luna da medio tanque después de la primera sonda.
 - **Calor**: las máquinas calientan la nave, que solo se enfría radiando (ley de Stefan-Boltzmann). Desde 45 °C trabajan menos. Los radiadores van en el techo de cada sala.
 - **Equilibrio** (`src/craft.js`): si el centro de masa no queda en línea con los motores, se pierde empuje o la proa se va sola. El plano muestra ambos puntos.
 - **Averías** (`src/faults.js`): cables quemados, fugas, tubos atascados y filtros tapados. Empiezan cuando hay taller. Se arreglan caminando hasta ahí, mejor con repuestos.
-- **Ampliar**: desde una pared exterior o desde la computadora: sala de máquinas, bodega, motor, tanque, hangar o soporte vital.
-- **Computadora** (`src/computer.js`): resumen con avisos, plano, tablero de producción, bodega, planeta y sondas, puesto de Marte y mapa.
+- **Ampliar**: desde una pared exterior o desde la computadora: sala de máquinas, módulo de sonda, motor, tanque, hangar o soporte vital.
+- **Computadora** (`src/computer.js`): resumen con avisos, plano, tablero de producción, depósito, planeta y sondas, video y mapa. A cada sonda se le puede cambiar el nombre.
   Tocar un material que falta dice de dónde sale (`src/sources.js`), y «Fijar» deja a la vista lo que falta para una sonda, sala, máquina o mejora.
 - **Cerca de un mundo**: volando a mano, la nave frena sola a 1,9 radios de la órbita de estacionamiento y pide ponerse en órbita (`src/insertion.js`).
 
@@ -88,15 +103,15 @@ lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del as
 - **Clases de estrellas** (`src/stellar.js`): enanas marrones, blancas y rojas, estrellas recién nacidas, cefeidas, de carbono, Wolf-Rayet, hipergigantes, novas y más, con ejemplos reales. El resto del catálogo se clasifica por su tipo espectral.
 - **Supernovas** (`src/supernova.js`, `src/novaView.js`): explota una cada unas 6 horas de juego en un lugar de la galaxia. Crece, se apaga durante meses y de cerca se ve la nube en expansión. En la realidad hay una o dos por siglo (**).
 - **Astros peligrosos** (`src/hazard.js`): cerca de un agujero negro, un púlsar, una estrella azul o una supernova la nave avisa y, en el límite, se aparta sola.
-- **Rocas en el camino** (`src/rocks.js`, `src/rockView.js`): en viaje aparecen rocas de frente. El radar y la pantalla central avisan 15 segundos antes. El piloto automático las esquiva; a mano se corre la nave con A, D, Espacio y C. Un golpe lastima el casco, puede abrir un agujero por donde se va el oxígeno y romper algo más. Son mucho más frecuentes y se ven venir más lento que en la realidad (**).
+- **Rocas en el camino** (`src/rocks.js`, `src/rockView.js`): en viaje hay rocas cerca de la ruta. Se ven desde lejos y siguen a la vista después de pasarlas. SpaceMaps las marca hasta 80 segundos antes y la alarma suena a los 15. El piloto automático las esquiva; a mano se corre la nave con A, D, Espacio y C. Un golpe lastima el casco, puede abrir un agujero por donde se va el oxígeno y romper algo más. Son mucho más frecuentes y se ven venir más lento que en la realidad (**).
 
 En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana marrón», «cefeida», «púlsar».
 
 ### Sonido y pantalla
 
-- **YouTube en la cabina** (`src/tube.js`): el reproductor oficial, montado sobre un monitor lateral. Abre listas públicas o no listadas de YouTube y YouTube Music. Recién se conecta con YouTube cuando la persona pone una lista. La tecla de reproducir y pausar del teclado lo pausa y lo retoma.
+- **YouTube a bordo** (`src/tube.js`): el reproductor oficial. En la pestaña Video de la computadora ocupa toda la pantalla, en un monitor de la cabina se maneja tocándolo, sentado o a pie, y si no mirás ninguno Nova lo muestra en chico, con el tamaño que elijas en Opciones. Abre listas públicas o no listadas de YouTube y YouTube Music. Recién se conecta con YouTube cuando la persona pone una lista. La tecla de reproducir y pausar del teclado lo pausa y lo retoma.
 - **Sonido** (`src/audio.js`): propulsor, pasos y construcción, generados por el juego. La música de fondo y las emisoras de radio son archivos que se agregan en `src/musica` (ver `src/musica/LEEME.md`).
-- **Pantalla y mouse**: sentado, el mouse mueve la cabeza; con el clic apretado gira la nave. El juego entra en pantalla completa con el primer clic (F11 la cambia) y el mouse queda anclado. Esc cierra lo abierto o abre las opciones encima del juego.
+- **Pantalla y mouse**: sentado, el mouse mueve la cabeza; sosteniendo el clic gira la nave (en tierra no, y un clic corto solo toca pantallas y botones). [Y] hace lo que pide el botón de la misión. El juego entra en pantalla completa con el primer clic (F11 la cambia) y el mouse queda anclado. Esc cierra lo abierto o abre las opciones encima del juego.
 
 ## Cómo funciona la escala
 
@@ -129,7 +144,7 @@ En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana ma
 | `src/interior.js` | Modelo del interior en primera persona |
 | `src/computer.js`, `src/plano.js` | Computadora de a bordo, plano de la nave con sus vistas y panel de cada máquina |
 | `src/keys.js` | Controles reasignables |
-| `src/outpost.js`, `src/outpostView.js` | Puesto automático de Marte: producción y modelos |
+| `src/flagView.js` | Bandera y baliza de visita en Marte |
 | `src/insertion.js` | Freno de seguridad y puesta en órbita a mano |
 | `src/monitor.js` | Lector de mano, monitores de la cabina y radio táctil |
 | `src/audio.js`, `src/music.js` | Efectos de sonido, y música y radio con archivos propios |
@@ -141,11 +156,14 @@ En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana ma
 | `src/rocks.js`, `src/rockView.js` | Rocas en la trayectoria: simulación, esquive y dibujo |
 | `src/companions.js` | Estrellas dobles, púlsares y agujeros negros: datos y órbitas |
 | `src/stellar.js` | Clases de estrellas y ejemplos reales |
+| `src/spacemaps.js`, `src/spacemapsView.js` | SpaceMaps: ruta, desvíos, órbitas y rocas; su dibujo en la cabina |
 | `src/holeView.js` | Dibujo de agujeros negros y discos de gas |
 | `src/hazard.js` | Alerta y desvío cerca de astros peligrosos |
 | `src/supernova.js`, `src/novaView.js` | Supernovas: cuándo, cuánto brillan y cómo se ven |
-| `src/tube.js` | Reproductor de YouTube en el monitor |
-| `src/talk.js`, `src/talkView.js` | Nova: textos, orden de los mensajes y antena de la sonda perdida; su figura y su recuadro |
+| `src/tube.js` | Reproductor de YouTube en el monitor, la computadora y el recuadro de Nova |
+| `src/talk.js`, `src/talkView.js`, `src/novaFace.js` | Nova: textos, orden de los mensajes, boca y antena de la sonda perdida; su recuadro; su cara |
+| `src/chat.js`, `src/novaTools.js` | Chat con Nova: conversación, instrucciones, propuestas y consultas al juego |
+| `server/nova.js`, `vite.config.js` | Servicio del chat: guarda las claves y habla con la IA y YouTube; Vite lo atiende en desarrollo |
 | `src/crash.js` | Aterrizaje forzoso en la Luna, con el que empieza la historia |
 | `src/rescueView.js` | El robot Ñandú y su cohete roto en Marte |
 | `src/surface.js`, `src/gravity.js` | Aterrizar, despegar, posarse y girar con el mundo |

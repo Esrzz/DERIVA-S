@@ -7,7 +7,7 @@ import { MACH, ROOMS, HIGH, S, WIDE, RISE, WALL_Y, node, shape, turn } from './d
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Kit } from './hulls.js';
 import { buildHands, grip, SCAN } from './pilot.js';
-import { Monitor, RadioPad, Scanner, radioKey, tubeKey, VIDEO } from './monitor.js';
+import { Monitor, RadioPad, Scanner, radioKey, tubeKey } from './monitor.js';
 import { STRIDE } from './walker.js';
 import { grime } from './grime.js';
 
@@ -20,7 +20,7 @@ const LOOK = {
   cabina: [0xc8701c, [0.92, 0.8, 0.64]], sala: [0xc9952b, [1, 0.94, 0.84]], bodega: [0x3f80b0, [0.86, 0.95, 1.04]], motor: [0xb8432b, [1.02, 0.83, 0.66]],
   tanque: [0x2f8f8a, [0.84, 1, 0.98]], hangar: [0xd6a51f, [0.92, 0.97, 1.04]], soporte: [0x5f9a48, [1, 0.99, 0.9]],
 };
-const HEIGHT = { generador: 1.35, electro: 1.75, horno: 2.05, sabatier: 2.2, cargador: 1.5, puesto: 1.15, computadora: 1.95, o2: 1.85, boca: 1.3, reactor: 2.3, valvula: 1.4, deposito: 2.5, compuerta: 2.2, taller: 1.75, impresora: 1.7, separador: 2.4, bateria: 1.75, escalera: 2.56, hueco: 1.05 };
+const HEIGHT = { generador: 1.35, electro: 1.75, horno: 2.05, sabatier: 2.2, cargador: 1.5, puesto: 1.15, computadora: 1.95, o2: 1.85, boca: 1.3, reactor: 2.3, valvula: 1.4, deposito: 2.5, compuerta: 2.2, silo: 2.1, taller: 1.75, impresora: 1.7, separador: 2.4, bateria: 1.75, escalera: 2.56, hueco: 1.05 };
 // Qué equipo comprado muestra cada cosa del plano
 const FIT = { reactor: 'motor', valvula: 'tanque', deposito: 'tanque', o2: 'oxigeno', electro: 'electro' };
 
@@ -58,7 +58,7 @@ function pilotKeys(k) {
     h = B.plate(0.3, 0.215, 0, 0.022, ''); if (s > 0) B.pad(0.0, 0.022, h, 0.044); else { ['FLUJO', 'MEZCLA', 'AIRE'].forEach((t, i) => B.slide((i - 1) * 0.056 - 0.075, 0.01, h, 0.13, [0.7, 0.45, 0.9][i], t)); ['MOTOR', 'TREN', 'SONDA', 'AUX'].forEach((t, i) => B.key(t, i === 0 ? 'korange' : i % 2 ? 'kcream' : 'kdark', 0.082, 0.04, 0.092, (i - 1.5) * 0.047 + 0.022, h, 0.013, 0.017)); }
     h = B.plate(0.3, 0.13, 0, 0.21, ''); (s < 0 ? ['FLUJO', 'CALOR', 'AIRE'] : ['BRILLO', 'VOZ', 'ZOOM']).forEach((t, i) => B.knob((i - 1) * 0.092, 0.2, h, 0.022, [-0.9, 0.5, 1.5][i] * s, t, i === 1 ? 'orange' : 'kdark'));
   }
-  const F = new Board(k, 0, -0.5048, -0.8222, PI / 2 - 0.42), L = ['MOTOR', 'RUMBO', 'ÓRBITA', 'TREN', 'LUCES', 'RADAR', 'ALERTA', 'SONDA', 'BODEGA', 'ENERGÍA', 'CALOR', 'AIRE', 'MAPA']; F.box('black', 1.25, 0.004, 0.046, 0, 0, 0, 0.0015); // botonera
+  const F = new Board(k, 0, -0.5048, -0.8222, PI / 2 - 0.42), L = ['MOTOR', 'RUMBO', 'ÓRBITA', 'TREN', 'LUCES', 'RADAR', 'ALERTA', 'SONDA', 'DEPÓSITO', 'ENERGÍA', 'CALOR', 'AIRE', 'MAPA']; F.box('black', 1.25, 0.004, 0.046, 0, 0, 0, 0.0015); // botonera
   L.forEach((t, i) => { const u = (i - 6) * 0.095, hot = i === 6; F.key(t, hot ? 'korange' : 'kdark', 0.086, 0.032, u, 0.0055, 0.002, 0.009, 0.0165).box(hot ? 'graph' : [0, 1, 4, 11].includes(i) ? 'glowC' : i === 2 ? 'glowA' : 'graph', 0.05, 0.0035, 0.0045, u, -0.0165, 0.0035, 0.001); });
 }
 
@@ -205,7 +205,7 @@ const row = (t) => [...t].map((c) => [c, 1]), KEYS = [
   [['Esc', 1, 'korange'], ['', 1, ''], ...[1, 2, 3, 4].map((n) => [`F${n}`, 1]), ['', 0.5, ''], ...[5, 6, 7, 8].map((n) => [`F${n}`, 1, 'kdark']), ['', 0.5, ''], ...[9, 10, 11, 12].map((n) => [`F${n}`, 1])],
   [...row("|1234567890'¿"), ['⟵', 2, 'kdark']], [['Tab', 1.5, 'kdark'], ...row('QWERTYUIOP´+'), ['}', 1.5, 'kdark']], [['Bloq', 1.75, 'kdark'], ...row('ASDFGHJKLÑ{'), ['Intro', 2.25, 'korange']],
   [['Mayús', 2.25, 'kdark'], ...row('ZXCVBNM,.-'), ['Mayús', 2.75, 'kdark']], [['Ctrl', 1.25, 'kdark'], ['Fn', 1.25, 'kdark'], ['Alt', 1.25, 'kdark'], ['', 6.25, 'kcream'], ['Alt', 1.25, 'kdark'], ['◆', 1.25, 'kdark'], ['Menú', 1.25, 'kdark'], ['Ctrl', 1.25, 'kdark']]];
-const LABELS = ['MOTOR', 'RUMBO', 'ÓRBITA', 'TREN', 'LUCES', 'RADAR', 'SONDA', 'RADIO', 'AIRE', 'BODEGA', 'MAPA', 'ALERTA', 'CALOR', 'NAVEGACIÓN', 'PROPULSIÓN', 'ENERGÍA', 'SOPORTE VITAL', 'NAV', 'EST', 'BORRA', 'OK', 'BOMBA A', 'BOMBA B', 'MEZCLA', 'FLUJO', 'BRILLO', 'VOZ', 'ZOOM', 'RED 1', 'RED 2', 'RED 3', 'RED 4', 'AUX', '0', '•', '✓'];
+const LABELS = ['MOTOR', 'RUMBO', 'ÓRBITA', 'TREN', 'LUCES', 'RADAR', 'SONDA', 'RADIO', 'AIRE', 'DEPÓSITO', 'MAPA', 'ALERTA', 'CALOR', 'NAVEGACIÓN', 'PROPULSIÓN', 'ENERGÍA', 'SOPORTE VITAL', 'NAV', 'EST', 'BORRA', 'OK', 'BOMBA A', 'BOMBA B', 'MEZCLA', 'FLUJO', 'BRILLO', 'VOZ', 'ZOOM', 'RED 1', 'RED 2', 'RED 3', 'RED 4', 'AUX', '0', '•', '✓'];
 
 // ------------------------------------------------------------------ rótulos: una sola textura con todos los textos
 const WORDS = [...Object.values(ROOMS).map((r) => r.name.toUpperCase()), ...Object.values(MACH).map((m) => m.name.toUpperCase()), 'AMPLIAR', 'PRECAUCIÓN', 'OXÍGENO', 'CARGA', 'TANQUE', 'ALTA TENSIÓN', 'NO OBSTRUIR', '▲', '▼', 'H₂O', 'N₂', '+6 T', '01', '02', '03', '04', 'HERRAMIENTAS', 'EXTINTOR', 'DERIVA', 'VACÍO', 'SONDAS'];
@@ -466,10 +466,17 @@ const MAKE = {
     base(k, 1, 1); k.cyl('sky', 0.31, 0.92, 0, 0.92, -0.06).sph('sky', 0.31, 0, 1.38, -0.06, { half: true, sy: 0.8 }).cyl('dsteel', 0.33, 0.1, 0, 0.47, -0.06); for (const y of [0.72, 1.2]) k.cyl('white', 0.318, 0.08, 0, y, -0.06).cyl('dsteel', 0.326, 0.02, 0, y, -0.06); for (const s of [-1, 1]) k.b('dsteel', 0.05, 1.15, 0.07, s * 0.37, 0.95, -0.12); k.b('dsteel', 0.79, 0.05, 0.07, 0, 1.52, -0.12);
     k.cyl('steel', 0.055, 0.16, 0, 1.7, -0.06); k.tor('red', 0.1, 0.014, 0, 1.79, -0.06); k.b('red', 0.19, 0.014, 0.02, 0, 1.79, -0.06).b('red', 0.02, 0.014, 0.19, 0, 1.79, -0.06); k.bend('steel', [[0.05, 1.68, -0.06], [0.24, 1.66, 0.02], [0.36, 1.3, 0.14], [0.34, 0.42, 0.18]], 0.018); gauge(k, 0.07, 0, 1.0, 0.27); k.txt('tcream', 'OXÍGENO', 0.1, 0, 0.23, 0.434); lampAt(k, 0, 0.62, 0.3, 0.2);
   },
-  boca(k) { // tolva y compuertas de la bodega
+  silo(k) { // dos tolvas con visor de carga; por arriba, el colector que reparte
+    base(k, 2, 2); k.b('slate', 1.7, 0.16, 1.5, 0, 0.48, -0.05, { r: 0.02 });
+    for (const x of [-0.45, 0.45]) { k.cyl('dsteel', 0.24, 0.24, x, 0.66, -0.12, { r2: 0.4, seg: 28 }).cyl('cream', 0.41, 1.02, x, 1.28, -0.12, { seg: 28 }).sph('cream', 0.41, x, 1.79, -0.12, { half: true, sy: 0.42 }); for (const y of [0.86, 1.28, 1.7]) k.cyl('blue', 0.417, 0.05, x, y, -0.12, { seg: 28 }); k.cyl('steel', 0.09, 0.12, x, 1.98, -0.12).tor('tube', 0.1, 0.022, x, 2.03, -0.12); }
+    k.cyl('tube', 0.075, 0.9, 0, 2.06, -0.12, { ax: 'x' }); k.bend('tube', [[0, 2.06, -0.12], [0, 2.05, -0.45], [0, 1.7, -0.62], [0, 0.5, -0.66]], 0.07); for (const x of [-0.82, 0.82]) for (const z of [-0.6, 0.42]) k.b('graph', 0.07, 1.62, 0.07, x, 1.2, z, { r: 0.008 }); for (const z of [-0.6, 0.42]) k.b('graph', 1.7, 0.06, 0.06, 0, 1.98, z);
+    k.b('graph', 0.3, 1.24, 0.1, 0, 1.12, 0.42, { r: 0.014 }).b('black', 0.17, 1.16, 0.02, 0, 1.12, 0.472); for (let i = 0; i < 12; i++) { const y = 0.56 + i * 0.094, h = 0.074; k.raw('level', [-0.066, y, 0.485, 0.066, y, 0.485, 0.066, y + h, 0.485, -0.066, y + h, 0.485], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2, 0, 2, 3], null, Array(4).fill([(i + 0.4) / 12, 0]).flat()); }
+    for (const x of [-0.5, 0.5]) { k.cyl('graph', 0.17, 0.06, x, 0.6, 0.72, { ax: 'z' }).tor('tube', 0.15, 0.03, x, 0.6, 0.755, { ax: 'z' }).cyl('black', 0.12, 0.01, x, 0.6, 0.755, { ax: 'z' }); k.b('slate', 0.4, 0.34, 0.5, x, 0.58, 0.46, { r: 0.02 }); } gauge(k, 0.07, -0.45, 1.28, 0.31); gauge(k, 0.07, 0.45, 1.28, 0.31, 0.4); lampAt(k, 0, 1.82, 0.46, 0.2); k.txt('tcream', 'DEPÓSITO', 0.13, 0, 0.23, 0.934);
+  },
+  boca(k) { // tolva y compuertas del módulo de sonda
     base(k, 2, 1); k.b('slate', 1.82, 0.62, 0.62, 0, 0.72, -0.11, { r: 0.03 }); k.b('blue', 1.84, 0.1, 0.64, 0, 1.03, -0.11, { r: 0.03 });
     for (const [x, m] of [[-0.45, 'tube'], [0.45, 'sky']]) { k.cyl('graph', 0.25, 0.06, x, 0.72, 0.21, { ax: 'z' }); k.tor(m, 0.235, 0.034, x, 0.72, 0.24, { ax: 'z' }).bolts('steel', 0.014, 0.235, 8, x, 0.72, 0.275); k.cyl('black', 0.19, 0.01, x, 0.72, 0.24, { ax: 'z' }); for (let i = 0; i < 6; i++) { const a = i * PI / 3; k.b('dsteel', 0.17, 0.02, 0.008, x + Math.cos(a) * 0.1, 0.72 + Math.sin(a) * 0.1, 0.25, { rot: [0, 0, a + 0.5] }); } }
-    k.cyl('dsteel', 0.2, 0.2, -0.45, 1.16, -0.12, { r2: 0.33, seg: 4, rot: [0, PI / 4, 0] }).b('graph', 0.42, 0.01, 0.42, -0.45, 1.262, -0.12); k.cyl('sky', 0.09, 0.44, 0.3, 1.2, -0.15, { ax: 'x' }).cyl('white', 0.09, 0.44, 0.62, 1.2, -0.15, { ax: 'x' }); wheel(k, 'red', 0.08, 0.45, 1.2, 0.0); lampAt(k, 0, 1.02, 0.22, 0.2); k.txt('tcream', 'BOCA DE CARGA', 0.1, 0, 0.23, 0.434);
+    k.cyl('dsteel', 0.2, 0.2, -0.45, 1.16, -0.12, { r2: 0.33, seg: 4, rot: [0, PI / 4, 0] }).b('graph', 0.42, 0.01, 0.42, -0.45, 1.262, -0.12); k.cyl('sky', 0.09, 0.44, 0.3, 1.2, -0.15, { ax: 'x' }).cyl('white', 0.09, 0.44, 0.62, 1.2, -0.15, { ax: 'x' }); wheel(k, 'red', 0.08, 0.45, 1.2, 0.0); lampAt(k, 0, 1.02, 0.22, 0.2); k.txt('tcream', 'BOCA DE DESCARGA', 0.1, 0, 0.23, 0.434);
   },
   reactor(k) { // núcleo contra la pared de atrás: su tobera sigue afuera
     base(k, 3, 2); const y = 1.32; k.cyl('cream', 0.86, 0.9, 0, y, -0.38, { ax: 'z' }).cyl('dsteel', 0.9, 0.1, 0, y, 0.08, { ax: 'z' }).cyl('dsteel', 0.9, 0.1, 0, y, -0.62, { ax: 'z' }); for (const z of [-0.42, -0.26, -0.1]) k.tor('copper', 0.87, 0.05, 0, y, z, { ax: 'z' });
@@ -537,9 +544,9 @@ const MAKE = {
     k.b('slate', 4.86, 0.05, 0.62, 0, 0.7, -0.14, { rot: [0.05, 0, 0] }); k.b('dsteel', 4.86, 0.03, 0.05, 0, 0.695, 0.17);
     for (const s of [-1, 1]) { // consolas laterales
       k.b('graph', 0.8, 0.62, 1.55, s * 2.02, 0.33, 0.62, { r: 0.03 }).b('slate', 0.82, 0.05, 1.6, s * 2.02, 0.66, 0.62);
-      const B = new Board(k, s * 2.0, 0.685, 0.89); let h = B.plate(0.46, 0.2, -s * 0.09, -0.58, s < 0 ? 'ENERGÍA' : 'SOPORTE VITAL'); (s < 0 ? ['RED 1', 'RED 2', 'RED 3', 'RED 4', 'BODEGA', 'AUX'] : ['AIRE', 'CALOR', 'FLUJO', 'BOMBA A', 'BOMBA B', 'ALERTA']).forEach((t, i) => B.toggle(-s * 0.09 + (i - 2.5) * 0.07, -0.565, h, i !== 4, t, i === 5)); // dos filas de mandos y, cerca del piloto, el teclado
+      const B = new Board(k, s * 2.0, 0.685, 0.89); let h = B.plate(0.46, 0.2, -s * 0.09, -0.58, s < 0 ? 'ENERGÍA' : 'SOPORTE VITAL'); (s < 0 ? ['RED 1', 'RED 2', 'RED 3', 'RED 4', 'DEPÓSITO', 'AUX'] : ['AIRE', 'CALOR', 'FLUJO', 'BOMBA A', 'BOMBA B', 'ALERTA']).forEach((t, i) => B.toggle(-s * 0.09 + (i - 2.5) * 0.07, -0.565, h, i !== 4, t, i === 5)); // dos filas de mandos y, cerca del piloto, el teclado
       h = B.plate(0.46, 0.26, -s * 0.09, -0.3, ''); if (s < 0) [0, 1, 2, 3, 4].forEach((i) => B.slide(0.09 + (i - 2) * 0.085, -0.315, h, 0.17, [0.8, 0.55, 0.3, 0.65, 0.9][i], ['RED 1', 'RED 2', 'RED 3', 'RED 4', 'AUX'][i])); else ['AIRE', 'CALOR', 'FLUJO'].forEach((t, i) => B.knob(-0.09 + (i - 1) * 0.145, -0.31, h, 0.036, [-1.2, 0.3, 1.1][i], t, i ? 'kdark' : 'orange'));
-      h = B.plate(0.46, 0.3, -s * 0.09, 0.02, s < 0 ? 'BODEGA' : 'SONDA'); B.pad(-s * 0.09, 0.03, h, 0.056); for (let i = 0; i < 4; i++) B.lamp(['RADIO', 'MAPA', 'LUCES', 'TREN'][i], -s * 0.09 + (i - 1.5) * 0.112, 0.26, 0, 0.1, i === 1 ? 'glowA' : i === 3 ? '' : 'glowC');
+      h = B.plate(0.46, 0.3, -s * 0.09, 0.02, s < 0 ? 'DEPÓSITO' : 'SONDA'); B.pad(-s * 0.09, 0.03, h, 0.056); for (let i = 0; i < 4; i++) B.lamp(['RADIO', 'MAPA', 'LUCES', 'TREN'][i], -s * 0.09 + (i - 1.5) * 0.112, 0.26, 0, 0.1, i === 1 ? 'glowA' : i === 3 ? '' : 'glowC');
       k.b('louver', 0.012, 0.4, 0.9, s * 1.614, 0.3, 0.6); k.b(A, 0.014, 0.035, 1.5, s * 1.612, 0.58, 0.62); for (let i = 0; i < 3; i++) { k.cyl('dsteel', 0.012, 0.14, s * 2.3, 0.75, 0.3 + i * 0.22); k.sph(i ? 'red' : 'yellow', 0.024, s * 2.3, 0.83, 0.3 + i * 0.22); }
     }
     for (const s of [-1, 1]) { k.b('dsteel', 0.05, 0.022, 1.7, s * 0.2, 0.012, 0.75); } k.b('status', 0.3, 0.014, 0.012, 0, 0.71, 0.2);
@@ -651,7 +658,7 @@ const GLASS = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: fa
   fragmentShader: `varying vec3 vN, vP; void main() { vec3 V = normalize(cameraPosition - vP); float f = pow(1.0 - abs(dot(V, normalize(vN))), 4.0), s = smoothstep(0.93, 1.0, sin((vP.x + vP.z) * 2.1 + vP.y * 1.4)) * 0.012; gl_FragColor = vec4(vec3(0.62, 0.76, 0.86), 0.012 + s + f * 0.22);
   #include <colorspace_fragment>
 }` });
-const TOOLS = ['cable', 'cano', 'tubo', 'quitar'], OK = 0x4fe08a, NO = 0xff4a32, FONT = '"Bahnschrift", "Segoe UI", sans-serif', approach = (a, b, k) => a + (b - a) * k;
+const WHOLE = [0, 0, 1, 1], TOOLS = ['cano', 'tubo', 'quitar'], OK = 0x4fe08a, NO = 0xff4a32, FONT = '"Bahnschrift", "Segoe UI", sans-serif', approach = (a, b, k) => a + (b - a) * k;
 const NEED = { ghost: [0.3, 0.3, 0.32], off: [0.16, 0.17, 0.19], ok: [0.02, 0.62, 0.1], wait: [1, 0.4, 0.01], bad: [1, 0.03, 0.01] };
 
 export class Interior {
@@ -679,15 +686,17 @@ export class Interior {
     const pad = (id, w, h, parent, pos, rot, more) => { const g = new THREE.Group(), K = new Kit(); g.position.set(...pos); g.rotation.set(rot[0], rot[1], 0, 'YXZ'); box(K, 'frame', w + 0.034, h + 0.034, 0.03, 0.01, [0, 0, -0.0172]); more?.(K); const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), SCREEN(this.pads[id].tex)); s.frustumCulled = false; s.userData.pad = id; g.add(adopt(K.build(c.mats), this.clean), s); parent.add(g); this.touch.push(s); };
     for (const s of [-1, 1]) { pad(s < 0 ? 'izq' : 'der', 0.56, 0.35, cab, [s * 1.14, -0.09, -1.28], [-0.05, -s * 0.7], (K) => box(K, 'dash', 0.2, 0.14, 0.05, 0.012, [0, 0, -0.045])); const b = [s * 1.24, -0.52, -1.5], e = [s * 1.24, -0.13, -1.41]; k.add('dash', new THREE.CylinderGeometry(0.07, 0.08, 0.03, 24), b).bar('frame', b, e, 0.02, 14).add('dash', new THREE.SphereGeometry(0.032, 16, 12), e).bar('frame', e, [s * 1.17, -0.11, -1.32], 0.018, 12).bar('trim', [b[0], -0.4, -1.472], [b[0], -0.37, -1.465], 0.0225, 14); }
     cab.add(adopt(k.build(c.mats), this.clean)); const keys = new Paint(); pilotKeys(keys); const kb = new THREE.Mesh(geometry(keys.done()), this.clean); kb.frustumCulled = false; cab.add(kb);
+    const zone = (id, w, h, pos, tilt) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h)); m.position.set(...pos); m.rotation.x = tilt; m.visible = false; m.userData.pad = id; cab.add(m); this.touch.push(m); }; // no se dibujan: solo dicen dónde se tocó
+    zone('teclas', 1.25, 0.05, [0, -0.5, -0.812], -0.42); for (const s of [-1, 1]) zone('consola', 0.3, 0.68, [s * 0.765, -0.5, -0.475], -PI / 2);
     pad('radio', 0.212, 0.15, c.panel, [0.702, 0.098, 0.078], [-0.3, -0.42], (K) => { box(K, 'trim', 0.12, 0.006, 0.006, 0.002, [0, -0.098, -0.006]); K.bar('frame', [0, -0.05, -0.03], [-0.02, -0.2, -0.08], 0.018, 12); });
   }
   /** Pantalla que hay en la dirección dir desde el ojo: {id, u, v, at} con u, v de 0 a 1 desde arriba a la izquierda. null si no hay ninguna a mano */
   hit(eye, dir) {
     if (this.cabin === false || !this.touch) return null; const R = this.caster ||= new THREE.Raycaster(); R.set(eye, dir); R.far = 2.4; const h = R.intersectObjects(this.touch, false)[0]; return h ? { id: h.object.userData.pad, u: h.uv.x, v: 1 - h.uv.y, at: this.cab.worldToLocal(h.point.clone()) } : null;
   }
-  /** Esquinas del video de ese monitor vistas desde el ojo, en ejes de la cámara: arriba izquierda, arriba derecha, abajo derecha, abajo izquierda */
-  frameOf(id, eye, quat) {
-    const s = this.touch?.find((o) => o.userData.pad === id); if (!s) return null; s.updateWorldMatrix(true, false); const { width: w, height: h } = s.geometry.parameters, inv = _iq.copy(quat).invert(), [a, b, c, d] = VIDEO;
+  /** Esquinas de esa parte del monitor ('pc': la computadora) vistas desde el ojo, en ejes de la cámara: arriba izquierda, arriba derecha, abajo derecha, abajo izquierda */
+  frameOf(id, eye, quat, area = WHOLE) {
+    const s = id === 'pc' ? this.screen : this.touch?.find((o) => o.userData.pad === id); if (!s) return null; s.updateWorldMatrix(true, false); const { width: w, height: h } = s.geometry.parameters, inv = _iq.copy(quat).invert(), [a, b, c, d] = area;
     return [[a, b], [c, b], [c, d], [a, d]].map(([u, v]) => s.localToWorld(new THREE.Vector3((u - 0.5) * w, (0.5 - v) * h, 0.001)).sub(eye).applyQuaternion(inv));
   }
   /** El piloto estira la mano hasta ese punto; fn corre cuando el dedo toca */
@@ -699,7 +708,7 @@ export class Interior {
   }
   /** Pantallas vivas. s.board: datos del juego · s.pages: qué muestra cada monitor · s.hover: la que está en la mira · s.radio · s.scan */
   live(dt, s) {
-    const H = s.hover, side = (id) => (H?.id !== id ? 0 : s.pages?.[id] === 'video' && H.v > 0.14 ? tubeKey(H.u, H.v) : H.u < 0.5 ? -1 : 1), key = H?.id === 'radio' ? radioKey(H.u, H.v) : '', sig = `${side('izq')}${side('der')}${s.pages?.izq}${s.pages?.der}`; this.padT = (this.padT || 0) - dt; this.radT = (this.radT || 0) - dt; this.scanT = (this.scanT || 0) - dt;
+    const H = s.hover, side = (id) => (H?.id !== id ? 0 : s.pages?.[id] === 'video' && H.v > 0.14 ? tubeKey(H.u, H.v) : s.pages?.[id] === 'chat' && H.v > 0.14 ? 0 : H.u < 0.5 ? -1 : 1), key = H?.id === 'radio' ? radioKey(H.u, H.v) : '', sig = `${side('izq')}${side('der')}${s.pages?.izq}${s.pages?.der}${!!s.panel}`; this.padT = (this.padT || 0) - dt; this.radT = (this.radT || 0) - dt; this.scanT = (this.scanT || 0) - dt;
     if (this.pads && s.board && this.cabin !== false) {
       if (this.padT <= 0 || sig !== this.padSig) { this.padT = s.quick ? 0.08 : 0.5; this.padSig = sig; const w = s.board(); for (const id of ['izq', 'der']) this.pads[id].draw(s.pages[id], w, side(id)); }
       const push = this.press?.hold > 0.2 ? this.press.key : '', rs = `${key}${push}`; if (this.radT <= 0 || rs !== this.radSig) { const r = s.radio(); this.radT = r.on ? 0.1 : 0.5; this.radSig = rs; this.pads.radio.draw(r, key, push); }
@@ -747,7 +756,7 @@ export class Interior {
       for (const p of ports) join(p.line, p.x, p.z, p.dir, p.dir === 'in' ? 1 : -1, p.dir);
       for (const [q, l] of (MACH[m.kind].touch || []).entries()) {
         const [cx, cz] = [tiles.reduce((s, t) => s + t[0], 0) / tiles.length, tiles.reduce((s, t) => s + t[1], 0) / tiles.length], best = new Map(); let dead = null; for (const t of deck.around(m)) { const n = deck.netAt(l, ...t), w = Math.hypot(t[0] - cx, t[1] - cz); if (n !== undefined && !(best.get(n)?.w <= w)) best.set(n, { t, w }); if (n === undefined && deck.grounded(l, ...t).length && !(dead?.w <= w)) dead = { t, w }; }
-        const outs = (n) => deck.items.some((o) => deck.shape(o).ports.some((p) => p.line === l && p.dir === 'out' && deck.netAt(l, p.x, p.z) === n)); for (const [n, { t }] of best) join(l, ...t, '', l === 'cable' ? (MACH[m.kind].gen ? -1 : 1) : m.kind === 'o2' || outs(n) ? 1 : -1, '');
+        const outs = (n) => deck.items.some((o) => deck.shape(o).ports.some((p) => p.line === l && p.dir === 'out' && deck.netAt(l, p.x, p.z) === n)); for (const [n, { t }] of best) join(l, ...t, '', l === 'cable' ? (MACH[m.kind].gen ? -1 : 1) : m.kind === 'o2' || outs(n) || (m.kind === 'silo' && deck.grid(l)[n]?.bay) ? 1 : -1, '');
         if (dead && ![...best.values()].some((b) => b.w <= dead.w)) join(l, ...dead.t, '', l === 'cable' && MACH[m.kind].gen ? -1 : 1, ''); // la baldosa averiada sigue unida, sin flujo
         else if (!best.size) { const M = MACH[m.kind], a = turn([q ? M.w - 1 : 0, M.d], m.r), [ox, oz] = offset(m.kind, m.x, m.z, m.r); join(l, a[0] + ox, a[1] + oz, '', 1, ''); }
       }
@@ -830,7 +839,7 @@ export class Interior {
     const deck = this.deck; if (!deck) return; dt = clamp(dt, 0, 0.1); if (this.mark(deck) !== this.sig || KINDS.some((l, i) => deck.nets(l) !== this.nets[i])) { this.key = ''; this.setDeck(deck, this.fit); } this.time = s.time ?? this.time + dt; const k = 1 - Math.exp(-dt * 9), T = this.time % 3600; this.u.uTime.value = T; const W = this.works ||= new Map(), st = this.state;
     this.sit = approach(this.sit, s.seated ? 1 : 0, 1 - Math.exp(-dt * 6)); const h = s.helm || {}; for (const a in this.helm) this.helm[a] = approach(this.helm[a], clamp(h[a] || 0, -1, 1), k);
     for (const m of deck.items) { // luz de estado y nivel de trabajo
-      const id = String(m.id), o = this.slots.get(id) * 4, M = MACH[m.kind], gone = FIT[m.kind] && this.fit[FIT[m.kind]] !== undefined && !this.fit[FIT[m.kind]], own = s.work?.[m.id] ?? (m.kind === 'reactor' ? 0.25 + 0.75 * Math.max(0, h.power || 0) : 0), to = gone ? 0 : m.kind === 'bateria' ? clamp((m.kwh ?? 0) / 120, 0, 1) : +own, w = approach(W.get(id) || 0, to, 1 - Math.exp(-dt * 2.5)); W.set(id, w);
+      const id = String(m.id), o = this.slots.get(id) * 4, M = MACH[m.kind], gone = FIT[m.kind] && this.fit[FIT[m.kind]] !== undefined && !this.fit[FIT[m.kind]], own = s.work?.[m.id] ?? (m.kind === 'reactor' ? 0.25 + 0.75 * Math.max(0, h.power || 0) : 0), to = gone ? 0 : m.kind === 'bateria' ? clamp((m.kwh ?? 0) / 120, 0, 1) : m.kind === 'silo' ? clamp(s.load || 0, 0, 1) : m.kind === 'boca' ? (s.haul ? 1 : 0) : +own, w = approach(W.get(id) || 0, to, 1 - Math.exp(-dt * 2.5)); W.set(id, w);
       const c = gone ? NEED.ghost : s.warn?.[m.id] ? NEED.bad : to > 0.01 || (M.fixed && m.kind !== 'reactor') ? NEED.ok : m.kind === 'reactor' ? NEED.ok : m.mode && m.mode !== 'off' ? NEED.wait : NEED.off, blink = c === NEED.bad ? 0.45 + 0.55 * (Math.sin(T * 6) > -0.2) : c === NEED.wait ? 0.7 + 0.3 * Math.sin(T * 2.5) : 1; for (let i = 0; i < 3; i++) st[o + i] = c[i] * blink; st[o + 3] = w;
     }
     KINDS.forEach((l, r) => { for (let n = 0, N = Math.min(DEAD, s.flow?.[l]?.length || 0), o = 256 * 4 * (r + 1) + 3; n < 256; n++, o += 4) st[o] = approach(st[o], n < N && s.flow[l][n] ? 1 : 0, k); }); this.stateTex.needsUpdate = true;
@@ -840,7 +849,7 @@ export class Interior {
     if (this.pilot) { // con el piloto de pie, la butaca corre hacia el tablero y deja el paso
       const g = this.pilot, on = this.sit > 0.5; g.body.visible = on; for (const a of g.arms) { a.skin.visible = on; a.hand.visible = on && !a.point; if (a.finger) a.finger.visible = on && a.point; } g.chair.position.z = -0.36 * (1 - this.sit);
       this.cockpit.levers.forEach((l, i) => { const q = grip(this.helm, i, _g); l.position.copy(q.pos); l.quaternion.copy(q.quat); }); if (on) g.pose(this.helm); this.finger(dt); if (on) { g.body.rotation.z = -this.helm.roll * 0.02; }
-      this.shown -= dt; if (this.shown <= 0 && s.screens && this.cabin !== false) { this.shown = 0.2; this.cockpit.draw(s.screens); }
+      this.shown -= dt; if (this.shown <= 0 && s.screens && this.cabin !== false) { this.shown = 0.2; this.fine = 0; this.cockpit.draw(s.screens); } else if (s.lively && s.screens && this.cabin !== false && (this.fine = (this.fine || 0) + dt) > 0.07) { this.fine = 0; this.cockpit.map(s.screens); } // con Nova en el mapa se dibuja más seguido
     }
     this.u.uDim.value = 1 - 0.5 * this.sit; this.carry(dt, s); this.live(dt, s); this.planT -= dt; if (this.planT <= 0 && this.cabin !== false) { this.planT = 1; if (s.page) this.page.show(s.page()); }
     for (const m of [this.frame.material, this.ghostMat, this.floorMat, this.volMat]) m.uniforms.uTime.value = T;

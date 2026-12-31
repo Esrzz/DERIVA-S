@@ -20,6 +20,8 @@ export function avoid(dir, v, radius, reach) {
   return true;
 }
 
+/** Radio que se rodea para pasar cerca de un cuerpo: el suelo, el límite de los mundos sin aterrizaje o la zona peligrosa */
+export const berth = (b) => Math.max(b.radius, limitRadius(b) / 1.1, (hazardOf(b)?.safe || 0) / 1.12);
 export const FAR = 2e10; // km: más lejos que esto es otra estrella
 /** Minutos de un viaje entre estrellas: el motor se multiplica según lo que falta y lo que ya quedó atrás */
 export function starMinutes(left, a, peak, drive, done = 0) {
@@ -63,7 +65,7 @@ export class Autopilot {
     for (const b of bodies) {
       if (b === this.target) continue;
       const v = b.upos.sub(ship.pos, new THREE.Vector3()), probe = dir.clone();
-      if (avoid(probe, v, Math.max(b.radius, limitRadius(b) / 1.1, (hazardOf(b)?.safe || 0) / 1.12), d) && (!nearest || v.length() < nearest.d)) nearest = { d: v.length(), dir: probe };
+      if (avoid(probe, v, berth(b), d) && (!nearest || v.length() < nearest.d)) nearest = { d: v.length(), dir: probe };
     }
     if (nearest) dir.copy(nearest.dir);
     if (rules.drive.real) return this.real(ship, dir, left, nearest ? clearance : Infinity);

@@ -104,7 +104,7 @@ export class Walker {
   }
   /** Tramo más cercano al punto mirado, de los que pasan por esa baldosa: [línea, altura]. El techo y las paredes tienen los suyos */
   lane(deck, t) {
-    const flat = t.tile || t.near; if (!flat) return null; const off = { cable: -0.56, cano: 0, tubo: 0.56 }, lane = t.at ? t.at[0] - flat[0] + t.at[1] - flat[1] : 0, hs = t.high ? [2] : t.near ? [1] : [0, -1], all = hs.flatMap((h) => ['cable', 'cano', 'tubo'].filter((l) => deck.lines[l].has(node(...flat, h))).map((l) => [l, h]));
+    const flat = t.tile || t.near; if (!flat) return null; const off = { cano: 0, tubo: 0.56 }, lane = t.at ? t.at[0] - flat[0] + t.at[1] - flat[1] : 0, hs = t.high ? [2] : t.near ? [1] : [0, -1], all = hs.flatMap((h) => ['cano', 'tubo'].filter((l) => deck.lines[l].has(node(...flat, h))).map((l) => [l, h]));
     if (t.near) return all.sort((a, b) => Math.abs(t.y - WALL_Y[a[0]]) - Math.abs(t.y - WALL_Y[b[0]]))[0] || null; return all.sort((a, b) => Math.abs(lane - off[a[0]]) - Math.abs(lane - off[b[0]]))[0] || null;
   }
   /** Lo que haría un clic ahora con la herramienta en mano: {kind, ok, why, ...} */
@@ -113,11 +113,11 @@ export class Walker {
     if (k === 'quitar') {
       if (t.item) { const no = deck.canRemove(t.item); return { kind: 'quitar', item: t.item, ok: !no, why: no || `Desarmar: ${MACH[t.item.kind].name}` }; }
       const L = this.lane(deck, t); if (!L) return null; const [line, h] = L, valve = deck.valves.has(`${line}|${node(...flat, h)}`);
-      return { kind: 'quitar', line, h, valve, tile: flat, ok: true, why: `Sacar ${valve ? 'la llave' : { cable: 'el cable', cano: 'el caño', tubo: 'el tubo' }[line]}` };
+      return { kind: 'quitar', line, h, valve, tile: flat, ok: true, why: `Sacar ${valve ? 'la llave' : { cano: 'el caño', tubo: 'el tubo' }[line]}` };
     }
     if (k === 'llave') {
-      if (!flat) return null; const L = this.lane(deck, t); if (!L) return { kind: 'llave', ok: false, why: 'Apuntá a un cable, un caño o un tubo ya tendido' };
-      const [line, h] = L, on = deck.valves.get(`${line}|${node(...flat, h)}`), n = { cable: 'cable', cano: 'caño', tubo: 'tubo' }[line]; return { kind: 'llave', line, h, tile: flat, ok: true, why: on === undefined ? `Poner una llave en el ${n}` : on ? `Cerrar la llave del ${n}` : `Abrir la llave del ${n}` };
+      if (!flat) return null; const L = this.lane(deck, t); if (!L) return { kind: 'llave', ok: false, why: 'Apuntá a un caño o un tubo ya tendido' };
+      const [line, h] = L, on = deck.valves.get(`${line}|${node(...flat, h)}`), n = { cano: 'caño', tubo: 'tubo' }[line]; return { kind: 'llave', line, h, tile: flat, ok: true, why: on === undefined ? `Poner una llave en el ${n}` : on ? `Cerrar la llave del ${n}` : `Abrir la llave del ${n}` };
     }
     if (k === 'mover' && !this.held) { const m = t.item; return m && { kind: 'mover', item: m, ok: !MACH[m.kind].fixed && !MACH[m.kind].stair, why: MACH[m.kind].fixed ? 'Es parte de la sala' : MACH[m.kind].stair ? 'La escalera no se muda: desarmala y hacé otra' : `Mudar: ${MACH[m.kind].name}` }; }
     if (deck.lines[k]) {

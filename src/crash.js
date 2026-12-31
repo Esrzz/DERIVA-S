@@ -29,7 +29,7 @@ export function pose(t, up0, r0, sun, extra = () => 0) {
   const f0 = heading(up0, sun), side = f0.clone().cross(up0).normalize(), a = away(t) / r0, up = up0.clone().applyAxisAngle(side, a), f = f0.clone().applyAxisAngle(side, a), after = Math.max(0, t - HIT), k = smooth(0, 0.5, after) * smooth(TOUCH, TOUCH - 4, t);
   const pitch = -0.26 * smooth(0, 0.35, left(t)) - 0.05 + k * 0.1 * Math.sin(after * 1.7) * Math.exp(-after / 6), roll = k * (0.42 * Math.sin(after * 1.25) * Math.exp(-after / 5) + 0.05 * Math.sin(after * 2.1));
   const quat = look(f.clone().multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch)), up).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), roll));
-  return { rel: up.multiplyScalar(r0 + high(t) + extra(t)), quat, power: t < HIT ? 0.55 : 0, shake: t < HIT || t > TOUCH ? 0 : 0.0022 + 0.004 * smooth(0.6, 0, after), fade: Math.max(1 - smooth(0.2, 1.6, t), smooth(TOUCH + 0.05, TOUCH + 0.3, t)) };
+  return { rel: up.multiplyScalar(r0 + high(t) + extra(t)), quat, power: t < HIT ? 0.55 : 0, brake: t < HIT || t > TOUCH ? 0 : smooth(0.4, 1.4, after) * (0.62 + 0.38 * Math.sin(after * 9) * Math.sin(after * 5.3)), shake: t < HIT || t > TOUCH ? 0 : 0.0022 + 0.004 * smooth(0.6, 0, after), fade: Math.max(1 - smooth(0.2, 1.6, t), smooth(TOUCH + 0.05, TOUCH + 0.3, t)) };
 }
 /** Lugar llano donde queda la nave, a unos 25 km de la base para que no haya nadie cerca. ground(x, y, z): altura del suelo */
 export function wreck(base, radius, ground) {

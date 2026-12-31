@@ -22,7 +22,7 @@ export const floorName = (k) => (k ? `Piso ${k > 0 ? '+' : '−'}${Math.abs(k)}`
 export const ROOMS = {
   cabina: { name: 'Cabina', text: 'Puesto de pilotaje, computadora y oxígeno', fixed: [['puesto', -2, 0, 0], ['computadora', 2, 3, 3], ['o2', -2, 3, 1]] },
   sala: { name: 'Sala de máquinas', text: 'Espacio libre para fundidoras y otras máquinas', cost: { metal: 0.2 }, fixed: [] },
-  bodega: { name: 'Bodega', text: '+6 t de carga y otra boca de carga', cost: { metal: 0.15, placas: 0.12 }, fixed: [['boca', 1, 0, 0]] },
+  bodega: { name: 'Módulo de sonda', text: 'Acá descargan las sondas. Un tubo lleva todo al depósito', cost: { metal: 0.15, placas: 0.12 }, fixed: [['boca', 1, 0, 0]] },
   motor: { name: 'Motor', text: '+20 t de empuje, +10 t de combustible y +60 kW', cost: { metal: 0.2, placas: 0.25, bobinas: 0.06, titanio: 0.1, circuitos: 0.01 }, fixed: [['reactor', -1, 3, 2], ['valvula', -2, 0, 1]] },
   tanque: { name: 'Tanque', text: '+12 t de combustible', cost: { metal: 0.1, placas: 0.25 }, fixed: [['deposito', -1, 1, 0]] },
   hangar: { name: 'Hangar', text: 'Lugar para dos sondas más', cost: { metal: 0.15, placas: 0.15, circuitos: 0.015 }, fixed: [['compuerta', -1, 1, 0]] },
@@ -66,27 +66,30 @@ export const MACH = {
   bateria: { name: 'Batería', w: 1, d: 1, store: 120, power: 60, text: 'Guarda 2 kWh: carga lo que sobra y lo entrega en los picos', cost: { metal: 0.04, azufre: 0.02 }, touch: ['cable'] },
   sabatier: { name: 'Reactor Sabatier', w: 2, d: 1, use: 25, text: 'Dióxido de carbono + hidrógeno → metano y agua', cost: { metal: 0.15, titanio: 0.03 }, touch: ['cable'], in: { co2: 0.011, hidrogeno: 0.002 }, out: { metano: 0.004, hielo: 0.009 },
     ports: [[0, 1, 'cano', 'in', 'co2'], [1, 1, 'cano', 'in', 'hidrogeno'], [-1, 0, 'cano', 'out', 'metano'], [2, 0, 'tubo', 'out', 'hielo']], levels: [50, 200, 500], unit: 'kg', rule: (v) => `Trabajar hasta tener ${v} kg de metano` },
-  cargador: { name: 'Cargador de sondas', w: 1, d: 1, use: 30, text: 'Recarga las sondas acopladas. Va en una bodega o un hangar', cost: { metal: 0.05, silicio: 0.005 }, touch: ['cable'], rooms: ['bodega', 'hangar'], levels: [100], unit: '%', rule: () => 'Cargar apenas se acoplan' },
+  cargador: { name: 'Cargador de sondas', w: 1, d: 1, use: 30, text: 'Recarga las sondas acopladas. Va en un módulo de sonda o un hangar', cost: { metal: 0.05, silicio: 0.005 }, touch: ['cable'], rooms: ['bodega', 'hangar'], levels: [100], unit: '%', rule: () => 'Cargar apenas se acoplan' },
+  silo: { name: 'Depósito', w: 2, d: 2, hold: 6, text: 'Guarda 6 t. De acá salen y vuelven los materiales de las máquinas', cost: { metal: 0.1 }, touch: ['tubo', 'cano'] },
   // Escalera: ocupa la misma huella en los dos pisos; abajo es la escalera y arriba, el hueco
   escalera: { name: 'Escalera', w: 1, d: 3, text: 'Une dos pisos. Las líneas que lleguen a la misma baldosa de al lado, arriba y abajo, quedan unidas', cost: { metal: 0.08 }, stair: 1 }, hueco: { name: 'Escalera', w: 1, d: 3, text: 'Baja al piso de abajo', stair: -1 },
   // Equipos fijos de cada sala
   puesto: { name: 'Puesto de pilotaje', w: 5, d: 2, fixed: true }, computadora: { name: 'Computadora', w: 1, d: 1, fixed: true },
   o2: { name: 'Tanque de oxígeno', w: 1, d: 1, fixed: true, touch: ['cano'], text: 'Recibe oxígeno por caño' },
-  boca: { name: 'Boca de carga', w: 2, d: 1, fixed: true, touch: ['tubo', 'cano'], text: 'Une la bodega con tubos (sólidos) y caños (gases)' },
+  boca: { name: 'Boca de descarga', w: 2, d: 1, fixed: true, touch: ['tubo'], text: 'Por acá sale lo que traen las sondas. Se une al depósito con un tubo' },
   reactor: { name: 'Reactor', w: 3, d: 2, fixed: true, gen: 60, touch: ['cable'], text: 'Mueve la nave y da 60 kW' }, valvula: { name: 'Válvula de combustible', w: 1, d: 1, fixed: true, touch: ['cano'], text: 'Un caño de deuterio hasta acá llena el tanque solo' },
   deposito: { name: 'Tanque de combustible', w: 3, d: 3, fixed: true }, compuerta: { name: 'Compuerta de sondas', w: 3, d: 3, fixed: true },
 };
-/** cap: kW por cable, kg/h por caño o tubo */
+/** cap: kg/h por caño o tubo. El cable no tiene tope: lo tiende la nave sola (Deck.power) */
 export const LINES = {
-  cable: { name: 'Cable', text: 'Lleva energía. Aguanta 120 kW', cap: 120 },
+  cable: { name: 'Cable', text: 'Lleva energía. La nave los tiende sola', cap: Infinity },
   cano: { name: 'Caño', text: 'Lleva un solo gas o líquido', cap: 80 },
-  tubo: { name: 'Tubo neumático', text: 'Lleva sólidos entre la bodega y las máquinas', cap: 200 },
+  tubo: { name: 'Tubo neumático', text: 'Lleva sólidos entre el módulo de sonda, el depósito y las máquinas', cap: 200 },
 };
 const LINE_COST = 0.0005; // t de metal por metro, cuando se acaba el rollo
 /** Panel radiador: kW que larga al espacio a 50 °C. Hasta dos por sala */
 export const RADIATOR = { kw: 60, max: 2, cost: { metal: 0.05, placas: 0.04 } };
 export const GASES = new Set(['oxigeno', 'hidrogeno', 'metano', 'co2', 'nitrogeno', 'helio3', 'deuterio']);
 
+/** Cuánto cuesta cada metro de cable según por dónde va: primero la pared, después el techo, y el piso a la vista al final. Y cada bajada */
+const VIA = { 1: [1, 0.6], 2: [1.25, 1.4], [-1]: [1.5, 0.8], 0: [1.9, 0] };
 const TALL = new Set(['separador', 'deposito']); // llegan al techo: ninguna línea les pasa por encima
 // Planos de salida: [sala, i, j] y máquinas [tipo, x, z, giro]
 const PLANS = {
@@ -108,19 +111,27 @@ export function shape(kind, x, z, r) {
 export class Deck {
   /** o: lo que devolvió save(), o el id de un casco para su plano de salida */
   constructor(o = 'colibri') {
-    this.version = 0; this.seq = 0; this.rooms = []; this.items = []; this.lines = { cable: new Map(), cano: new Map(), tubo: new Map() }; this.spool = { cable: 40, cano: 30, tubo: 40 }; this.valves = new Map(); this.faults = [];
+    this.version = 0; this.seq = 0; this.rooms = []; this.items = []; this.lines = { cable: new Map(), cano: new Map(), tubo: new Map() }; this.spool = { cable: 40, cano: 30, tubo: 40 }; this.valves = new Map(); this.faults = []; this.still = true;
     if (typeof o === 'object') return this.load(o);
     for (const [type, i, j] of (PLANS[o] || PLANS.colibri).rooms) this.pushRoom(type, i, j).base = true;
     for (const [kind, x, z, r] of START) this.push(kind, x, z, r);
-    this.wire(this.items.find((m) => m.kind === 'cargador'), true); // lo único que viene conectado
+    for (const r of this.rooms) if (r.type === 'bodega') this.push('silo', S * r.i - 2, S * r.j + 3, 2);
+    this.still = false; this.power();
   }
-  save() { return { seq: this.seq, rooms: this.rooms.map(({ type, i, j, base, rad }) => [type, i, j, base ? 1 : 0, rad || 0]), items: this.items.filter((m) => !MACH[m.kind].fixed).map(({ id, kind, x, z, r, mode, level, run, recipe, kwh, wear }) => ({ id, kind, x, z, r, mode, level, run, recipe, kwh, wear })), lines: Object.fromEntries(Object.entries(this.lines).map(([k, m]) => [k, [...m].map(([t, v]) => { const [x, z, h] = at(t); return h ? [x, z, v, h] : [x, z, v]; })])), spool: { ...this.spool }, valves: [...this.valves], faults: this.faults.map((f) => ({ ...f })) }; }
+  save() { return { auto: 1, seq: this.seq, rooms: this.rooms.map(({ type, i, j, base, rad }) => [type, i, j, base ? 1 : 0, rad || 0]), items: this.items.filter((m) => !MACH[m.kind].fixed).map(({ id, kind, x, z, r, mode, level, run, recipe, kwh, wear }) => ({ id, kind, x, z, r, mode, level, run, recipe, kwh, wear })), lines: Object.fromEntries(Object.entries(this.lines).map(([k, m]) => [k, [...m].map(([t, v]) => { const [x, z, h] = at(t); return h ? [x, z, v, h] : [x, z, v]; })])), spool: { ...this.spool }, valves: [...this.valves], faults: this.faults.map((f) => ({ ...f })) }; }
   load(o) {
     for (const [type, i, j, base, rad] of o.rooms) Object.assign(this.pushRoom(type, i, j), { base: !!base, rad: rad || 0 });
     for (const m of o.items) { const n = { ...m }, L = MACH[m.kind]?.levels; if (L && n.level && !L.includes(n.level)) n.level = L.find((v) => v >= n.level) || L.at(-1); this.items.push(n); }
     this.seq = Math.max(o.seq || 0, ...o.items.map((m) => m.id));
     for (const k in this.lines) for (const [x, z, v, h] of o.lines?.[k] || []) this.lines[k].set(node(x, z, h), v);
-    Object.assign(this.spool, o.spool); this.valves = new Map(o.valves || []); this.faults = (o.faults || []).map((f) => ({ ...f })); this.touch();
+    Object.assign(this.spool, o.spool); this.valves = new Map(o.valves || []); this.faults = (o.faults || []).map((f) => ({ ...f })); this.touch(); this.still = false; if (!o.auto) this.renew();
+  }
+  /** Partida de antes del depósito: suma uno por módulo de sonda, tiende los cables y vuelve a unir lo que ya andaba */
+  renew() {
+    const was = this.items.filter((m) => MACH[m.kind].use && this.shape(m).ports.length && this.shape(m).ports.every((p) => p.opt || this.netAt(p.line, p.x, p.z) !== undefined)), all = [...this.rooms].sort((a, b) => (b.type === 'bodega') - (a.type === 'bodega')), pay = { cargo: { metal: 99 } };
+    const fit = (r) => { for (const [a, b] of [[-2, 3], [1, 3], [-2, 0], [1, 0], [-2, 1], [1, 1], [-2, 2], [1, 2], [-1, 3], [0, 3]]) for (const q of [2, 1, 3, 0]) { const m = this.place('silo', S * r.i + a, S * r.j + b, q); if (m) return m; } return null; };
+    for (let n = this.count('bodega'); n > 0; n--) if (!all.some(fit)) { const s = this.spots().find((p) => !this.canRoom('sala', p.i, p.j)); if (s) fit(this.pushRoom('sala', s.i, s.j)); }
+    this.power(); if (was.length) for (const m of [...this.items.filter((x) => x.kind === 'boca'), ...was]) this.wire(m, false, pay);
   }
   touch() { this.version++; this.cache = {}; }
 
@@ -131,7 +142,7 @@ export class Deck {
   pushRoom(type, i, j) {
     const room = { type, i, j }; this.rooms.push(room);
     for (const [kind, x, z, r] of ROOMS[type].fixed) this.items.push({ id: `${kind}@${i},${j}`, kind, x: S * i + x, z: S * j + z, r, room });
-    this.touch(); return room;
+    this.touch(); this.power(); return room;
   }
   /** Extremos de la cubierta en metros: {x0, x1, z0, z1} */
   get box() { return { x0: Math.min(...this.rooms.map((r) => r.i)) * S - 2.5, x1: Math.max(...this.rooms.map((r) => r.i)) * S + 2.5, z0: -0.5, z1: Math.max(...this.rooms.map((r) => r.j)) * S + 4.5 }; }
@@ -177,7 +188,7 @@ export class Deck {
   addRoom(type, i, j) { return this.canRoom(type, i, j) ? null : this.pushRoom(type, i, j); }
   canDropRoom(r) {
     if (r.type === 'cabina') return 'La cabina no se puede sacar';
-    if (['motor', 'bodega'].includes(r.type) && this.count(r.type) < 2) return `Es ${r.type === 'motor' ? 'tu único motor' : 'tu única bodega'}`;
+    if (['motor', 'bodega'].includes(r.type) && this.count(r.type) < 2) return `Es ${r.type === 'motor' ? 'tu único motor' : 'tu único módulo de sonda'}`;
     if (this.items.some((m) => !MACH[m.kind].fixed && !MACH[m.kind].stair && this.roomAt(m.x, m.z) === r)) return 'Primero sacá las máquinas';
     return this.whole(this.rooms.filter((x) => x !== r)) ? '' : 'Separaría la nave en dos';
   }
@@ -191,7 +202,7 @@ export class Deck {
     if (this.canDropRoom(r)) return false;
     for (const k in this.lines) for (const t of [...this.lines[k].keys()]) if (this.roomAt(...at(t)) === r) this.cut(k, ...at(t));
     for (const m of this.items.filter((x) => MACH[x.kind].stair && this.roomAt(x.x, x.z) === r)) { const p = this.pair(m); this.items = this.items.filter((x) => x !== m && x !== p); }
-    this.faults = this.faults.filter((f) => f.kind !== 'brecha' || this.roomAt(f.x, f.z) !== r); this.items = this.items.filter((m) => m.room !== r); this.rooms = this.rooms.filter((x) => x !== r); this.touch(); return true;
+    this.faults = this.faults.filter((f) => f.kind !== 'brecha' || this.roomAt(f.x, f.z) !== r); this.items = this.items.filter((m) => m.room !== r); this.rooms = this.rooms.filter((x) => x !== r); this.touch(); this.power(); return true;
   }
 
   // ------------------------------------------------------------- máquinas
@@ -201,15 +212,15 @@ export class Deck {
   free(x, z) { return !!this.roomAt(x, z) && !this.itemAt(x, z); }
   push(kind, x, z, r) {
     const m = { id: ++this.seq, kind, x, z, r: r & 3 }; if (MACH[kind].use) Object.assign(m, { mode: kind === 'cargador' ? 'auto' : 'off', level: MACH[kind].levels.at(-1), run: false }); if (MACH[kind].recipes) m.recipe = ''; if (MACH[kind].store) m.kwh = 0;
-    this.items.push(m); this.touch(); return m;
+    this.items.push(m); this.touch(); this.power(); return m;
   }
   /** Por qué no se puede poner ahí. '' si se puede. me: la misma máquina, si se la está mudando */
   canPlace(kind, x, z, r, me = null) {
     const { tiles } = shape(kind, x, z, r), room = this.roomAt(...tiles[0]), own = new Set(tiles.map((t) => key(...t))), taken = (a, b) => { const i = this.itemAt(a, b); return i && i !== me; }, stair = MACH[kind].stair;
     if (tiles.some(([a, b]) => !this.roomAt(a, b) || this.roomAt(a, b) !== room)) return 'No entra';
     if (tiles.some(([a, b]) => taken(a, b))) return 'Está ocupado';
-    if (MACH[kind].rooms && !MACH[kind].rooms.includes(room.type)) return 'Va en una bodega o un hangar';
-    if (tiles.some(([a, b]) => Object.values(this.lines).some((l) => HEIGHTS.some(([h]) => { const v = l.get(node(a, b, h)); return v !== undefined && (stair || !h || h === 1 || v & DROP || (h === 2 && TALL.has(kind))); })))) return 'Pasa una línea por ahí';
+    if (MACH[kind].rooms && !MACH[kind].rooms.includes(room.type)) return 'Va en un módulo de sonda o un hangar';
+    if (tiles.some(([a, b]) => ['cano', 'tubo'].map((l) => this.lines[l]).some((l) => HEIGHTS.some(([h]) => { const v = l.get(node(a, b, h)); return v !== undefined && (stair || !h || h === 1 || v & DROP || (h === 2 && TALL.has(kind))); })))) return 'Pasa una línea por ahí';
     if (this.doors().some((d) => own.has(key(d.x, d.z)) || own.has(key(...this.gate(d.b, d.a))))) return 'Tapa la puerta';
     if (this.items.some((m) => MACH[m.kind].stair && own.has(key(...this.landing(m))))) return 'Tapa la escalera';
     if (stair) { const [a, b] = this.landing({ kind, x, z, r }); if (this.roomAt(a, b) !== room || taken(a, b)) return 'Hace falta una baldosa libre en cada punta de la escalera'; }
@@ -234,10 +245,10 @@ export class Deck {
   }
   place(kind, x, z, r) { return this.canPlace(kind, x, z, r) ? null : this.push(kind, x, z, r); }
   /** Muda una máquina ya instalada, con todo lo suyo */
-  move(m, x, z, r) { if (!m || MACH[m.kind].fixed || MACH[m.kind].stair || this.canPlace(m.kind, x, z, r, m)) return false; Object.assign(m, { x, z, r: r & 3 }); this.touch(); return true; }
+  move(m, x, z, r) { if (!m || MACH[m.kind].fixed || MACH[m.kind].stair || this.canPlace(m.kind, x, z, r, m)) return false; Object.assign(m, { x, z, r: r & 3 }); this.touch(); this.power(); return true; }
   /** Por qué no se puede desarmar. '' si se puede */
-  canRemove(m) { if (!m || MACH[m.kind].fixed) return 'Es parte de la sala'; return MACH[m.kind].stair && !this.whole(this.rooms, m.kind === 'escalera' ? m : this.pair(m)) ? 'Dejaría un piso sin entrada: primero sacá sus salas' : ''; }
-  remove(m) { if (this.canRemove(m)) return false; const p = this.pair(m); this.items = this.items.filter((x) => x !== m && x !== p); this.faults = this.faults.filter((f) => f.item !== m.id); this.touch(); return true; }
+  canRemove(m) { if (!m || MACH[m.kind].fixed) return 'Es parte de la sala'; if (m.kind === 'silo' && this.items.filter((x) => x.kind === 'silo').length < 2) return 'Es tu único depósito'; return MACH[m.kind].stair && !this.whole(this.rooms, m.kind === 'escalera' ? m : this.pair(m)) ? 'Dejaría un piso sin entrada: primero sacá sus salas' : ''; }
+  remove(m) { if (this.canRemove(m)) return false; const p = this.pair(m); this.items = this.items.filter((x) => x !== m && x !== p); this.faults = this.faults.filter((f) => f.item !== m.id); this.touch(); this.power(); return true; }
 
   // ----------------------------------------------------------- escaleras
   /** La otra mitad de una escalera, en el piso de al lado */
@@ -257,6 +268,40 @@ export class Deck {
   first(id) { const m = this.get(id); this.items = [m, ...this.items.filter((x) => x !== m)]; this.touch(); }
 
   // -------------------------------------------------------------- líneas
+  /** Tiende todos los cables: cada equipo se une a la red por la pared, el techo, bajo el piso o el piso, lo que salga más corto y prolijo. Se rehace cuando cambia algo */
+  power() {
+    if (this.still) return; const L = this.lines.cable = new Map(), id = (m) => String(m.id), rank = (m) => (MACH[m.kind].gen ? 0 : 1), all = this.items.filter((m) => MACH[m.kind].touch?.includes('cable')).sort((a, b) => rank(a) - rank(b) || (id(a) < id(b) ? -1 : 1)), on = []; this.touch();
+    const link = (m) => { const near = this.around(m).filter((t) => this.free(...t)); if (on.length && !near.some((t) => this.grounded('cable', ...t).length)) this.tend(near, on); on.push(m); };
+    const floor = (k) => { // en cada piso, siempre el equipo más cercano a lo que ya tiene energía
+      const left = all.filter((m) => levelOf(m.x) === k && !on.includes(m)), base = on.filter((m) => levelOf(m.x) === k), far = (m) => Math.min(...base.map((o) => Math.abs(o.x - m.x) + Math.abs(o.z - m.z)));
+      while (left.length) { const m = base.length ? left.reduce((a, b) => (far(b) < far(a) ? b : a)) : left[0]; left.splice(left.indexOf(m), 1); link(m); base.push(m); }
+    };
+    const levels = new Set(), go = all.length ? [levelOf(all[0].x)] : []; while (go.length) { // las escaleras llevan la energía a los otros pisos
+      const k = go.shift(); if (levels.has(k)) continue; levels.add(k); floor(k);
+      for (const m of this.items) if (m.kind === 'escalera') { const a = levelOf(m.x), to = a === k ? k + 1 : a === k - 1 ? k - 1 : null; if (to === null || levels.has(to) || go.includes(to)) continue; const d = (to - k) * WIDE, me = a === k ? m : this.pair(m), t = me && this.around(me).filter(([x, z]) => this.free(x, z) && this.free(x + d, z)); if (!t?.length) continue; const n = t.find((p) => this.grounded('cable', ...p).length) || this.tend(t, on); if (!n) continue; L.set(node(n[0] + d, n[1]), 0); on.push({ id: `piso${to}`, kind: 'paso', x: n[0] + d, z: n[1] }); this.touch(); go.push(to); }
+    }
+    for (const k of [...this.valves.keys()]) if (k.startsWith('cable|')) this.valves.delete(k); this.faults = this.faults.filter((f) => f.line !== 'cable' || L.has(node(f.x, f.z, f.h))); this.touch();
+  }
+  /** Une alguna de esas baldosas con la red. Devuelve la baldosa que usó, o null */
+  tend(starts, on) {
+    const L = this.lines.cable, tied = on.filter((m) => MACH[m.kind]?.gen || MACH[m.kind]?.store).flatMap((m) => this.around(m)).filter((t) => this.free(...t)); let best = null;
+    const down = new Set(tied.map((t) => key(...t))); for (const k of L.keys()) { const [x, z] = at(k); if (this.grounded('cable', x, z).length && this.free(x, z)) down.add(key(x, z)); }
+    const one = starts.find((t) => down.has(key(...t))); if (one) { L.set(node(...one), L.get(node(...one)) || 0); this.touch(); return one; }
+    for (const h of [1, 2, -1, 0]) {
+      const [per, drop] = VIA[h], cost = new Map(), from = new Map(), heap = [], less = (a, b) => heap[a][0] < heap[b][0], swap = (a, b) => { [heap[a], heap[b]] = [heap[b], heap[a]]; };
+      const add = (c, t, d, p) => { const s = `${key(...t)}|${d}`; if (c >= (cost.get(s) ?? Infinity) || (best && c >= best.c)) return; cost.set(s, c); from.set(s, p); heap.push([c, t, d]); let i = heap.length - 1; while (i && less(i, i - 1 >> 1)) { swap(i, i - 1 >> 1); i = i - 1 >> 1; } };
+      const pop = () => { const r = heap[0], e = heap.pop(); if (heap.length) { heap[0] = e; let i = 0; for (;;) { let m = i; for (const c of [2 * i + 1, 2 * i + 2]) if (c < heap.length && less(c, m)) m = c; if (m === i) break; swap(i, m); i = m; } } return r; };
+      for (const t of starts) if (this.open(...t, h)) add(drop, t, -1, null);
+      while (heap.length) {
+        const [c, t, d] = pop(), s = `${key(...t)}|${d}`; if (c > cost.get(s)) continue; if (best && c >= best.c) break; const k = key(...t), same = L.has(node(...t, h));
+        if (same || d === 9) { const way = []; for (let p = d === 9 ? from.get(s) : s; p; p = from.get(p)) way.unshift(at(p.split('|')[0])); best = { c, h, way, end: !same }; break; }
+        if (down.has(k)) add(c + drop + 1e-6, t, 9, s);
+        DIRS.forEach(([p, q], n) => { const u = [t[0] + p, t[1] + q]; if (this.open(...u, h) && this.along(t, u, h)) add(c + per + (d >= 0 && d !== n ? 0.3 : 0), u, n, s); });
+      }
+    }
+    if (!best) return null; const { h, way, end } = best; way.forEach((t, i) => { const k = node(...t, h); L.set(k, (L.get(k) || 0) | (h && (!i || (end && i === way.length - 1)) ? DROP : 0)); if (!i) return; const p = way[i - 1], d = DIRS.findIndex(([a, b]) => p[0] + a === t[0] && p[1] + b === t[1]), q = node(...p, h); L.set(q, L.get(q) | 1 << d); L.set(k, L.get(k) | 1 << (d + 2) % 4); });
+    this.touch(); return way[0];
+  }
   /** Paredes que toca una baldosa: rumbos 0 a 3. El frente vidriado de la cabina no cuenta */
   hugs(x, z) { const r = this.roomAt(x, z); if (!r) return []; const u = x - S * r.i, v = z - S * r.j; return [u === 2 && 0, v === 4 && 1, u === -2 && 2, v === 0 && r.type !== 'cabina' && 3].filter((d) => d !== false); }
   /** ¿Puede pasar una línea por ahí a esa altura? */
@@ -323,12 +368,12 @@ export class Deck {
   around(m) { const { tiles } = this.shape(m), own = new Set(tiles.map((t) => key(...t))), room = this.roomAt(...tiles[0]); return [...new Map(tiles.flatMap(([x, z]) => DIRS.map(([a, b]) => [x + a, z + b])).filter(([x, z]) => !own.has(key(x, z)) && this.roomAt(x, z) === room).map((t) => [key(...t), t])).values()]; }
   /** Redes de esa línea que tocan un equipo */
   joined(m, kind) { return MACH[m.kind].touch?.includes(kind) ? [...new Set(this.around(m).map((t) => this.netAt(kind, ...t)).filter((n) => n !== undefined))] : []; }
-  /** Todo lo que cuelga de cada red: {supply, res: Set, boca, o2} */
+  /** Todo lo que cuelga de cada red: {supply, res: Set, silo: llega al depósito, bay: llega al módulo de sonda, o2, fuel} */
   grid(kind) {
     const c = this.cache.info ||= {}; if (c[kind]) return c[kind];
-    const nets = this.nets(kind), info = Array.from({ length: Math.max(-1, ...nets.values()) + 1 }, () => ({ supply: 0, store: [], res: new Set(), ends: [], boca: false, o2: false, fuel: false }));
+    const nets = this.nets(kind), info = Array.from({ length: Math.max(-1, ...nets.values()) + 1 }, () => ({ supply: 0, store: [], res: new Set(), ends: [], silo: false, bay: false, o2: false, fuel: false }));
     for (const m of this.items) {
-      for (const n of this.joined(m, kind)) { if (MACH[m.kind].gen && kind === 'cable') info[n].supply += MACH[m.kind].gen; if (MACH[m.kind].store && !info[n].store.includes(m)) info[n].store.push(m); if (m.kind === 'boca') info[n].boca = true; if (m.kind === 'valvula') info[n].fuel = true; if (m.kind === 'o2') info[n].o2 = true; }
+      for (const n of this.joined(m, kind)) { if (MACH[m.kind].gen && kind === 'cable') info[n].supply += MACH[m.kind].gen; if (MACH[m.kind].store && !info[n].store.includes(m)) info[n].store.push(m); if (m.kind === 'silo') info[n].silo = true; if (m.kind === 'boca') info[n].bay = true; if (m.kind === 'valvula') info[n].fuel = true; if (m.kind === 'o2') info[n].o2 = true; }
       for (const p of this.shape(m).ports) { const n = p.line === kind ? this.netAt(kind, p.x, p.z) : undefined; if (n !== undefined) { info[n].res.add(p.res); info[n].ends.push({ m, dir: p.dir, res: p.res }); } }
     }
     return (c[kind] = info);
@@ -343,10 +388,11 @@ export class Deck {
     const c = this.cache.links ||= new Map(); if (c.has(m)) return c.get(m);
     const D = MACH[m.kind], out = [];
     if (D.use) { const nets = this.joined(m, 'cable'), n = nets.sort((a, b) => this.grid('cable')[b].supply - this.grid('cable')[a].supply)[0], ok = n !== undefined && (this.grid('cable')[n].supply > 0 || this.grid('cable')[n].store.length > 0); out.push({ line: 'cable', dir: 'in', res: 'energía', net: n, ok, why: ok ? '' : this.severed(m, n) || (n === undefined ? 'Falta un cable' : 'El cable no llega a un generador') }); }
+    if (m.kind === 'boca') { const nets = this.joined(m, 'tubo'), n = nets.find((i) => this.grid('tubo')[i].silo) ?? nets[0], ok = n !== undefined && this.grid('tubo')[n].silo; out.push({ line: 'tubo', dir: 'out', res: '#carga', net: n, ok, why: ok ? '' : n === undefined ? 'Falta un tubo hasta el depósito' : 'El tubo no llega al depósito' }); }
     for (const p of this.shape(m).ports) {
       const on = this.grounded(p.line, p.x, p.z), n = this.netAt(p.line, p.x, p.z), g = n === undefined ? null : this.grid(p.line)[n], air = p.res === 'oxigeno', name = goodName(p.res).toLowerCase(), shut = !g && on.some((t) => this.shut(p.line, t));
-      const why = shut ? (this.faults.some((f) => f.line === p.line && f.x === p.x && f.z === p.z) ? `Avería en ${p.line === 'tubo' ? 'el tubo' : 'el caño'}` : 'Llave cerrada') : !g ? `Falta ${p.line === 'tubo' ? 'un tubo' : 'un caño'} de ${name}` : p.line === 'cano' && g.res.size > 1 ? `El caño mezcla ${[...g.res].map((r) => goodName(r).toLowerCase()).join(' y ').replace(/ y (?=hi)/, ' e ')}` : air ? (g.o2 || g.boca ? '' : 'El caño no llega al tanque de oxígeno') : g.boca || (p.res === 'deuterio' && g.fuel) || g.ends.some((e) => e.res === p.res && e.dir !== p.dir) ? '' : `${p.line === 'tubo' ? 'El tubo' : 'El caño'} de ${name} no llega a una boca de carga`;
-      const from = p.dir === 'in' && g && !g.boca ? g.ends.filter((e) => e.dir === 'out' && e.res === p.res).map((e) => e.m) : null; // sin boca: solo le llega lo que hacen esas máquinas
+      const why = shut ? (this.faults.some((f) => f.line === p.line && f.x === p.x && f.z === p.z) ? `Avería en ${p.line === 'tubo' ? 'el tubo' : 'el caño'}` : 'Llave cerrada') : !g ? `Falta ${p.line === 'tubo' ? 'un tubo' : 'un caño'} de ${name}` : p.line === 'cano' && g.res.size > 1 ? `El caño mezcla ${[...g.res].map((r) => goodName(r).toLowerCase()).join(' y ').replace(/ y (?=hi)/, ' e ')}` : air ? (g.o2 || g.silo ? '' : 'El caño no llega al tanque de oxígeno') : g.silo || (p.res === 'deuterio' && g.fuel) || g.ends.some((e) => e.res === p.res && e.dir !== p.dir) ? '' : `${p.line === 'tubo' ? 'El tubo' : 'El caño'} de ${name} no llega al depósito`;
+      const from = p.dir === 'in' && g && !g.silo ? g.ends.filter((e) => e.dir === 'out' && e.res === p.res).map((e) => e.m) : null; // sin depósito: solo le llega lo que hacen esas máquinas
       out.push({ ...p, from, net: n, ok: !why, why });
     }
     c.set(m, out); return out;
@@ -355,13 +401,13 @@ export class Deck {
   loose(kind, tile, h = 0) {
     const n = this.nets(kind).get(node(...tile, h)), g = this.grid(kind)[n], name = LINES[kind].name; if (!g) return '';
     if (kind === 'cable') return !g.supply && !g.store.length ? `${name} tendido: todavía no llega a un generador` : this.items.some((m) => MACH[m.kind].use && this.joined(m, kind).includes(n)) ? '' : `${name} tendido: todavía no llega a una máquina`;
-    const bad = g.ends.map((e) => this.links(e.m).find((l) => l.line === kind && l.net === n && !l.ok)).find(Boolean); return !g.ends.length ? `${name} tendido: todavía no llega a la entrada ni a la salida de una máquina` : bad ? `${name} tendido. ${bad.why}` : '';
+    if (!g.ends.length && g.bay) return g.silo ? '' : `${name} tendido: todavía no llega al depósito`; const bad = g.ends.map((e) => this.links(e.m).find((l) => l.line === kind && l.net === n && !l.ok)).find(Boolean); return !g.ends.length ? `${name} tendido: todavía no llega a la entrada ni a la salida de una máquina` : bad ? `${name} tendido. ${bad.why}` : '';
   }
   /** Qué uniría ese tendido antes de hacerlo: {joins: equipos que toca, miss: lo que le falta, after: lo que todavía le va a faltar a una máquina} */
   preview(kind, tiles, h = 0) {
     const D = new Deck(JSON.parse(JSON.stringify(this.save()))); D.items = this.items; D.touch(); if (!D.lay(kind, tiles, { cargo: { metal: 9 } }, h)) return null;
     const n = D.nets(kind).get(node(...tiles[0], h)), g = D.grid(kind)[n]; if (!g) return null;
-    const on = kind === 'cable' ? D.items.filter((m) => D.joined(m, kind).includes(n)) : [...new Set([...D.items.filter((m) => ['boca', 'o2', 'valvula'].includes(m.kind) && D.joined(m, kind).includes(n)), ...g.ends.map((e) => e.m)])];
+    const on = kind === 'cable' ? D.items.filter((m) => D.joined(m, kind).includes(n)) : [...new Set([...D.items.filter((m) => ['boca', 'silo', 'o2', 'valvula'].includes(m.kind) && D.joined(m, kind).includes(n)), ...g.ends.map((e) => e.m)])];
     const was = this.nets(kind).get(node(...tiles[0], h)), old = (m) => was !== undefined && this.joined(m, kind).includes(was); on.sort((a, b) => old(a) - old(b)); // primero lo que se suma
     const joins = [...new Set(on.map((m) => MACH[m.kind].name))], left = on.filter((m) => MACH[m.kind].use && D.links(m).some((l) => l.line === kind && l.ok)).flatMap((m) => D.links(m).filter((l) => !l.ok && !l.opt).map((l) => ({ m, line: l.line, res: l.res })));
     return { joins, miss: D.loose(kind, tiles[0], h).replace(/^[^:.]*[:.] /, ''), after: left[0] || null };
@@ -371,17 +417,21 @@ export class Deck {
   wire(m, all = false, craft = null, tank = true) {
     const fail = [];
     for (let i = 0; i < this.links(m).length; i++) {
-      const l = this.links(m)[i]; if (l.ok || (l.opt && !all)) continue;
-      const near = (kinds, line) => this.items.filter((x) => kinds.includes(x.kind) || (line === 'cable' && MACH[x.kind].gen)).flatMap((x) => this.around(x)), info = this.grid(l.line), nets = this.nets(l.line);
-      const good = [...nets].filter(([, n]) => l.line === 'cable' ? info[n].supply > 0 : l.line === 'tubo' ? info[n].boca : (l.res === 'oxigeno' ? info[n].o2 : l.res === 'deuterio' ? info[n].fuel || (!tank && info[n].boca) : info[n].boca) && [...info[n].res].every((r) => r === l.res)).map(([t]) => at(t).slice(0, 2)).filter((t) => this.grounded(l.line, ...t).length);
-      const ends = [...good, ...near(l.line === 'cable' ? [] : l.res === 'oxigeno' ? ['o2'] : l.res === 'deuterio' ? [tank ? 'valvula' : 'boca'] : ['boca'], l.line)], goal = new Set(good.map((t) => key(...t)));
+      const l = this.links(m)[i]; if (l.line === 'cable' || l.ok || (l.opt && !all)) continue;
+      const near = (kinds) => this.items.filter((x) => kinds.includes(x.kind)).flatMap((x) => this.around(x)), info = this.grid(l.line), nets = this.nets(l.line);
+      const good = [...nets].filter(([, n]) => l.line === 'tubo' ? info[n].silo : (l.res === 'oxigeno' ? info[n].o2 : l.res === 'deuterio' ? info[n].fuel || (!tank && info[n].silo) : info[n].silo) && [...info[n].res].every((r) => r === l.res)).map(([t]) => at(t).slice(0, 2)).filter((t) => this.grounded(l.line, ...t).length);
+      const ends = [...good, ...near(l.res === 'oxigeno' ? ['o2'] : l.res === 'deuterio' ? [tank ? 'valvula' : 'silo'] : ['silo'])], goal = new Set(good.map((t) => key(...t)));
       // un caño no puede cruzar otro de distinto gas ni pasar por la boca de otra máquina
       const bad = l.line === 'cano' ? new Set([...[...nets.keys()].map((t) => key(...at(t).slice(0, 2))).filter((t) => !goal.has(t) && this.grounded(l.line, ...at(t)).length), ...this.items.flatMap((x) => this.shape(x).ports).filter((p) => p.line === 'cano' && p.res !== l.res).map((p) => key(p.x, p.z)), ...(l.res === 'oxigeno' ? [] : near(['o2']).map((t) => key(...t)))]) : new Set();
-      const starts = l.line === 'cable' ? this.around(m).filter((t) => this.free(...t)) : [[l.x, l.z]], to = ends.filter((t) => this.free(...t) && !bad.has(key(...t)));
-      const ways = to.length ? starts.filter((t) => !bad.has(key(...t))).map((t) => this.path(t, to, (x, z) => !bad.has(key(x, z)))).filter((w) => w.length).sort((a, b) => a.length - b.length) : [];
-      if (!ways.length || !this.lay(l.line, ways[0], craft)) fail.push(l);
+      const starts = l.x === undefined ? this.around(m).filter((t) => this.free(...t)) : [[l.x, l.z]], to = ends.filter((t) => this.free(...t) && !bad.has(key(...t)));
+      let done = false; // por el piso; si no hay lugar, por debajo, por el techo o por la pared
+      for (const h of to.length ? [0, -1, 2, 1] : []) {
+        const busy = (x, z) => l.line === 'cano' && (h ? nets.has(node(x, z, h)) : bad.has(key(x, z))), ways = starts.filter((t) => !bad.has(key(...t)) && !(h && busy(...t))).map((t) => this.path(t, h ? to.filter((u) => !busy(...u)) : to, (x, z) => !busy(x, z), h)).filter((w) => w.length).sort((a, b) => a.length - b.length);
+        if (ways.length && (done = this.lay(l.line, ways[0], craft, h))) break;
+      }
+      if (!done) fail.push(l);
     }
-    if (tank && fail.some((l) => l.res === 'deuterio')) return this.wire(m, all, craft, false); // sin camino al tanque, que al menos llegue a la bodega
+    if (tank && fail.some((l) => l.res === 'deuterio')) return this.wire(m, all, craft, false); // sin camino al tanque, que al menos llegue al depósito
     return fail;
   }
 }

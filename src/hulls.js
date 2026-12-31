@@ -13,7 +13,7 @@ export const HULLS = [
   { id: 'colibri', name: 'Colibrí', role: 'Exploradora', length: 28.6, ground: 4.9, crew: 2, turn: 6, thrust: 4.5, speed: 1,
     text: 'Cuatro salas en fila y un motor. Chica y muy ágil, fácil de ampliar.', compare: 'Más de tres veces el largo de una cápsula Crew Dragon (8 m)' },
   { id: 'hornero', name: 'Hornero', role: 'Nave de trabajo', length: 28.6, ground: 4.9, crew: 6, turn: 3.2, thrust: 3, speed: 1.15,
-    text: 'Nueve salas: dos motores, dos bodegas, tanque y hangar. Equilibrada.', compare: 'Tan larga como la Colibrí y tres salas de ancho. Un transbordador espacial mide 37 m' },
+    text: 'Nueve salas: dos motores, dos módulos de sonda, tanque y hangar. Equilibrada.', compare: 'Tan larga como la Colibrí y tres salas de ancho. Un transbordador espacial mide 37 m' },
   { id: 'condor', name: 'Cóndor', role: 'Larga distancia', length: 43.6, ground: 4.9, crew: 24, turn: 1.6, thrust: 1.9, speed: 1.4,
     text: 'Dieciocho salas, tres motores y tres hangares. Lenta al girar, la que más carga lleva.', compare: 'Más larga que un transbordador espacial (37 m)' },
 ];
@@ -433,6 +433,17 @@ function clamp(k, [x, y, z]) {
   for (const s of [-1, 1]) k.box('accent', 0.14, 0.4, 0.34, x + s * 0.62, y - 0.02, z, [0, 0, s * 0.35]).box('dark', 0.24, 0.1, 0.36, x + s * 0.5, y - 0.2, z).box('lit', 0.1, 0.05, 0.1, x + s * 0.62, y + 0.22, z + 0.6);
 }
 
+/** Motores de aterrizaje: cuatro toberas en la panza, lo más separadas que deja la nave. [[x, y, z, radio]] en alturas de cubierta */
+function landers(deck) {
+  const low = deck.rooms.filter((r) => floorOf(r) <= 0 && !DOCKED(r) && r !== deck.dock && !deck.room(r.i - LEVEL, r.j)), out = []; if (!low.length) return out;
+  for (const sz of [-1, 1]) for (const sx of [-1, 1]) { const r = low.reduce((a, b) => (sx * colOf(b) + sz * b.j * 1.5 > sx * colOf(a) + sz * a.j * 1.5 ? b : a)), x = 5 * colOf(r) + sx * 1.3, z = 5 * r.j + (r.type === 'cabina' ? (sz < 0 ? 0.3 : 1.7) : sz < 0 ? 0.9 : 3.1); if (!out.some((q) => Math.hypot(q[0] - x, q[2] - z) < 1)) out.push([x, RISE * floorOf(r) - 0.72, z, 0.36]); }
+  return out;
+}
+function landerKit(k, [x, y, z, r]) {
+  k.add('dark', cyl(r * 1.35, r * 1.5, 0.16, 22), [x, y - 0.06, z]).add('metal', cyl(r * 0.62, r * 0.7, 0.14, 18), [x, y - 0.2, z]).add('nozzle', cyl(r * 0.5, r, 0.42, 26), [x, y - 0.46, z]).add('gold', tor(r * 0.99, 0.03, 8, 28), [x, y - 0.66, z], [Math.PI / 2, 0, 0]).add('burn', new THREE.CircleGeometry(r * 0.94, 24), [x, y - 0.675, z], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.78, c = Math.cos(a), s = Math.sin(a); k.bar('metal', [x + c * r * 1.25, y - 0.1, z + s * r * 1.25], [x + c * r * 0.72, y - 0.42, z + s * r * 0.72], 0.028, 7); }
+}
+
 const PALE = new THREE.Color(0xc9ccd1), COLD = new THREE.Color(0xb9bcc2), HOT = new THREE.Color(0x4a2f2a);
 export const PARTS = ['motor', 'tanque', 'oxigeno', 'bodega', 'cabina'];
 let astronaut = null; // un solo piloto para todas las naves: armarlo de nuevo en cada ampliación sería tirar tiempo
@@ -456,7 +467,7 @@ export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
     glass: std({ color: 0x9fc4d8, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), oxy: skin({ color: 0x8fb9cf, roughness: 0.4, metalness: 0.15 }, panel),
     inner: std({ color: 0x4b4f57, roughness: 0.85, emissive: 0x8a6a48, emissiveIntensity: 0.28, side: THREE.DoubleSide }), radiator: plated({ color: 0xb9bcc2, roughness: 0.7, metalness: 0.05, emissive: 0xff3a0c, emissiveIntensity: 0 }, 0.5),
     cooler: plated({ color: 0xc9ccd1, roughness: 0.6, metalness: 0.1, emissive: 0xff4a14, emissiveIntensity: 0 }, 0.5),
-    lit: new THREE.MeshBasicMaterial({ color: 0xffdf9e }), screen: new THREE.MeshBasicMaterial({ color: 0x5fb4c8 }), hot: new THREE.MeshBasicMaterial({ color: 0x000000 }),
+    lit: new THREE.MeshBasicMaterial({ color: 0xffdf9e }), screen: new THREE.MeshBasicMaterial({ color: 0x5fb4c8 }), hot: new THREE.MeshBasicMaterial({ color: 0x000000 }), burn: new THREE.MeshBasicMaterial({ color: 0x000000 }),
   };
   fine = deck.rooms.length > 18 ? 0.5 : deck.rooms.length > 10 ? 0.65 : 1;
   const kit = new Kit(), P = Object.fromEntries(PARTS.map((n) => [n, new Kit()])), [cx, cz] = deck.center, seen = {}, clamps = [], A = P.anchors = {}; P.motor.engines = [];
@@ -470,7 +481,7 @@ export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
     }
     up(h); if (h) { for (const e of P.motor.engines.slice(eng)) e[1] += h; for (const a in A) if (A[a] !== was[a] && A[a]) A[a] = [A[a][0], A[a][1] + h, A[a][2]]; }
   }
-  extras(kit, P, deck, up, star); clamps.forEach((d) => clamp(kit, d)); pipes(kit, deck); A.tanque = A.tank || A.tank2;
+  extras(kit, P, deck, up, star); clamps.forEach((d) => clamp(kit, d)); const land = landers(deck); land.forEach((q) => landerKit(kit, q)); pipes(kit, deck); A.tanque = A.tank || A.tank2;
   // Luces de posición en los costados más salidos, y destellos arriba y abajo
   const by = (d) => deck.rooms.reduce((a, r) => (d * colOf(r) > d * colOf(a) || (colOf(r) === colOf(a) && r.j > a.j) ? r : a)), end = deck.rooms.reduce((a, r) => (r.j > a.j ? r : a)), [l, r] = [by(-1), by(1)];
   const lamps = [[5 * colOf(l) - 2.68, 2.5 + RISE * floorOf(l), 5 * l.j + 3.7, 0xff3020], [5 * colOf(r) + 2.68, 2.5 + RISE * floorOf(r), 5 * r.j + 3.7, 0x30ff60], [1.62, TOP + 1.72, 1.75, 0xffffff], [5 * colOf(end), RISE * floorOf(end) - 0.85, 5 * end.j + 0.6, 0xffffff]];
@@ -487,11 +498,13 @@ export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
     o.geometry.morphAttributes.position = [new THREE.BufferAttribute(m, 3)]; o.geometry.morphTargetsRelative = true; o.updateMorphTargets();
   }
   const engines = P.motor.engines.map(([x, y, z, r]) => ({ x: x - cx, y: y - 1.3, z: z - cz, r })); if (engines.length) soot.value.set(Math.min(...engines.map((e) => e.z)) - 8.5, 7);
-  const plume = plumeMaterial(), jets = engines.map(({ x, y, z, r }) => { // un chorro por motor; comparten material
-    const len = r * 9, g = new THREE.CylinderGeometry(r * 0.1, r * 0.74, len, 20, 8, true);
+  const flame = (r, len, mat) => {
+    const g = new THREE.CylinderGeometry(r * 0.1, r * 0.74, len, 20, 8, true);
     g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from({ length: g.attributes.uv.array.length }, (_, i) => (i % 2 ? 1 - (g.attributes.position.getY((i - 1) / 2) + len / 2) / len : 0)), 2));
-    const m = new THREE.Mesh(g.translate(0, len / 2, 0).rotateX(Math.PI / 2), plume); m.position.set(x, y, z - r * 0.75); m.renderOrder = 5; parts.motor.add(m); return m;
-  });
+    const m = new THREE.Mesh(g.translate(0, len / 2, 0).rotateX(Math.PI / 2), mat); m.renderOrder = 5; return m;
+  };
+  const plume = plumeMaterial(), jets = engines.map(({ x, y, z, r }) => { const m = flame(r, r * 9, plume); m.position.set(x, y, z - r * 0.75); parts.motor.add(m); return m; }); // un chorro por motor; comparten material
+  const thrust = plumeMaterial(), feet = land.map(([x, y, z, r]) => { const m = flame(r * 1.75, 8.5, thrust); m.rotation.x = Math.PI / 2; m.position.set(x - cx, y - 0.64 - 1.3, z - cz); group.add(m); return m; });
   // Las dos de posición quedan fijas; las blancas destellan
   const lamp = new THREE.MeshBasicMaterial({ vertexColors: true }), lights = [lamps.slice(0, 2), lamps.slice(2)].map((list) => {
     const m = new THREE.Mesh(mergeGeometries(list.map(([x, y, z, c]) => {
@@ -507,7 +520,7 @@ export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
   };
   group.spec = { ...(HULLS.find((h) => h.id === id) || HULLS[0]), length: box.max.z - box.min.z, width: box.max.x - box.min.x, ground: GROUND + sunk };
   group.parts = parts; group.docks = clamps.map(model); group.engines = engines; group.deck = deck;
-  group.anchors = Object.fromEntries(PARTS.map((n) => [n, model(A[n] || [0, TOP, 2])]));
+  group.landers = land.length; group.anchors = Object.fromEntries(PARTS.map((n) => [n, model(A[n] || [0, TOP, 2])]));
   group.setPart = (n, on) => { if (parts[n]) parts[n].visible = !!on; };
   group.highlight = (n) => {
     if (lit === (n || null)) return;
@@ -515,7 +528,8 @@ export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
     lit = parts[n] ? n : null;
     if (lit) for (const o of parts[lit].children) if (o.material?.emissive) { o.userData.base = o.material; o.material = amber(o.material); }
   };
-  group.update = (power, time, legs = 0) => {
+  group.update = (power, time, legs = 0, brake = 0) => {
+    thrust.uniforms.uPower.value = brake; thrust.uniforms.uTime.value = time; for (const j of feet) j.visible = brake > 0.01; mats.burn.color.setRGB(0.03 + brake * 0.8, 0.02 + brake * 0.8, 0.02 + brake);
     gear.visible = legs > 0.01; for (const o of gear.children) o.morphTargetInfluences[0] = 1 - Math.min(1, legs);
     plume.uniforms.uPower.value = power; plume.uniforms.uTime.value = time; for (const j of jets) j.visible = power > 0.002;
     mats.hot.color.setRGB(0.04 + power * 0.75, 0.025 + power * 0.8, 0.02 + power);
@@ -523,6 +537,6 @@ export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
     const heat = group.heat ?? 0.12 + 0.5 * power; mats.cooler.emissiveIntensity = 0.42 * heat * heat + 0.05 * heat; mats.cooler.color.copy(PALE).lerp(HOT, Math.min(1, heat * 1.5)); // temperatura de los radiadores de sala, de 0 a 1
     lights[1].visible = time % 1.6 < 0.09;
   };
-  group.dispose = () => { pilot.removeFromParent(); group.traverse((o) => o.geometry?.dispose()); for (const m of [...Object.values(mats), ...lens.values(), plume, lamp]) m.dispose(); };
+  group.dispose = () => { pilot.removeFromParent(); group.traverse((o) => o.geometry?.dispose()); for (const m of [...Object.values(mats), ...lens.values(), plume, thrust, lamp]) m.dispose(); };
   return group;
 }

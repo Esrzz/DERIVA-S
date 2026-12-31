@@ -6,11 +6,11 @@ import { GOODS, Survey, sitesOf, yieldOf } from './resources.js';
 import { canPay, pay } from './works.js';
 import { GASES } from './deck.js';
 
-/** Toneladas de carga · kg/h de extracción · kWh de batería · cost: toneladas · hold: bodega mínima de la nave madre */
+/** Toneladas de carga · kg/h de extracción · kWh de batería · cost: toneladas · hold: depósito mínimo de la nave madre */
 export const DRONES = {
   chingolo: { name: 'Chingolo', cap: 0.5, rate: 100, battery: 60, slots: 1, cost: { metal: 0.08, placas: 0.08, circuitos: 0.015 }, text: 'Baja a lunas y a mundos fríos de poca gravedad' },
   benteveo: { name: 'Benteveo', cap: 3, rate: 400, battery: 240, air: true, heat: true, slots: 2, cost: { placas: 0.5, titanio: 0.2, circuitos: 0.05, bobinas: 0.05, nitrogeno: 0.05 }, text: 'Aguanta calor y gravedad, y junta gas de las atmósferas' },
-  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, slots: 3, cost: { placas: 2.5, titanio: 1, circuitos: 0.2, bobinas: 0.3, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. Pide una bodega de 20 t' },
+  carancho: { name: 'Carancho', cap: 12, rate: 1500, battery: 900, air: true, heat: true, giant: true, hold: 20, slots: 3, cost: { placas: 2.5, titanio: 1, circuitos: 0.2, bobinas: 0.3, azufre: 0.5 }, text: 'Cucharea hidrógeno y helio-3 en los planetas gigantes. Pide depósitos por 20 t' },
 };
 /** Módulos que se ponen y sacan en el hangar. Una vez hechos, sirven para cualquier sonda */
 export const MODS = {
@@ -30,6 +30,8 @@ export const PHASES = { caida: 'Bajando de la órbita', entrada: 'Entrada y desc
 const ORDER = ['caida', 'entrada', 'trabajo', 'subida', 'cita'];
 const EASY = { hielo: 2 }; // el hielo no se taladra: se derrite con calor y se bombea
 const HOLD = 1; // horas que espera tu respuesta
+/** Nombre elegido por el jugador: corto y sin signos que rompan los paneles */
+export const cleanName = (s) => String(s ?? '').replace(/[<>&"'`{}$\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 14).trim();
 export const sum = (bag) => Object.values(bag || {}).reduce((a, b) => a + b, 0);
 
 /** Por qué esa sonda (o modelo) no puede ir. '' si puede */
@@ -77,7 +79,9 @@ export class Fleet {
   save() { const { list, log, seq, count, stock } = this; return { list, log, seq, count, stock, survey: this.survey.save() }; }
   /** Partida anterior a los minerales: lo que juntaba tiene otro nombre, y el mundo donde trabajaba cuenta como escaneado */
   old(d) { const M = { metal: 'hematita', titanio: 'ilmenita', silicio: 'silice', azufre: 'sulfatos' }; if (d.res) { if (d.phase !== 'nave' && d.got > 0) { d.bag[d.res] = (d.bag[d.res] || 0) + d.got; d.got = 0; d.want = 0; } d.res = M[d.res] || d.res; } if (d.order) d.order.res = M[d.order.res] || d.order.res; if (d.body) this.survey.seen[d.body] = 1; }
-  add(model) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null, bag: {}, mods: [], bit: 0 }); }
+  add(model, name) { const n = this.list.filter((d) => d.model === model).length + 1; this.list.push({ id: ++this.seq, model, name: cleanName(name) || `${DRONES[model].name} ${n}`, trips: 0, charge: 1, phase: 'nave', cargo: null, bag: {}, mods: [], bit: 0 }); }
+  /** Vacío: queda el que tenía */
+  rename(d, s) { const n = cleanName(s); if (d && n) d.name = n; return d?.name || ''; }
   get(id) { return this.list.find((d) => d.id === +id); }
   get out() { return this.list.filter((d) => d.phase !== 'nave'); }
   get call() { return this.list.find((d) => d.call) || null; }
@@ -108,7 +112,7 @@ export class Fleet {
   requeue(d, i, by) { const q = d.queue?.[i]; if (!q) return; q.n += by; q.of = q.n; if (q.n < 1) d.queue.splice(i, 1); }
   /** Sale con lo primero de la cola. Con «repetir», lo que termina vuelve al final */
   next(d, near, craft, up, bodyOf) {
-    const q = d.queue[0]; if (d.paused || q.body !== near || craft.spec.hold - craft.load <= statsOf(d).cap * q.part) return; const b = bodyOf(near);
+    const q = d.queue[0]; if (d.paused || q.body !== near || !craft.fits(statsOf(d).cap * q.part)) return; const b = bodyOf(near);
     if (this.launch(d, b, { site: q.site, res: q.res, part: q.part }, up, craft)) { d.quiet = true; if (--q.n < 1) { d.queue.shift(); if (d.repeat) d.queue.push({ ...q, n: q.of }); } }
     else if (this.survey.left(b, q.site, q.res) < 1e-6) { d.queue.shift(); this.events.push(['agotada', { ...d, order: q, site: q.name }]); }
   }
@@ -125,7 +129,7 @@ export class Fleet {
   run(h, near, craft, up = {}, bodyOf = null) {
     for (const d of this.list) { let left = h; for (let i = 0; i < 40 && left > 1e-9; i++) { const was = left; left = this.step(d, left, near, craft); if (left === was) break; } }
     if (bodyOf) for (const d of this.list) if (d.queue?.length && d.phase === 'nave' && !d.cargo && d.charge >= 1) this.next(d, near, craft, up, bodyOf);
-    for (const d of this.list) if (d.repeat && !d.queue?.length && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.spec.hold - craft.load > statsOf(d).cap * d.order.part && !this.launch(d, bodyOf(near), d.order, up, craft) && this.survey.left(bodyOf(near), d.order.site, d.order.res) < 1e-6) { d.repeat = false; this.events.push(['agotada', d]); }
+    for (const d of this.list) if (d.repeat && !d.queue?.length && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.fits(statsOf(d).cap * d.order.part) && !this.launch(d, bodyOf(near), d.order, up, craft) && this.survey.left(bodyOf(near), d.order.site, d.order.res) < 1e-6) { d.repeat = false; this.events.push(['agotada', d]); }
   }
   step(d, h, near, craft) {
     if (d.phase === 'nave') { this.unload(d, craft); return 0; }
@@ -148,7 +152,7 @@ export class Fleet {
     this.log.unshift({ name: d.name, world: d.world, site: d.site, bag, h: d.spent, broke: !!d.broke }); this.log.length = Math.min(this.log.length, 8); d.broke = false;
     this.events.push(['vuelve', d]); this.unload(d, craft);
   }
-  unload(d, craft) { if (!d.cargo) return; for (const r in d.cargo) { d.cargo[r] -= craft.store(r, d.cargo[r]); if (d.cargo[r] < 1e-6) delete d.cargo[r]; } if (!Object.keys(d.cargo).length) d.cargo = null; }
+  unload(d, craft) { if (!d.cargo) return; for (const r in d.cargo) { d.cargo[r] -= craft.drop(r, d.cargo[r]); if (d.cargo[r] < 1e-6) delete d.cargo[r]; } if (!Object.keys(d.cargo).length) d.cargo = null; }
 
   // ------------------------------------------------------------- órdenes a distancia
   /** Todo lo que lleva: {recurso: toneladas} */

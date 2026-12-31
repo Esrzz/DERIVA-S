@@ -8,7 +8,7 @@ import { GOODS, goodName } from './resources.js';
 import { FAULTS, repair, seconds, spare, source } from './faults.js';
 
 const $ = (id) => document.getElementById(id);
-export const TOOLS = ['cable', 'cano', 'tubo', 'llave', 'mover', 'quitar', 'subir', 'bajar', 'generador', 'electro', 'horno', 'taller', 'impresora', 'bateria', 'separador', 'sabatier', 'cargador'];
+export const TOOLS = ['tubo', 'cano', 'llave', 'mover', 'quitar', 'subir', 'bajar', 'generador', 'electro', 'horno', 'taller', 'impresora', 'bateria', 'separador', 'sabatier', 'cargador'];
 const OWN = { quitar: ['Quitar', 'Quitar', 'Devuelve los materiales'], llave: ['Llave de paso', 'Llave', 'Corta o deja pasar lo que va por una línea. Clic para ponerla, abrirla o cerrarla'], mover: ['Mover', 'Mover', 'Muda una máquina ya instalada, sin costo. Clic en la máquina y clic en su lugar nuevo'], subir: ['Piso de arriba', 'Subir', 'Escalera al piso de arriba. Si no hay sala, trae una de máquinas'], bajar: ['Piso de abajo', 'Bajar', 'Escalera al piso de abajo. Si no hay sala, trae una de máquinas'] };
 const nameOf = (t) => (OWN[t] ? OWN[t][0] : (LINES[t] || MACH[t]).name);
 // Armado inicial: equipo que se usa, pieza que monta y tanque que llena
@@ -54,7 +54,7 @@ export class Astro {
     if (MACH[m.kind].stair) return this.on.hint(m.kind === 'escalera' ? 'Subí caminando: entrá de frente por el primer escalón' : 'Bajá caminando: entrá por la punta sin baranda', 4000);
     if (m.kind === 'puesto') return this.on.sit();
     if (m.kind === 'computadora') return this.on.computer(); // abre lo que ya se ve en el monitor
-    if (m.kind === 'boca') return this.on.computer('bodega');
+    if (m.kind === 'boca' || m.kind === 'silo') return this.on.computer('bodega');
     if (m.kind === 'compuerta') return this.on.computer('planeta');
     this.on.panel({ id: m.id });
   }
@@ -90,7 +90,7 @@ export class Astro {
     this.on.save();
   }
   /** Desarma una máquina y devuelve sus materiales */
-  take(m) { const c = this.w.craft, no = c.deck.canRemove(m); if (no) return this.on.hint(no, 3500); c.deck.remove(m); let lost = 0; if (!this.w.free) for (const [r, t] of Object.entries(MACH[MACH[m.kind].stair ? 'escalera' : m.kind].cost)) lost += t - c.store(r, t); if (lost > 1e-6) this.on.hint(`La bodega está llena: se perdieron ${kg(lost)}`, 4000); }
+  take(m) { const c = this.w.craft, no = c.deck.canRemove(m); if (no) return this.on.hint(no, 3500); if (m.kind === 'silo' && c.load > c.spec.hold - MACH.silo.hold) return this.on.hint('Primero hacé lugar: la carga no entra en los otros depósitos', 4000); c.deck.remove(m); let lost = 0; if (!this.w.free) for (const [r, t] of Object.entries(MACH[MACH[m.kind].stair ? 'escalera' : m.kind].cost)) lost += t - c.store(r, t); if (lost > 1e-6) this.on.hint(`El depósito está lleno: se perdieron ${kg(lost)}`, 4000); }
 
   // ----------------------------------------------------------- en pantalla
   prompt() {
@@ -101,7 +101,7 @@ export class Astro {
       const p = this.p, head = LINES[W.tool] ? (W.from ? 'Clic donde termina' : 'Clic donde empieza') : ''; if (!p) return W.tool === 'quitar' ? 'Apuntá a una máquina o a una línea' : W.tool === 'mover' ? (W.held ? 'Apuntá al lugar nuevo' : 'Apuntá a la máquina que querés mudar') : head || 'Apuntá al piso';
       if (p.why) return `<span class="${p.ok ? '' : 'warn'}">${p.why}</span>`; if (p.kind === 'machine' || p.kind === 'move') return keyText(`Clic para ${p.kind === 'move' ? 'dejarla acá' : 'colocar'} · <kbd>[R]</kbd> girar`);
       if (p.kind === 'stair') return `${keyText(`Clic para construir · <kbd>[R]</kbd> girar`)}<br><small>${p.room ? `Escalera y una sala nueva ${p.dir > 0 ? 'arriba' : 'abajo'}` : `Une con la sala de ${p.dir > 0 ? 'arriba' : 'abajo'}`}${this.w.free ? '' : `: ${Object.entries(p.cost).map(([r, t]) => `${kg(t)} de ${GOODS[r].name.toLowerCase()}`).join(' y ')}`}</small>`;
-      const v = p.view, low = (s) => s[0].toLowerCase() + s.slice(1), J = (v?.joins || []).map(low), join = J.length > 4 ? `${J.slice(0, 3).join(', ')} y ${J.length - 3} más` : J.length > 1 ? `${J.slice(0, -1).join(', ')} con ${J.at(-1)}` : J[0] || '', next = v?.after && { cable: 'cable', cano: `caño de ${low(goodName(v.after.res))}`, tubo: v.after.res === '#in' ? 'tubo de entrada' : v.after.res === '#out' ? 'tubo de salida' : `tubo de ${low(goodName(v.after.res))}` }[v.after.line];
+      const v = p.view, low = (s) => s[0].toLowerCase() + s.slice(1), J = (v?.joins || []).map(low), join = J.length > 4 ? `${J.slice(0, 3).join(', ')} y ${J.length - 3} más` : J.length > 1 ? `${J.slice(0, -1).join(', ')} con ${J.at(-1)}` : J[0] || '', next = v?.after && { cano: `caño de ${low(goodName(v.after.res))}`, tubo: v.after.res === '#in' ? 'tubo de entrada' : v.after.res === '#out' ? 'tubo de salida' : `tubo de ${low(goodName(v.after.res))}` }[v.after.line];
       return `${head}${W.from ? ` · ${c.deck.fresh(p.line, p.tiles, p.h)} m` : ''}${!v || (!W.from && !join) ? '' : `<br><small class="${v.miss ? 'warn' : 'good'}">${join ? `${W.from && !v.miss ? 'Une' : 'Toca'} ${join}` : ''}${W.from && v.miss ? `${join ? '. ' : ''}${v.miss[0].toUpperCase()}${v.miss.slice(1)}` : ''}</small>${W.from && !v.miss && next ? `<br><small>Después, ${low(MACH[v.after.m.kind].name)}: falta ${next}</small>` : ''}`}`;
     }
     const f = this.fault(t); if (f) { const s = FAULTS[f.kind].spare; return F(`${FAULTS[f.kind].fix}${!s ? '' : spare(c, f) ? ` <small>usa ${GOODS[s[0]].name.toLowerCase()}</small>` : ` <small class="warn">provisorio: no hay ${GOODS[s[0]].name.toLowerCase()}</small>`}`); }
@@ -110,7 +110,7 @@ export class Astro {
     if (this.w.tutorial) { const i = STEPS.findIndex((s) => s.at === m.kind); if (i >= 0 && i === this.step) return F(STEPS[i].text); }
     if (M.stair) return m.kind === 'escalera' ? 'Escalera: subí caminando' : 'Escalera: bajá caminando';
     const st = M.use ? this.state(m) : ''; if (st) return `${F(M.name)}<br><small class="${st[1]}">${st[0]}</small>`;
-    return F({ puesto: 'Sentarte a pilotar', computadora: 'Usar la computadora', boca: 'Ver la bodega', compuerta: 'Ver las sondas' }[m.kind] || M.name);
+    return F({ puesto: 'Sentarte a pilotar', computadora: 'Usar la computadora', boca: 'Ver el módulo de sonda', silo: 'Ver el depósito', compuerta: 'Ver las sondas' }[m.kind] || M.name);
   }
   /** Estado de la máquina que mirás, calculado cuatro veces por segundo */
   state(m) {
@@ -122,7 +122,7 @@ export class Astro {
     const show = on && !!W.tool; $('hot').hidden = !show; if (!show) return;
     const key = JSON.stringify([W.tool, W.h, !!W.held, c.deck.spool, Object.values(c.cargo).map((t) => t.toFixed(3)), this.w.free]); if (key === this.key) return; this.key = key;
     const M = MACH[W.tool], L = LINES[W.tool];
-    $('hot').innerHTML = `<p><strong>${nameOf(W.tool)}</strong> ${L ? `${L.text}. ${c.deck.spool[W.tool] ? `Quedan ${c.deck.spool[W.tool]} m en el rollo` : 'Sin rollo: cada metro cuesta medio kilo de metal'}` : M ? `${M.text}. ${price(c, M.cost, this.w.free, false)}` : OWN[W.tool][2]}</p>${L ? `<p class="high">${keyText('Rueda: altura')} ${[...HEIGHTS].reverse().map(([h, n]) => `<span class="${h === W.h ? 'on' : ''}">${n[0].toUpperCase()}${n.slice(1)}</span>`).join('')}</p>` : ''}<p class="swap">${keyText('<kbd>[Q]</kbd> <kbd>[E]</kbd> cambian de herramienta')}</p><div>${TOOLS.map((t, i) => `${{ cable: '<b>Líneas</b>', mover: '<b>Obra</b>', generador: '<b>Máquinas</b>' }[t] || ''}<button data-n="${i}" class="${t === W.tool ? 'on' : ''}" title="${nameOf(t)}">${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}${LINES[t] ? `<i class="ln ${t}"></i>` : MACH[t] ? icon(t, 16) : ''}${(OWN[t]?.[1] || nameOf(t)).replace('Cargador de sondas', 'Cargador').replace('Reactor Sabatier', 'Sabatier').replace('Tubo neumático', 'Tubo').replace('Taller de piezas', 'Taller').replace('Impresora de repuestos', 'Impresora').replace('Separador de deuterio', 'Separador')}</button>`).join('')}</div>`;
+    $('hot').innerHTML = `<p><strong>${nameOf(W.tool)}</strong> ${L ? `${L.text}. ${c.deck.spool[W.tool] ? `Quedan ${c.deck.spool[W.tool]} m en el rollo` : 'Sin rollo: cada metro cuesta medio kilo de metal'}` : M ? `${M.text}. ${price(c, M.cost, this.w.free, false)}` : OWN[W.tool][2]}</p>${L ? `<p class="high">${keyText('Rueda: altura')} ${[...HEIGHTS].reverse().map(([h, n]) => `<span class="${h === W.h ? 'on' : ''}">${n[0].toUpperCase()}${n.slice(1)}</span>`).join('')}</p>` : ''}<p class="swap">${keyText('<kbd>[Q]</kbd> <kbd>[E]</kbd> cambian de herramienta')}</p><div>${TOOLS.map((t, i) => `${{ tubo: '<b>Líneas</b>', mover: '<b>Obra</b>', generador: '<b>Máquinas</b>' }[t] || ''}<button data-n="${i}" class="${t === W.tool ? 'on' : ''}" title="${nameOf(t)}">${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}${LINES[t] ? `<i class="ln ${t}"></i>` : MACH[t] ? icon(t, 16) : ''}${(OWN[t]?.[1] || nameOf(t)).replace('Cargador de sondas', 'Cargador').replace('Reactor Sabatier', 'Sabatier').replace('Tubo neumático', 'Tubo').replace('Taller de piezas', 'Taller').replace('Impresora de repuestos', 'Impresora').replace('Separador de deuterio', 'Separador')}</button>`).join('')}</div>`;
   }
   /** Equipo que toca usar ahora, para señalarlo: [x, y, z] de cubierta */
   spot(m) { const t = this.w.craft.deck.shape(m).tiles; return [t.reduce((a, p) => a + p[0], 0) / t.length, 1.5, t.reduce((a, p) => a + p[1], 0) / t.length]; }
