@@ -16,38 +16,44 @@ npm run bench    # motor de pruebas de rendimiento (ver tools/bench/README.md)
 npm run data     # regenera public/data desde los catálogos (agregar -- --refresh para volver a bajarlos)
 ```
 
+Para tocar el código, leer antes [CLAUDE.md](CLAUDE.md): reglas del proyecto y trampas conocidas.
 Los controles están dentro del juego, en el botón **?**, y todos se pueden cambiar en Ajustes.
 
 ## La partida
 
-- **Historia**: armás la nave en la Luna caminando por adentro (motor, combustible, oxígeno), te sentás a pilotar, despegás, volás a mano hasta Marte y te ponés en órbita. Eso desbloquea
-  el piloto automático. Después mandás una sonda a juntar recursos, tendés cables y caños para automatizar la nave, la agrandás y montás un puesto en Marte.
-  Solo se aterriza en la Luna y en Marte. En los demás mundos el piloto automático deja la nave en órbita y hay un límite que no se cruza.
+- **Historia**: bajás a la Luna a buscar la sonda Chingolo, una roca te arranca el motor y caés. Arreglás la nave caminando por adentro (motor, combustible, oxígeno, electrolizador), encontrás la sonda girando la antena y despegás.
+  Llega una orden nueva: ir a Marte a juntar recursos y traer al Ñandú, un robot varado. Volás a mano y, al ponerte en órbita, se desbloquea el piloto automático. Mandás la sonda, terminás la nave, bajás por el robot, montás un puesto y te vas de Marte.
+- **Nova** (`src/talk.js`, `src/talkView.js`): la IA de la nave. Guía cada paso, lee los mensajes que llegan y cuenta algo de cada lugar una sola vez (se apaga en Opciones). [Enter] o un clic pasan el mensaje.
+  La meta larga es armar un motor estelar por etapas y llegar a la primera estrella. Solo se aterriza en la Luna y en Marte. En los demás mundos solo se orbita, y hay un límite que no se cruza.
+- **Mapa** (menú principal): recorrer el universo mirando, sin nave ni misiones. Al acercarse al suelo la cámara se pone a volar bajo y mira al horizonte.
 - **Exploración libre**: sin consumos, con un motor irreal que cruza la galaxia y aterrizaje en cualquier mundo con suelo.
 
 ### Vuelo (`src/flight.js`, `src/craft.js`, `src/orbit.js`)
 
-Motor provisorio de fusión por pulsos inspirado en el estudio Daedalus: escape a 10.000 km/s, hasta 1 g y 5.000 km/s de tope. El
-combustible sigue la ecuación de Tsiolkovski. No hay marcha atrás: para frenar, la nave se da vuelta y gasta lo mismo que acelerando.
-Las velocidades son reales; lo que se acelera es el reloj (en viaje, 1 minuto = 10 horas; en órbita, 1 hora). De la Luna a Marte son
-2 a 3 días, unos 7 minutos de juego. La estrella más cercana queda a unos 250 años.
+Motor provisorio de fusión por pulsos inspirado en el estudio Daedalus: escape a 10.000 km/s, hasta 1 g y 5.000 km/s de tope antes de
+multiplicar. El combustible sigue la ecuación de Tsiolkovski. No hay marcha atrás: para frenar, la nave se da vuelta y gasta lo mismo que acelerando.
+**El reloj va siempre 1:1**: en órbita la nave va a la velocidad real y una vuelta tarda lo que tarda de verdad. Lo que se acelera es el motor:
+lejos de los mundos se multiplica (`ship.warp`, hasta ×600) y supera la velocidad de la luz (**); la velocidad que se muestra es `ship.fast`.
+De la Luna a Marte son unos 7 minutos. Para ir a otra estrella hace falta el motor estelar (**), que se arma en órbita en cuatro etapas:
+Próxima Centauri queda a unos 5 minutos. Máquinas, sondas y oxígeno van a un ritmo propio: una hora de sus cuentas es un minuto real (`WORK`, en `src/timescale.js`) (**).
 
 ### Automatización (`src/outpost.js`)
 
-En Marte: el extractor saca hielo, la excavadora regolito, la fundidora lo convierte en metal y el electrolizador hace oxígeno. Con el
+En Marte: el extractor saca hielo, la excavadora regolito, la fundidora lo convierte en metal y la planta de oxígeno hace aire. Con el
 metal se construyen más máquinas. Si falta energía o insumos bajan el ritmo, y si el depósito se llena, paran. Trabajan igual cuando estás lejos.
 
 ### Primera órbita (`src/insertion.js`)
 
 Cerca de Marte actúa la gravedad real y la computadora solo marca hacia dónde empujar: frenar, apuntar de costado y acelerar hasta la
-velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km. El reloj corre a ×25.
+velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km. La gravedad va 1:1; el empuje está multiplicado.
 
 ### Sondas y recursos (`src/fleet.js`, `src/resources.js`)
 
 - Cada mundo tiene recursos según su suelo y su atmósfera, pero hay que descubrirlos: el **escáner** lo barre desde la órbita en unos dos
   minutos y marca las vetas en el mapa y sobre el planeta. Sin escanear se ve solo el planeta. La sonda baja en la veta elegida, y las vetas se agotan.
 - Hay tres modelos de sonda: Chingolo, Benteveo y Carancho. Los tiempos de bajar, entrar, subir y encontrarse con la nave salen de la
-  gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 horas de a bordo, de 4 a 8 minutos de juego. A veces la sonda consulta qué hacer.
+  gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 minutos. A veces la sonda consulta qué hacer.
+- **Cola de viajes**: varios viajes anotados salen solos, uno atrás del otro, y pueden empezar de nuevo al terminar.
 - Se las puede seguir con la cámara desde que se sueltan hasta que se acoplan, y mandarles órdenes: volver ya, cancelar, juntar otra cosa
   o soltar parte de la carga para hacer lugar.
 - **Módulos** intercambiables en el hangar: taladro pesado, bodega extra, escudo térmico y brazo mecánico. Las brocas se gastan.
@@ -60,14 +66,37 @@ lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del as
 
 - **Líneas**: el cable lleva energía desde un reactor o generador (120 kW como máximo), el tubo lleva sólidos desde la boca de carga y el
   caño lleva un solo gas. Se tienden con un clic al principio y otro al final. Una máquina sin conectar no trabaja. Las llaves de paso cortan una línea.
+  Antes del segundo clic, la vista previa dice qué une y qué falta. Con la rueda se elige el alto: bajo el piso, por el piso, por la pared o por el techo.
+- **Pisos**: una escalera hacia arriba o hacia abajo trae la sala del otro piso, y las líneas pasan por su hueco. Hay hasta dos pisos arriba y dos abajo; el plano se mira de a uno.
+- **Mover**: las máquinas instaladas se mudan sin costo, con la herramienta Mover o desde su ficha.
+- **Pantallas de a bordo** (`src/monitor.js`): el lector de mano mide lo que tenés enfrente (trabajo, carga, energía o material por hora) y, sin nada delante, el aire, la temperatura y la energía. Los dos monitores del costado
+  de la cabina muestran mapa, viaje, sondas, bodega, energía, nave o avisos, y se cambian con un clic. La radio también es una pantalla que el piloto toca con la mano.
 - **Producción** (`src/works.js`): la fundidora refina hematita, ilmenita, sílice, sulfatos o regolito, cada uno con su producto; el taller hace placas,
   circuitos y bobinas; la impresora, brocas, filtros y sellos. También hay electrolizador, reactor Sabatier, cargador, generador y batería.
-- **Combustible**: el separador saca deuterio del hielo y lo manda al tanque; si no hay camino hasta la válvula, a la bodega. Con helio-3 rinde más.
+- **Combustible**: el separador saca deuterio del hielo y lo manda al tanque; si no hay camino hasta la válvula, a la bodega. Rinde casi kilo por kilo de hielo, y un 40 % más con helio-3. La base de la Luna da medio tanque después de la primera sonda.
 - **Calor**: las máquinas calientan la nave, que solo se enfría radiando (ley de Stefan-Boltzmann). Desde 45 °C trabajan menos. Los radiadores van en el techo de cada sala.
 - **Equilibrio** (`src/craft.js`): si el centro de masa no queda en línea con los motores, se pierde empuje o la proa se va sola. El plano muestra ambos puntos.
-- **Averías** (`src/faults.js`): cables quemados, fugas, tubos atascados y filtros tapados. Se arreglan caminando hasta ahí, mejor con repuestos.
+- **Averías** (`src/faults.js`): cables quemados, fugas, tubos atascados y filtros tapados. Empiezan cuando hay taller. Se arreglan caminando hasta ahí, mejor con repuestos.
 - **Ampliar**: desde una pared exterior o desde la computadora: sala de máquinas, bodega, motor, tanque, hangar o soporte vital.
 - **Computadora** (`src/computer.js`): resumen con avisos, plano, tablero de producción, bodega, planeta y sondas, puesto de Marte y mapa.
+  Tocar un material que falta dice de dónde sale (`src/sources.js`), y «Fijar» deja a la vista lo que falta para una sonda, sala, máquina o mejora.
+- **Cerca de un mundo**: volando a mano, la nave frena sola a 1,9 radios de la órbita de estacionamiento y pide ponerse en órbita (`src/insertion.js`).
+
+### Peligros y astros raros
+
+- **Estrellas dobles, púlsares y agujeros negros** (`src/companions.js`): más de 20 parejas con órbitas medidas, como Rigil Kentaurus y Toliman, Sirio o Algol, y compañeras generadas para una parte del resto (**). Las dos giran alrededor del centro de masa. Hay 8 agujeros negros reales con sus estrellas alrededor, entre ellos Sagitario A* y Cygnus X-1 (`src/holeView.js` dobla la luz píxel por píxel), 11 púlsares, cuatro con planetas, y dos estrellas de neutrones que le roban gas a su compañera; los haces y la velocidad a la que se los ve girar son del juego (**).
+- **Clases de estrellas** (`src/stellar.js`): enanas marrones, blancas y rojas, estrellas recién nacidas, cefeidas, de carbono, Wolf-Rayet, hipergigantes, novas y más, con ejemplos reales. El resto del catálogo se clasifica por su tipo espectral.
+- **Supernovas** (`src/supernova.js`, `src/novaView.js`): explota una cada unas 6 horas de juego en un lugar de la galaxia. Crece, se apaga durante meses y de cerca se ve la nube en expansión. En la realidad hay una o dos por siglo (**).
+- **Astros peligrosos** (`src/hazard.js`): cerca de un agujero negro, un púlsar, una estrella azul o una supernova la nave avisa y, en el límite, se aparta sola.
+- **Rocas en el camino** (`src/rocks.js`, `src/rockView.js`): en viaje aparecen rocas de frente. El radar y la pantalla central avisan 15 segundos antes. El piloto automático las esquiva; a mano se corre la nave con A, D, Espacio y C. Un golpe lastima el casco, puede abrir un agujero por donde se va el oxígeno y romper algo más. Son mucho más frecuentes y se ven venir más lento que en la realidad (**).
+
+En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana marrón», «cefeida», «púlsar».
+
+### Sonido y pantalla
+
+- **YouTube en la cabina** (`src/tube.js`): el reproductor oficial, montado sobre un monitor lateral. Abre listas públicas o no listadas de YouTube y YouTube Music. Recién se conecta con YouTube cuando la persona pone una lista. La tecla de reproducir y pausar del teclado lo pausa y lo retoma.
+- **Sonido** (`src/audio.js`): propulsor, pasos y construcción, generados por el juego. La música de fondo y las emisoras de radio son archivos que se agregan en `src/musica` (ver `src/musica/LEEME.md`).
+- **Pantalla y mouse**: sentado, el mouse mueve la cabeza; con el clic apretado gira la nave. El juego entra en pantalla completa con el primer clic (F11 la cambia) y el mouse queda anclado. Esc cierra lo abierto o abre las opciones encima del juego.
 
 ## Cómo funciona la escala
 
@@ -101,11 +130,24 @@ lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del as
 | `src/computer.js`, `src/plano.js` | Computadora de a bordo, plano de la nave con sus vistas y panel de cada máquina |
 | `src/keys.js` | Controles reasignables |
 | `src/outpost.js`, `src/outpostView.js` | Puesto automático de Marte: producción y modelos |
-| `src/insertion.js` | Ponerse en órbita a mano |
+| `src/insertion.js` | Freno de seguridad y puesta en órbita a mano |
+| `src/monitor.js` | Lector de mano, monitores de la cabina y radio táctil |
+| `src/audio.js`, `src/music.js` | Efectos de sonido, y música y radio con archivos propios |
 | `src/resources.js` | Recursos de cada mundo, vetas y escáner |
 | `src/fleet.js`, `src/droneView.js` | Sondas: tiempos, viajes, consultas y modelo |
-| `src/works.js` | Producción de las máquinas de la nave y mejoras |
-| `src/faults.js` | Averías y arreglos |
+| `src/works.js` | Producción de las máquinas de la nave, mejoras y etapas del motor estelar |
+| `src/sources.js` | De dónde sale cada material, para qué sirve y cuánto cuesta cada cosa |
+| `src/faults.js` | Averías, golpes y arreglos |
+| `src/rocks.js`, `src/rockView.js` | Rocas en la trayectoria: simulación, esquive y dibujo |
+| `src/companions.js` | Estrellas dobles, púlsares y agujeros negros: datos y órbitas |
+| `src/stellar.js` | Clases de estrellas y ejemplos reales |
+| `src/holeView.js` | Dibujo de agujeros negros y discos de gas |
+| `src/hazard.js` | Alerta y desvío cerca de astros peligrosos |
+| `src/supernova.js`, `src/novaView.js` | Supernovas: cuándo, cuánto brillan y cómo se ven |
+| `src/tube.js` | Reproductor de YouTube en el monitor |
+| `src/talk.js`, `src/talkView.js` | Nova: textos, orden de los mensajes y antena de la sonda perdida; su figura y su recuadro |
+| `src/crash.js` | Aterrizaje forzoso en la Luna, con el que empieza la historia |
+| `src/rescueView.js` | El robot Ñandú y su cohete roto en Marte |
 | `src/surface.js`, `src/gravity.js` | Aterrizar, despegar, posarse y girar con el mundo |
 | `src/relief.js`, `src/terrain.js`, `src/terrain.worker.js` | Alturas, malla y aspecto del suelo |
 | `src/geography.js`, `src/worlds.js` | Continentes, erosión, cráteres y carácter de cada mundo |
@@ -121,12 +163,16 @@ lugares para sondas: agregar una sala cambia todo a la vez. Al levantarte del as
 | `src/quality.js` | Calidad gráfica, manual o automática |
 | `src/facts.js` | Descripciones y datos de las fichas |
 | `src/hud.js` | Etiquetas, buscador, ayuda |
+| `src/catalog.js` | Carga y búsqueda en el catálogo de estrellas |
+| `src/cursor.js`, `src/solid.js`, `src/timescale.js` | Cursor propio en pantalla completa, qué mundos tienen suelo, y ritmo de trabajo y control de tiempo del Mapa |
+| `src/format.js`, `src/util.js` | Textos de distancias y tiempos, y cuentas compartidas |
+| `src/core.test.js`, `src/droneView.test.js`, `src/talk.test.js` | Pruebas automáticas |
 
 ## Real y simulado
 
 **Real:** 109.401 estrellas de HYG y 3.939 estrellas con planetas agregadas desde NASA; 6.453 exoplanetas (tamaño, órbita y
 temperatura; lo que falta se estima); Sol, 14 planetas y planetas enanos y 22 lunas; 17.274 asteroides y objetos
-transneptunianos con H < 13; 1.183 cometas; mapas de 19 mundos; posición, tamaño e inclinación de 12 galaxias;
+transneptunianos con H < 13; 1.183 cometas; mapas de 18 mundos; posición, tamaño e inclinación de 12 galaxias;
 1.871 cúmulos abiertos y 157 globulares; posición, distancia y tamaño (aproximados) de 25 nebulosas.
 
 En las fichas, **(\*)** marca lo estimado o calculado y **(\*\*)** lo generado por el juego.

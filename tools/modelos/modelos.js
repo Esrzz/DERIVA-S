@@ -38,7 +38,7 @@ export function ver(que, deck = null) {
   if (que.startsWith('sonda:')) { const [, model, mods = ''] = que.split(':'); cual = que; plano = null; $('ampliar').hidden = true; mundo.add(modelo = sonda(model, mods ? mods.split(',') : [])); return; }
   cual = que; $('que').value = que; plano = ['primera', 'tercera', 'piloto'].includes(que) ? null : deck || new Deck(que); $('ampliar').hidden = !plano;
   if (que === 'primera' || que === 'tercera') { cabina ||= new Cockpit(); $('datos').textContent = ''; return; }
-  const t = performance.now(); modelo = plano ? buildHull(que, plano) : buildPilot(); const ms = performance.now() - t; mundo.add(modelo); if (plano) lugares();
+  const t = performance.now(); modelo = plano ? buildHull(que, plano, window.modelos?.nave) : buildPilot(); const ms = performance.now() - t; mundo.add(modelo); if (plano) lugares();
   if ($('sondas').checked) for (const d of modelo.docks || []) { const m = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.5, 2.5), new THREE.MeshBasicMaterial({ color: 0x55c0ff, wireframe: true })); m.position.copy(d); m.position.y -= 1.25; modelo.add(m); }
   for (const i of $('piezas').querySelectorAll('input')) modelo.setPart?.(i.dataset.p, i.checked);
   modelo.highlight?.($('resaltar').value || null);
@@ -66,6 +66,7 @@ const lienzo = renderer.domElement;
 lienzo.onpointerdown = (e) => lienzo.setPointerCapture(e.pointerId);
 lienzo.onpointermove = (e) => { if (!e.buttons) return; V.giro -= e.movementX * 0.006; V.angulo -= e.movementX * 0.004; V.alto = Math.max(-1.5, Math.min(1.5, V.alto + e.movementY * 0.006)); };
 lienzo.onwheel = (e) => { V.lejos = Math.max(0.15, Math.min(5, V.lejos * Math.exp(e.deltaY * 0.001))); };
-window.modelos = { V, ver, sumar, get plano() { return plano; }, cuadro, estado, renderer, get modelo() { return modelo; }, get cabina() { return cabina; } };
+/** nave: { up, star } para ver las mejoras y las etapas del motor estelar */
+window.modelos = { nave: undefined, V, ver, sumar, get plano() { return plano; }, cuadro, estado, renderer, get modelo() { return modelo; }, get cabina() { return cabina; } };
 ver('colibri');
 renderer.setAnimationLoop((t) => { if (!window.modelos.quieto) cuadro(t); });

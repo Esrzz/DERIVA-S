@@ -1,4 +1,6 @@
 // Escala de tiempo: segundos simulados por segundo real, con control logarítmico.
+/** El reloj del juego va 1:1. Lo que se fabrica, se respira y hacen las sondas va aparte: una hora de esas cuentas pasa en un minuto tuyo (**) */
+export const WORK = 60;
 export const DAY = 86400, YEAR = 365.25 * DAY;
 export const MIN = 0.1, MAX = 10 * YEAR;
 export const STOPS = [MIN, 1, 60, 3600, DAY, 7 * DAY, 30 * DAY, YEAR, MAX];

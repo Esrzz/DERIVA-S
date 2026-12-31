@@ -1,4 +1,5 @@
 import { AU, LY } from './upos.js';
+import { WORK } from './timescale.js';
 const made = {}, nf = (d) => made[d] ||= new Intl.NumberFormat('es-AR', { maximumFractionDigits: d }); // crearlos en cada llamada cuesta caro
 export const fmt = (x, d) => nf(d ?? (Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2)).format(x);
 export function dist(km) {
@@ -23,5 +24,9 @@ export function con(prep, name) {
 export function days(d) {
   return d < 2 ? `${fmt(d * 24)} h` : d < 800 ? `${fmt(d)} días` : `${fmt(d / 365.25)} años`;
 }
-/** Horas de juego: 0.5 → '30 min', 3.98 → '3 h 59' */
-export const hours = (h) => { if (h >= 48) return `${fmt(h / 24, 1)} días`; const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+/** Minutos tuyos: 0.5 → '30 s', 4 → '4 min', 239 → '3 h 59' */
+export const mins = (m) => { if (m < 1.5) return `${Math.max(1, Math.round(m * 60))} s`; const n = Math.round(m); return n < 60 ? `${n} min` : n < 2880 ? `${Math.floor(n / 60)} h ${String(n % 60).padStart(2, '0')}` : `${fmt(n / 1440, 0)} días`; };
+/** Horas de trabajo de máquinas y sondas, dichas en el tiempo que esperás */
+export const hours = (h) => mins(h * 60 / WORK);
+/** Energía guardada: el equipo cuenta kW por hora de trabajo */
+export const kwh = (x) => fmt(x / WORK, 1);

@@ -2,3 +2,10 @@ node_modules/
 dist/
 data_raw/
 __pycache__/
+# música propia: no se sube sola
+src/musica/**/*.mp3
+src/musica/**/*.ogg
+src/musica/**/*.m4a
+src/musica/**/*.opus
+src/musica/**/*.wav
+src/musica/**/*.flac

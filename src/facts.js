@@ -2,7 +2,8 @@
 //   'e' estimado o calculado a partir de otros datos · 'g' generado por el juego
 import { AU, LY } from './upos.js';
 import { dist, fmt, days, con } from './format.js';
-import { massOf } from './gravity.js';
+import { classify } from './stellar.js';
+import { massOf, gmOf } from './gravity.js';
 import { resourcesOf, GOODS, RICH } from './resources.js';
 import { NEBULA_TYPES, NEBULA_MEANING, NEBULA_MATTER } from './nebulae.js';
 
@@ -143,22 +144,35 @@ function exoplanet(t) {
 }
 const METHODS = { Transit: 'tránsito (la estrella se atenúa al pasar)', 'Radial Velocity': 'velocidad radial (la estrella se bambolea)', Imaging: 'imagen directa', Microlensing: 'microlente gravitacional', Astrometry: 'astrometría', 'Transit Timing Variations': 'variaciones de tránsito', 'Eclipse Timing Variations': 'variaciones de eclipse' };
 
-/** Tipo de estrella en palabras simples */
-export function starClass(T, R) {
-  if (R < 0.03) return ['Enana blanca', 'El núcleo que queda cuando muere una estrella como el Sol: tamaño de planeta, masa de estrella.'];
-  if (R > 100) return T < 5000 ? ['Supergigante o gigante roja', 'Una estrella enorme en la última etapa de su vida. En lugar del Sol, se tragaría a los planetas interiores.'] : ['Supergigante', 'Una estrella enorme y muy luminosa, de vida corta, que puede terminar como supernova.'];
-  if (R > 8) return T < 5500 ? ['Gigante naranja o roja', 'Una estrella que agotó el hidrógeno de su núcleo y se infló. Al Sol le espera algo así.'] : ['Gigante azul o blanca', 'Una estrella grande, caliente y muy luminosa.'];
-  if (T < 2400) return ['Enana marrón o ultrafría', 'En el límite entre estrella y planeta: apenas brilla.'];
-  if (T < 3900) return ['Enana roja', 'Chica, fría y tenue. Es el tipo más común y vive muchísimo más que el Sol.'];
-  if (T < 5300) return ['Enana naranja', 'Un poco más chica y fría que el Sol, estable durante mucho tiempo.'];
-  if (T < 6000) return ['Estrella amarilla', 'Parecida al Sol.'];
-  if (T < 7500) return ['Estrella blanco-amarilla', 'Algo más grande, caliente y luminosa que el Sol.'];
-  if (T < 10000) return ['Estrella blanca', 'Bastante más caliente y luminosa que el Sol, con una vida más corta.'];
-  return ['Estrella azul', 'Muy caliente y luminosa. Quema su combustible rápido y vive poco.'];
+/** La pareja de una estrella: con quién gira, a qué distancia y cada cuánto */
+function couple(t) {
+  const p = t.pair, o = (t.parent ? t : t.other).orbit, g = p.made ? 'g' : undefined, big = (k) => `${fmt(k)} soles`;
+  return ['Estrella doble', [['Compañera', t.other.name, p.known ? 'e' : g], ['Dan una vuelta en', days(o.period), g], ['Separación media', o.a > 0.1 * AU ? `${fmt(o.a / AU)} UA` : dist(o.a), g], ['Separación menor y mayor', o.e < 0.02 ? 'Casi no cambia' : `${dist(o.a * (1 - o.e))} y ${dist(o.a * (1 + o.e))}`, g], ['Masas', `${big(t.parent ? p.m2 : p.m1)} esta, ${big(t.parent ? p.m1 : p.m2)} la otra`, g || 'e']]];
+}
+const pairText = (t) => (!t.pair ? '' : ` ${t.compact?.hole || t.other.compact?.hole ? `Gira junto con ${t.other.name}` : `Es una estrella doble: gira junto con ${t.other.name}`}. ${t.pair.text || ''}${t.pair.known ? ' El catálogo indica que tiene compañera, pero los datos de la pareja son del juego.' : t.pair.made ? ' La pareja es generada por el juego: casi la mitad de las estrellas como el Sol tiene una.' : ''}`);
+
+function hole(t, c) {
+  const p = t.upos.toLy({}), ly = Math.hypot(p.x, p.y, p.z), big = c.mass > 1e5, R = 2.953 * c.mass;
+  const a = [['Masa', big ? `${fmt(c.mass / 1e6, 1)} millones de soles` : `${fmt(c.mass)} soles`, 'e'], ['Diámetro del horizonte', dist(R * 2), 'e'], ['Gas que traga', c.disk > 0.6 ? 'Mucho: el disco brilla' : c.disk ? 'Poco' : 'Nada: no brilla'], ['Un minuto a dos horizontes del centro', 'Son 85 segundos lejos de ahí', 'e'], ['Distancia al Sol', `${fmt(ly)} años luz`], ['Aspecto del disco', 'Calculado con la luz doblada por la gravedad', 'g']];
+  return { type: big ? 'Agujero negro supermasivo' : 'Agujero negro', text: `${c.text} Su gravedad no deja salir ni la luz. ${big ? '' : 'Es lo que queda cuando colapsa el centro de una estrella enorme.'}${pairText(t)}`, src: 'Posición, masa y órbitas reales (aproximadas)', groups: [['El agujero negro', a], ...(t.pair ? [couple(t)] : [])] };
 }
 
-function star(t, exo) {
-  const R = t.radius / 695700, sun = t.starIdx === 0, [type, meaning] = starClass(t.temp, R), p = t.upos.toLy({}), ly = Math.hypot(p.x, p.y, p.z);
+function neutron(t, c, exo) {
+  const p = t.upos.toLy({}), ly = Math.hypot(p.x, p.y, p.z), G = gmOf(t) / t.radius ** 2 * 1000;
+  const a = [['Diámetro', 'Unos 24 km: entra en una ciudad', 'e'], ['Masa', `${fmt(t.suns)} soles`, 'e'], ...(c?.spin ? [['Vueltas', c.spin < 1 ? `${fmt(1 / c.spin, 1)} por segundo` : `Una cada ${fmt(c.spin, 2)} s`]] : []), ['Gravedad en la superficie', `${fmt(G / 9.81 / 1e9, 0)} mil millones de veces la de la Tierra`, 'e'], ['Distancia al Sol', `${fmt(ly)} años luz`], ['La luz que ves salió hace', `${fmt(ly, 0)} años`], ...(c?.spin ? [['Haces de luz', 'Los reales son de radio, invisibles. Acá se ven y giran más lento', 'g']] : [])];
+  return { type: c?.disk ? 'Binaria de rayos X · estrella de neutrones' : c?.spin > 5 ? 'Magnetar · estrella de neutrones' : c?.spin ? 'Púlsar · estrella de neutrones' : 'Estrella de neutrones', text: `${c?.text || ''}${c?.disk ? ' Le arranca gas a su compañera, que cae en un disco y se calienta a millones de grados.' : ''} Es el núcleo aplastado que deja una supernova: más masa que el Sol en una bola de 24 km.${c?.spin ? ' Sus haces barren el cielo como un faro.' : ''}${exo ? ` Tiene ${exo.planets.length} planetas confirmados.` : ''}${pairText(t)}`.trim(), src: 'Posición y giro reales (aproximados)', groups: [['La estrella', a], ...(t.pair ? [couple(t)] : [])] };
+}
+
+function nova(n) {
+  const d = n.age, stage = d < 18 ? 'Creciendo' : d < 40 ? 'Cerca de su brillo máximo' : d < 130 ? 'Apagándose' : 'Brasa: la enciende el material radiactivo que fabricó';
+  return { type: n.type ? 'Supernova · estrella gigante que colapsó' : 'Supernova · enana blanca que explotó', text: `${n.type ? 'Una estrella enorme agotó su combustible, el núcleo se derrumbó en menos de un segundo y el resto salió despedido.' : 'Una enana blanca le robó gas a su compañera hasta que no aguantó más y estalló entera.'} Por unas semanas brilla como miles de millones de soles. Buena parte del hierro y el calcio de tu cuerpo salió de explosiones así.`,
+    src: 'Generada por el juego. En la realidad hay una o dos por siglo en toda la galaxia', groups: [['La explosión', [['Momento', stage, 'g'], ['La vimos explotar hace', days(d), 'g'], ['Brillo ahora', `${fmt(10 ** (-0.4 * (n.mag - 4.83)) / 1e6, 0)} millones de soles`, 'g'], ['Tamaño de la nube', dist(n.radius * 2), 'g'], ['El gas se expande a', '9.000 km/s', 'g'], ['Distancia al Sol', `${fmt(n.ly, 0)} años luz`, 'g']]]] };
+}
+
+function star(t, exo, cat) {
+  const note = t.note || cat.notes?.get(t.starIdx);
+  const dead = t.compact || cat.compact?.get(t.starIdx); if (dead?.hole) return hole(t, dead); if (dead || t.radius < 20) return neutron(t, dead, exo);
+  const R = t.radius / 695700, sun = t.starIdx === 0, [type, meaning] = classify(t.temp, R, t.spect, (t.note || cat.notes?.get(t.starIdx) || t.pair)?.kind && (t.parent ? t.pair.kind : (t.note || cat.notes?.get(t.starIdx))?.kind)), p = t.upos.toLy({}), ly = Math.hypot(p.x, p.y, p.z);
   const phys = [], sys = [], a = (k, v, f) => phys.push([k, v, f]), s = (k, v, f) => sys.push([k, v, f]);
   a('Temperatura', `${fmt(t.temp, 0)} °K`.replace('°K', 'K') + ` (${fmt(t.temp - 273, 0)} °C)`, sun ? undefined : 'e');
   a('Radio', sun ? '695.700 km (109 Tierras)' : `${fmt(R)} soles`, sun || exo?.rad ? undefined : 'e');
@@ -166,7 +180,7 @@ function star(t, exo) {
   else {
     if (exo?.mass) a('Masa', `${fmt(exo.mass)} soles`);
     a('Brillo real', `${fmt(t.lum, t.lum < 0.01 ? 5 : undefined)} soles`, 'e');
-    a('Clase espectral', t.spect || 'Sin dato');
+    a('Clase espectral', t.spect || 'Sin dato'); if (t.pair) a('Masa', `${fmt(t.suns)} soles`, t.pair.made ? 'g' : 'e');
     a('Distancia al Sol', `${fmt(ly)} años luz`);
     a('La luz que ves salió hace', `${fmt(ly, ly < 100 ? 1 : 0)} años`);
   }
@@ -174,13 +188,13 @@ function star(t, exo) {
   const sy = t.system;
   if (sun) s('Planetas', '8, y 6 enanos en el juego');
   else if (exo) s('Planetas conocidos', String(exo.planets.length));
-  else s('Planetas conocidos', 'Ninguno');
-  if (!sun && !exo && sy) s('Planetas en el juego', String(sy.planets.length), 'g');
-  if (sy) s('Planeta más lejano', `${sun ? 'Neptuno, ' : ''}${fmt(sun ? 30.05 : sy.range / AU, 2)} UA`, !sun && !exo ? 'g' : undefined);
+  else if (!t.parent) s('Planetas conocidos', 'Ninguno');
+  if (!sun && !exo && sy && !t.parent) s('Planetas en el juego', String(sy.planets.length), 'g');
+  if (sy?.planets.length && !t.parent) s('Planeta más lejano', `${sun ? 'Neptuno, ' : ''}${fmt(sun ? 30.05 : sy.range / AU, 2)} UA`, !sun && !exo ? 'g' : undefined);
   if (sun) s('También incluye', '17.274 asteroides y objetos helados y 1.183 cometas reales');
   const text = sun ? 'Nuestra estrella: una enana amarilla que reúne casi toda la masa del sistema y da la energía para la vida en la Tierra. Le quedan unos 5.000 millones de años.'
-    : `${meaning} ${exo ? `Tiene ${n(exo.planets.length, 'planeta confirmado', 'planetas confirmados')}.` : 'No se le conocen planetas, así que el juego le genera un sistema propio.'}`;
-  return { type, text, src: sun ? 'Datos reales' : exo ? 'Estrella real · NASA y HYG' : 'Estrella real · catálogo HYG', groups: [['La estrella', phys], ['Su sistema', sys]] };
+    : `${meaning} ${exo ? `Tiene ${n(exo.planets.length, 'planeta confirmado', 'planetas confirmados')}.` : t.parent || (sy && !sy.planets.length) ? '' : 'No se le conocen planetas, así que el juego le genera un sistema propio.'}${note?.text && !t.parent ? ` ${note.text}` : ''}${note?.pulse && !t.parent ? ` Late cada ${days(note.pulse[0])}.` : ''}${pairText(t)}`;
+  return { type, text, src: sun ? 'Datos reales' : t.pair?.made && t.parent ? 'Compañera generada por el juego' : exo ? 'Estrella real · NASA y HYG' : 'Estrella real · catálogo HYG', groups: [['La estrella', phys], ...(t.pair ? [couple(t)] : []), ...(sys.length ? [['Su sistema', sys]] : [])] };
 }
 
 function nebula(t) {
@@ -203,7 +217,8 @@ function cluster(t) {
 }
 
 export function describe(t, cat) {
-  if (t.kind === 'star') return star(t, cat.exo[t.starIdx]);
+  if (t.kind === 'nova') return nova(t);
+  if (t.kind === 'star') return star(t, cat.exo[t.starIdx], cat);
   if (t.kind === 'nebula') return nebula(t);
   if (t.kind === 'cluster') return cluster(t);
   if (t.kind === 'region') return { type: 'Región de la Vía Láctea', text: REGIONS[t.name], src: t.modeled, groups: [['Ubicación', [['Al centro galáctico', `${fmt(Math.round(t.center * KPC / 100) * 100, 0)} años luz`, 'e']]]] };

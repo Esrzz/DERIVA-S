@@ -6,12 +6,12 @@ import { smooth } from './util.js';
 export const DURATION = 56, INSIDE = 7.5, IGNITION = 12, OUTSIDE = 48; // segundos: entra a la cabina, despega, sale de la cabina
 const TOP = 434; // km de altura al terminar
 
-export const captions = (ship, date, place) => [
+export const captions = (ship, date, place, story = false) => [
   [1.5, 6.8, `${date}. ${place}.`],
   [8, 9.4, `${ship}, sistemas en verde. Encendido en…`], [9.4, 10.2, '3'], [10.2, 11.1, '2'], [11.1, IGNITION, '1'],
   [IGNITION, 16.5, 'Despegue.'],
-  [25, 31, 'Convertí una pequeña nave en una industria espacial autónoma.'],
-  [40, 46.5, 'Primera misión: Marte.'],
+  [25, 31, story ? 'Sonda recuperada. La nave responde.' : 'Convertí una pequeña nave en una industria espacial autónoma.'],
+  [40, 46.5, story ? 'Volvemos a casa.' : 'Primera misión: Marte.'],
   [50, 55, 'Tomá el control.'],
 ];
 const SWEEP = [IGNITION + 8, DURATION + 6];
@@ -61,7 +61,7 @@ export function pose(t, up0, r0, moon, extra = () => 0, out = { rel: V(), quat: 
   // El casco sale de la plataforma nivelado
   out.body = look(flatten(out.quat, now.up), now.up).slerp(out.quat, smooth(IGNITION + 0.6, IGNITION + 6, t));
   out.power = t < IGNITION ? 0 : smooth(IGNITION, IGNITION + 1.2, t) * (1 - 0.45 * smooth(44, DURATION, t));
-  out.shake = smooth(IGNITION, IGNITION + 1, t) * (1 - 0.6 * smooth(20, 27, t)) * (1 - smooth(30, 38, t));
+  out.shake = smooth(IGNITION, IGNITION + 1, t) * (1 - 0.6 * smooth(20, 27, t)) * (1 - smooth(22, 28, t));
   // Tomas exteriores: la nave en la plataforma y, al final, el suelo que queda atrás
   if (t < INSIDE) {
     const a = 2.5 - t * 0.085, d = V(0, 0, 1).applyAxisAngle(V(0, 1, 0), a).applyQuaternion(look(flatten(out.quat, now.up), now.up));

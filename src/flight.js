@@ -33,12 +33,12 @@ export function turnTo(quat, to, dt, hull, v, gentle = 1) {
 /** Al final de cada paso: el que dejó de girar solo vuelve a arrancar de cero */
 export function rested(quat) { if (!quat.busy) quat.rate = 0; quat.busy = false; }
 
-/** Cuánto corre el reloj: 1 junto a un mundo, hasta drive.warp en espacio abierto */
-export const warpAt = (drive, clearance) => (drive.real ? clamp(1.6 * Math.sqrt(Math.max(clearance, 0)), 1, drive.warp) : 1);
+/** Cuánto se multiplica el motor (**): 1 junto a un mundo, hasta drive.warp en espacio abierto. far: viaje entre estrellas. El reloj no cambia */
+export const warpAt = (drive, clearance, far = false) => (drive.real ? clamp(1.6 * Math.sqrt(Math.max(clearance, 0)), 1, (far && drive.far) || drive.warp) : 1);
 /** La velocidad desde la que todavía se puede frenar en esa distancia, con un margen */
 export const brakeSpeed = (accel, distance) => 0.9 * Math.sqrt(2 * accel * Math.max(distance, 0));
 
-/** Velocidad segura (km/s) y aceleración (km/s por segundo de juego) según el espacio libre */
+/** Velocidad segura (km/s) y aceleración (km/s por segundo), antes de multiplicar según el espacio libre */
 export function envelope(drive, hull, clearance, warp, accel) {
   if (drive.real) return { cap: drive.cap, safe: Math.min(drive.cap, Math.max(0.012, brakeSpeed(accel || G0, clearance))), accel: accel * warp };
   const safe = Math.max(0.06, clearance * drive.gain) * hull.speed;

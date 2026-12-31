@@ -5,7 +5,7 @@ export const EARTH_KG = 5.972e24, GM_EARTH = 398600.44; // km³/s²
 
 /** Masa en Tierras y si es una estimación */
 export function massOf(b) {
-  if (b.kind === 'star') return { mass: (b.starIdx === 0 ? 1 : Math.max(0.08, (b.lum || 1) ** 0.27)) * 332946, est: b.starIdx !== 0 };
+  if (b.kind === 'star') return { mass: (b.suns ?? (b.starIdx === 0 ? 1 : Math.max(0.08, (b.lum || 1) ** 0.27))) * 332946, est: b.starIdx !== 0 };
   const m = MASS[b.id] ?? b.mass;
   if (m) return { mass: m, est: false };
   const r = b.radius / 6371;

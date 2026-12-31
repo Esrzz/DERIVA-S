@@ -11,6 +11,7 @@
   <canvas id="view"></canvas>
   <div id="labels"></div>
   <div id="cross" hidden></div>
+  <div id="look" hidden></div>
 
   <div id="loading">Cargando catálogos…</div>
 
@@ -52,7 +53,7 @@
 
   <header id="top">
     <div class="left">
-      <button id="menuBtn" title="Menú (Esc)">Menú</button>
+      <button id="menuBtn" title="Opciones (Esc)">Opciones</button>
       <button id="toShip" hidden></button>
       <button id="back" title="Volver a la vista anterior (Retroceso)" hidden></button>
     </div>
@@ -65,9 +66,12 @@
   <nav id="scales" hidden aria-label="Escalas"></nav>
   <aside id="info" hidden></aside>
   <div id="mission" hidden></div>
+  <div id="nova" hidden></div>
   <div id="guide" hidden></div>
   <div id="call" role="dialog" aria-label="Mensaje de una sonda" hidden></div>
   <div id="alert" role="alert" hidden></div>
+  <div id="rock" hidden><i></i></div>
+  <div id="tube" hidden></div>
   <section id="nav"></section>
   <div id="way" hidden><i></i><span></span></div>
   <div id="vital" hidden></div>
@@ -81,24 +85,30 @@
   <footer id="time">
     <div class="row"><span id="date"></span><span id="rate"></span></div>
     <div class="row">
-      <button id="pause" title="Pausar o reanudar ( P )"></button>
       <input id="speed" type="range" min="0" max="1000" step="1" aria-label="Velocidad de la simulación" />
       <button id="now" title="Volver a la fecha actual y a tiempo real">Hoy</button>
     </div>
   </footer>
 
   <div id="hint"></div>
-  <button id="setBtn" aria-label="Ajustes" aria-expanded="false">⚙</button>
   <section id="settings" hidden aria-label="Ajustes">
     <label>Calidad gráfica <select id="quality">
       <option value="auto">Automática</option><option value="baja">Baja</option><option value="media">Media</option><option value="alta">Alta</option>
     </select></label>
     <div id="perf"></div>
+    <label><input type="checkbox" id="full" /> Pantalla completa al empezar (F11 la abre o la cierra)</label>
     <label class="row">Sensibilidad del mouse <input type="range" id="mouse" min="0.3" max="2.5" step="0.1" /></label>
     <label><input type="checkbox" id="invert" /> Invertir eje vertical</label>
-    <label>Mirar sin girar la nave <select id="gaze">
-      <option value="2">Clic derecho apretado</option><option value="1">Botón del medio apretado</option><option value="-1">Solo con la tecla</option>
+    <label>Girar la nave con el mouse <select id="steer">
+      <option value="0">Clic izquierdo apretado</option><option value="2">Clic derecho apretado</option>
     </select></label>
+    <label>Monitor izquierdo de la cabina <select id="izq"></select></label>
+    <label>Monitor derecho de la cabina <select id="der"></select></label>
+    <label class="row">Volumen general <input type="range" id="general" min="0" max="1" step="0.05" /></label>
+    <label class="row">Volumen de efectos <input type="range" id="fx" min="0" max="1" step="0.05" /></label>
+    <label class="row">Volumen de música y radio <input type="range" id="music" min="0" max="1" step="0.05" /></label>
+    <div class="tubeRow"><label for="tubeLink">Lista de YouTube o YouTube Music</label><div><input id="tubeLink" type="text" inputmode="url" placeholder="Pegá el enlace de la lista" autocomplete="off" spellcheck="false" /><button id="tubeSet">Poner</button></div><small id="tubeNote" role="status">Tiene que ser pública o no listada. Se ve en un monitor de la cabina</small></div>
+    <label><input type="checkbox" id="facts" /> Nova cuenta datos curiosos de cada lugar</label>
     <button id="keysBtn">Cambiar controles…</button>
     <label><input type="checkbox" id="first" /> Pilotar en primera persona (<span data-k="KeyV">V</span>)</label>
     <label><input type="checkbox" data-show="orbits" /> Órbitas (<span data-k="KeyO">O</span>)</label>
@@ -109,6 +119,7 @@
   <button id="helpBtn" aria-label="Ayuda">?</button>
   <dialog id="help"></dialog>
   <dialog id="binds" aria-label="Controles"></dialog>
+  <dialog id="opts" aria-labelledby="oTitle"><h2 id="oTitle">Opciones</h2><div id="optSlot"></div><div class="mActs"><button id="oBack" class="on">Seguir jugando</button><button id="oHelp">Ayuda</button><button id="oMenu">Menú principal</button></div></dialog>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

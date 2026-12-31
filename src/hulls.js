@@ -1,7 +1,7 @@
 // Naves. Geometría en metros, a escala real; adelante es −Z.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Deck } from './deck.js';
+import { Deck, RISE, LEVEL, colOf, floorOf } from './deck.js';
 import { buildPilot } from './pilot.js';
 import { grime } from './grime.js';
 
@@ -96,15 +96,6 @@ export class Kit {
     return this.add(mat, g, A.addScaledVector(d, 0.5).toArray());
   }
   box(mat, w, h, l, x, y, z, rot) { return this.add(mat, new THREE.BoxGeometry(w, h, l), [x, y, z], rot); }
-  truss(mat, half, z0, z1, step, r) {
-    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) this.bar(mat, [x * half, y * half, z0], [x * half, y * half, z1], r);
-    for (let z = z0, k = 0; z < z1 - 0.01; z += step, k++) for (const [a, b] of [[[-1, -1], [1, -1]], [[1, -1], [1, 1]], [[1, 1], [-1, 1]], [[-1, 1], [-1, -1]]]) {
-      const [p, q] = k % 2 ? [a, b] : [b, a], e = Math.min(z + step, z1);
-      this.bar(mat, [p[0] * half, p[1] * half, z], [q[0] * half, q[1] * half, e], r * 0.6);
-      this.bar(mat, [a[0] * half, a[1] * half, e], [b[0] * half, b[1] * half, e], r * 0.7);
-    }
-    return this;
-  }
   /** Piel de revolución alrededor de Z con aristas vivas: perfil [[radio, z], …] de adelante hacia atrás */
   skin(mat, pts, x = 0, y = 0, seg = 40) {
     for (let i = 1; i < pts.length; i++) {
@@ -205,9 +196,11 @@ function loft(k, mat, rings, from) {
 }
 const HOOP = { cabina: 'accent', sala: 'metal', bodega: 'accent', motor: 'dark', tanque: 'gold', hangar: 'accent', soporte: 'oxy' };
 const DOCKED = (r) => r.type === 'bodega' || r.type === 'hangar';
+/** Sube piezas ya agregadas a la altura de su piso. Se usa: const up = lift([kits]); …agregar…; up(alto) */
+const lift = (kits) => { const was = kits.map((k) => Object.fromEntries(Object.entries(k.parts).map(([m, l]) => [m, l.length]))); return (h) => { if (h) kits.forEach((k, i) => { for (const m in k.parts) for (const g of k.parts[m].slice(was[i][m] || 0)) g.translate(0, h, 0); }); }; };
 /** Contexto de una sala: centro, vecinos y medidas de sus cuatro caras. L, R, F, B: true si la cara está libre */
 function frame(deck, r) {
-  const x = 5 * r.i, z = 5 * r.j, has = (a, b) => !!deck.room(r.i + a, r.j + b);
+  const x = 5 * colOf(r), z = 5 * r.j, has = (a, b) => !!deck.room(r.i + a, r.j + b);
   const f = { r, x, z, L: !has(-1, 0), R: !has(1, 0), F: !has(0, -1), B: !has(0, 1), deep: DOCKED(r) ? -0.42 : -0.72 };
   /** Contorno a cierta altura: e lo que se mete en cada cara libre, s en cada junta */
   f.at = (y, e, s = e * 0.3) => [y, x - WALL - (f.L ? OUT - e : IN - s), x + WALL + (f.R ? OUT - e : IN - s), z - 0.5 - (f.F ? OUT - e : IN - s), z + 4.5 + (f.B ? OUT - e : IN - s)];
@@ -381,48 +374,63 @@ function coolers(k, f) {
   }
 }
 
+/** Lo que agregan las mejoras y las etapas del motor estelar */
+function extras(k, P, deck, up, star) {
+  const E = P.motor.engines || [], K = P.motor, polar = (x, y, a, R, z) => [x + Math.cos(a) * R, y + Math.sin(a) * R, z];
+  if (up.tanque) for (const s of [-1, 1]) for (const z of [2.2, 3.1]) k.add('oxy', ball(0.36, 20, 14), [s * 2.72, 1.1, z]).ring('dark', 0.37, 0.035, z, s * 2.72, 1.1, 20, 5); // botellones a los lados de la cabina
+  for (const [x, y, z, r] of E) {
+    if (up.motor) for (const s of [-1, 1]) { const p = polar(x, y, s > 0 ? 0.6 : Math.PI - 0.6, r * 1.02, z - r * 1.9); K.add('gold', pill(r * 0.17, r * 0.7, 6, 14), p, [Math.PI / 2, 0, 0]).bar('metal', p, polar(x, y, s > 0 ? 0.6 : Math.PI - 0.6, r * 0.5, z - r * 1.6), 0.035, 6); } // depósitos del inyector
+    const R = r * 1.14, a = z - r * 0.5, b = z + r * 1.9, at = (t) => a + (b - a) * t;
+    if (star > 0) { for (const t of [0, 0.5, 1]) K.ring('metal', R, r * 0.045, at(t), x, y, sides(36), 6); for (let i = 0; i < 8; i++) { const q = (i + 0.5) * Math.PI / 4; K.bar('metal', polar(x, y, q, R, a), polar(x, y, q, R, b), r * 0.035, 6).bar('dark', polar(x, y, q, R * 0.72, a - r * 0.5), polar(x, y, q, R, a), r * 0.03, 5); if (i % 2) K.bar('metal', polar(x, y, q, R, a), polar(x, y, q + Math.PI / 4, R, at(0.5)), r * 0.02, 5).bar('metal', polar(x, y, q + Math.PI / 4, R, at(0.5)), polar(x, y, q, R, b), r * 0.02, 5); } }
+    if (star > 1) for (const t of [0.16, 0.39, 0.62, 0.85]) K.ring('gold', R * 0.96, r * 0.085, at(t), x, y, sides(36), 10).ring('hot', R * 0.96 - r * 0.085, r * 0.018, at(t), x, y, sides(36), 4);
+    if (star > 3) for (let i = 0; i < 3; i++) { const q = Math.PI / 2 + (i - 1) * 0.62, p = polar(x, y, q, R + r * 0.2, at(0.28)); K.add('metal', ball(r * 0.2, 18, 12), p).add('gold', tor(r * 0.21, r * 0.03, 6, 18), p, [0, 0, 0]).bar('dark', p, polar(x, y, q, R, at(0.5)), r * 0.03, 5); }
+  }
+  if (star > 2) { const top = deck.rooms.filter((q) => !deck.room(q.i + LEVEL, q.j) && q.j), r = top.find((q) => q.i === 0 && q.j === 1) || top[0] || deck.rooms[0], z = 5 * r.j + 2.1, up = lift([k]); for (const s of [-1, 1]) k.add('hull', pill(0.42, 1.7, 8, 18), [5 * colOf(r) + s * 0.55, TOP + 0.5, z], [Math.PI / 2, 0, 0]).box('lit', 0.3, 0.02, 0.7, 5 * colOf(r) + s * 0.55, TOP + 0.925, z - 0.4).box('dark', 0.9, 0.16, 0.16, 5 * colOf(r) + s * 0.55, TOP + 0.1, z - 0.7).box('dark', 0.9, 0.16, 0.16, 5 * colOf(r) + s * 0.55, TOP + 0.1, z + 0.7); up(RISE * floorOf(r)); }
+}
+
 /** Caños por el techo: corren por el borde de cada columna y cruzan de costado donde hay salas pegadas */
 function pipes(k, deck) {
   const bracket = (x, z) => k.box('dark', 0.5, 0.12, 0.12, x, TOP + 0.05, z), Y = TOP + 0.14;
   for (const r of deck.rooms) {
-    if (deck.room(r.i, r.j - 1)) continue; let j = r.j; while (deck.room(r.i, j + 1)) j++;
-    const a = 5 * r.j + (r.type === 'cabina' ? 2.6 : 0.2), b = 5 * j + 4, x = 5 * r.i - 1.86;
+    const up = lift([k]); if (deck.room(r.i, r.j - 1)) continue; let j = r.j; while (deck.room(r.i, j + 1)) j++;
+    const a = 5 * r.j + (r.type === 'cabina' ? 2.6 : 0.2), b = 5 * j + 4, x = 5 * colOf(r) - 1.86;
     k.bar('metal', [x - 0.09, Y, a], [x - 0.09, Y, b], 0.065, 8).bar(r.i ? 'accent' : 'oxy', [x + 0.09, Y, a], [x + 0.09, Y, b], 0.05, 8).box('dark', 0.44, 0.24, 0.3, x, TOP + 0.1, a).box('dark', 0.44, 0.24, 0.3, x, TOP + 0.1, b);
-    for (let z = a + 1.6; z < b - 0.6; z += 2.4) bracket(x, z);
+    for (let z = a + 1.6; z < b - 0.6; z += 2.4) bracket(x, z); up(RISE * floorOf(r));
   }
-  for (const r of deck.rooms) if (deck.room(r.i + 1, r.j)) { const x = 5 * r.i + 1.95, z = 5 * r.j + 0.02; k.bar('metal', [x, Y, z], [x + 1.2, Y, z], 0.06, 8).box('dark', 0.24, 0.26, 0.24, x, TOP + 0.1, z); }
+  for (const r of deck.rooms) if (deck.room(r.i + 1, r.j)) { const up = lift([k]), x = 5 * colOf(r) + 1.95, z = 5 * r.j + 0.02; k.bar('metal', [x, Y, z], [x + 1.2, Y, z], 0.06, 8).box('dark', 0.24, 0.26, 0.24, x, TOP + 0.1, z); up(RISE * floorOf(r)); }
 }
 
 /** Patas: dos por fila elegida, en los bordes de la nave. [{x, z, s, out}]; s = 0: pata recta bajo la panza */
 function stance(deck) {
-  const rows = new Map(); for (const r of deck.rooms) rows.set(r.j, [...(rows.get(r.j) || []), r.i]);
-  const last = Math.max(...rows.keys()), gaps = Math.max(1, Math.round(last / 3)), out = [], plume = (i, j) => deck.rooms.some((r) => r.type === 'motor' && r.i === i && r.j < j);
-  for (const j of new Set(Array.from({ length: gaps + 1 }, (_, n) => Math.round(last * n / gaps)))) {
-    const is = rows.get(j), a = Math.min(...is), b = Math.max(...is), z = 5 * j + (j === 0 ? 0.6 : j === last ? 2.6 : 2);
-    out.push({ x: 5 * a - 2.3, z, s: -1, out: plume(a - 1, j) ? 0.35 : 1.25 }, { x: 5 * b + 2.3, z, s: 1, out: plume(b + 1, j) ? 0.35 : 1.25 });
+  const all = deck.rooms.filter((r) => floorOf(r) <= 0), rows = new Map(), C = colOf, Y = (r) => RISE * floorOf(r); for (const r of all) rows.set(r.j, [...(rows.get(r.j) || []), r]);
+  const last = Math.max(...rows.keys()), gaps = Math.max(1, Math.round(last / 3)), out = [], plume = (i, j, k) => all.some((r) => r.type === 'motor' && C(r) === i && r.j < j && floorOf(r) <= k);
+  const edge = (l, s) => l.reduce((a, r) => (s * C(r) > s * C(a) || (C(r) === C(a) && r.i < a.i) ? r : a)); // de las salas más salidas, la de más abajo
+  for (const n of new Set(Array.from({ length: gaps + 1 }, (_, q) => Math.round(last * q / gaps)))) {
+    const j = [...rows.keys()].reduce((a, q) => (Math.abs(q - n) < Math.abs(a - n) ? q : a)), l = rows.get(j), z = 5 * j + (j === 0 ? 0.6 : j === last ? 2.6 : 2);
+    for (const s of [-1, 1]) { const r = edge(l, s); out.push({ x: 5 * C(r) + s * 2.3, y: Y(r), z, s, out: plume(C(r) + s, j, floorOf(r)) ? 0.35 : 1.25 }); }
   }
   for (let n = 0; n < 10; n++) { // alas que quedaron en el aire: otra pata en la sala más lejana
-    const far = (r) => Math.min(...out.map((q) => Math.hypot(q.x - 5 * r.i, q.z - 5 * r.j - 2))), able = deck.rooms.filter((r) => r.type !== 'cabina' && !DOCKED(r)); if (!able.length) break;
+    const far = (r) => Math.min(...out.map((q) => Math.hypot(q.x - 5 * C(r), q.z - 5 * r.j - 2))), able = all.filter((r) => r.type !== 'cabina' && !DOCKED(r) && !deck.room(r.i - LEVEL, r.j)); if (!able.length) break;
     const r = able.reduce((p, q) => (far(q) > far(p) + 0.01 ? q : p)); if (far(r) < 11) break;
-    const s = [-1, 1].find((d) => !deck.rooms.some((q) => q.j === r.j && (q.i - r.i) * d > 0)) || 0; out.push({ x: 5 * r.i + s * 2.3, z: 5 * r.j + 2, s, out: s && !plume(r.i + s, r.j) ? 1.25 : 0.35 * Math.abs(s) });
+    const s = [-1, 1].find((d) => !all.some((q) => q.j === r.j && (C(q) - C(r)) * d > 0)) || 0; out.push({ x: 5 * C(r) + s * 2.3, y: Y(r), z: 5 * r.j + 2, s, out: s && !plume(C(r) + s, r.j, floorOf(r)) ? 1.25 : 0.35 * Math.abs(s) });
   }
   return out;
 }
 const GROUND = 4.9, FOOT = 1.3 - GROUND, HINGE = -0.35; // origen al suelo; suelo y bisagra en alturas de cubierta
-function gearKit(legs) {
+function gearKit(legs, floor) {
   const k = new Kit(), r = 0.13, pad = 0.55;
-  for (const { x, z, s, out } of legs) {
-    const top = [x, s ? HINGE : -0.6, z], X = x + s * out, foot = [X, FOOT + 0.12, z], mid = [x + s * out * 0.55, -1.95, z];
+  for (const { x, y, z, s, out } of legs) {
+    const top = [x, s ? y + HINGE : y - 0.6, z], X = x + s * out, foot = [X, floor + 0.12, z], mid = [x + s * out * 0.55, (y + HINGE + floor) / 2, z];
     k.bar('metal', top, mid, r * 1.4, 14).bar('hull', mid, foot, r * 0.95, 14).add('dark', ball(r * 1.75, 14, 10), mid).add('accent', cyl(r * 1.5, r * 1.5, 0.14, 14), [mid[0], mid[1] - 0.02, z]);
-    for (const v of [-1, 1]) k.bar('metal', [s ? x - s * 0.15 : x, -0.5, z + v * 1.35], mid, r * 0.55, 8);
-    k.add('dark', cyl(pad * 0.7, pad, 0.2, 20), [X, FOOT + 0.1, z]).add('metal', cyl(r * 1.5, r * 2.2, 0.2, 12), [X, FOOT + 0.26, z]);
+    for (const v of [-1, 1]) k.bar('metal', [s ? x - s * 0.15 : x, y - 0.5, z + v * 1.35], mid, r * 0.55, 8);
+    k.add('dark', cyl(pad * 0.7, pad, 0.2, 20), [X, floor + 0.1, z]).add('metal', cyl(r * 1.5, r * 2.2, 0.2, 12), [X, floor + 0.26, z]);
   }
   return k;
 }
 /** Soporte de una sonda: columna corta y dos quijadas que la toman desde arriba. d: punto de acople */
 function clamp(k, [x, y, z]) {
-  k.box('dark', 1.5, 0.12, 1.5, x, -0.46, z).add('metal', cyl(0.34, 0.42, 0.22, 18), [x, y + 0.1, z]).add('accent', tor(0.36, 0.05, 6, 22), [x, y, z], [Math.PI / 2, 0, 0]);
-  for (const s of [-1, 1]) k.box('accent', 0.14, 0.4, 0.34, x + s * 0.62, y - 0.02, z, [0, 0, s * 0.35]).box('dark', 0.24, 0.1, 0.36, x + s * 0.5, y - 0.2, z).box('lit', 0.1, 0.05, 0.1, x + s * 0.62, -0.53, z + 0.6);
+  k.box('dark', 1.5, 0.12, 1.5, x, y + 0.29, z).add('metal', cyl(0.34, 0.42, 0.22, 18), [x, y + 0.1, z]).add('accent', tor(0.36, 0.05, 6, 22), [x, y, z], [Math.PI / 2, 0, 0]);
+  for (const s of [-1, 1]) k.box('accent', 0.14, 0.4, 0.34, x + s * 0.62, y - 0.02, z, [0, 0, s * 0.35]).box('dark', 0.24, 0.1, 0.36, x + s * 0.5, y - 0.2, z).box('lit', 0.1, 0.05, 0.1, x + s * 0.62, y + 0.22, z + 0.6);
 }
 
 const PALE = new THREE.Color(0xc9ccd1), COLD = new THREE.Color(0xb9bcc2), HOT = new THREE.Color(0x4a2f2a);
@@ -439,10 +447,10 @@ function seat() {
  * Nave armada a partir de su plano: cada sala de `deck` es un módulo. Devuelve un grupo (en metros) con update(potencia, tiempo, patas), heat (0 a 1: temperatura de los radiadores de sala; sin definir, sale de la potencia),
  * las piezas desmontables (parts, anchors, setPart, highlight), docks (acoples de sondas), engines y dispose()
  */
-export function buildHull(id, deck = new Deck(id)) {
+export function buildHull(id, deck = new Deck(id), { up = {}, star = 0 } = {}) {
   const std = (p) => new THREE.MeshStandardMaterial(p), panel = 0.8, soot = { value: new THREE.Vector2(1e6, 1) }, skin = (p, size = panel) => plated(p, size, soot);
   const mats = {
-    hull: skin({ color: 0xd9d7d0, roughness: 0.55, metalness: 0.15 }), accent: skin({ color: 0xe0801f, roughness: 0.55, metalness: 0.1 }, panel),
+    hull: skin({ color: up.casco ? 0x8f979f : 0xd9d7d0, roughness: up.casco ? 0.7 : 0.55, metalness: 0.15 }), accent: skin({ color: 0xe0801f, roughness: 0.55, metalness: 0.1 }, panel),
     gold: skin({ color: 0xb98a3a, roughness: 0.35, metalness: 0.35 }, panel * 0.6), dark: skin({ color: 0x2a2c31, roughness: 0.7, metalness: 0.2 }, 0),
     keel: skin({ color: 0x5a5e67, roughness: 0.65, metalness: 0.1, emissive: 0x14161b }, panel), metal: skin({ color: 0x8b8f96, roughness: 0.42, metalness: 0.45 }, 0), nozzle: skin({ color: 0x4a4644, roughness: 0.4, metalness: 0.5 }, 0),
     glass: std({ color: 0x9fc4d8, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }), oxy: skin({ color: 0x8fb9cf, roughness: 0.4, metalness: 0.15 }, panel),
@@ -454,24 +462,25 @@ export function buildHull(id, deck = new Deck(id)) {
   const kit = new Kit(), P = Object.fromEntries(PARTS.map((n) => [n, new Kit()])), [cx, cz] = deck.center, seen = {}, clamps = [], A = P.anchors = {}; P.motor.engines = [];
   const model = ([x, y, z]) => new THREE.Vector3(x - cx, y - 1.3, z - cz), frames = new Map(deck.rooms.map((r) => [r, frame(deck, r)]));
   for (const [r, f] of frames) {
-    f.back = frames.get(deck.room(r.i, r.j + 1)); f.right = frames.get(deck.room(r.i + 1, r.j)); const n = seen[r.type] || 0; seen[r.type] = n + 1;
+    f.back = frames.get(deck.room(r.i, r.j + 1)); f.right = frames.get(deck.room(r.i + 1, r.j)); const n = seen[r.type] || 0; seen[r.type] = n + 1; const k = floorOf(r), h = RISE * k, up = lift([kit, ...Object.values(P).filter((p) => p instanceof Kit)]), eng = P.motor.engines.length, was = { ...A };
     if (r.type !== 'cabina') { shell(kit, f); walls(kit, f); } BUILD[r.type](kit, P, f, n, deck); coolers(kit, f);
-    if (r.type === 'hangar' || (r.type === 'bodega' && !n)) {
-      for (const s of [-1, 1]) clamps.push([f.x + s * 1.27, -0.75, f.z + 2 + s * 1.25]);
+    if (r.type === 'hangar' || r === deck.dock) {
+      for (const s of [-1, 1]) clamps.push([f.x + s * 1.27, h - 0.75, f.z + 2 + s * 1.25]);
       if (r.type === 'hangar') { for (const s of [-1, 1]) kit.box('accent', 0.14, 0.05, 4, f.x + s * 2.0, f.deep - 0.02, f.z + 2).box('accent', 3.9, 0.05, 0.14, f.x, f.deep - 0.02, f.z + 2 + s * 1.95); kit.box('metal', 0.06, 0.05, 3.8, f.x, f.deep - 0.02, f.z + 2); }
     }
+    up(h); if (h) { for (const e of P.motor.engines.slice(eng)) e[1] += h; for (const a in A) if (A[a] !== was[a] && A[a]) A[a] = [A[a][0], A[a][1] + h, A[a][2]]; }
   }
-  clamps.forEach((d) => clamp(kit, d)); pipes(kit, deck); A.tanque = A.tank || A.tank2;
+  extras(kit, P, deck, up, star); clamps.forEach((d) => clamp(kit, d)); pipes(kit, deck); A.tanque = A.tank || A.tank2;
   // Luces de posición en los costados más salidos, y destellos arriba y abajo
-  const by = (d) => deck.rooms.reduce((a, r) => (d * r.i > d * a.i || (r.i === a.i && r.j > a.j) ? r : a)), end = deck.rooms.reduce((a, r) => (r.j > a.j ? r : a)), [l, r] = [by(-1), by(1)];
-  const lamps = [[5 * l.i - 2.68, 2.5, 5 * l.j + 3.7, 0xff3020], [5 * r.i + 2.68, 2.5, 5 * r.j + 3.7, 0x30ff60], [1.62, TOP + 1.72, 1.75, 0xffffff], [5 * end.i, -0.85, 5 * end.j + 0.6, 0xffffff]];
+  const by = (d) => deck.rooms.reduce((a, r) => (d * colOf(r) > d * colOf(a) || (colOf(r) === colOf(a) && r.j > a.j) ? r : a)), end = deck.rooms.reduce((a, r) => (r.j > a.j ? r : a)), [l, r] = [by(-1), by(1)];
+  const lamps = [[5 * colOf(l) - 2.68, 2.5 + RISE * floorOf(l), 5 * l.j + 3.7, 0xff3020], [5 * colOf(r) + 2.68, 2.5 + RISE * floorOf(r), 5 * r.j + 3.7, 0x30ff60], [1.62, TOP + 1.72, 1.75, 0xffffff], [5 * colOf(end), RISE * floorOf(end) - 0.85, 5 * end.j + 0.6, 0xffffff]];
 
   const group = new THREE.Group(), parts = {}, shift = (g) => { for (const o of g.children) o.geometry.translate(-cx, -1.3, -cz); return g; };
   group.add(...shift(kit.build(mats)).children); for (const n of PARTS) { parts[n] = shift(P[n].build(mats)); parts[n].name = n; group.add(parts[n]); }
   const pilot = seat(); pilot.position.copy(model([0, 1.25, 1.4])); parts.cabina.add(pilot);
   const box = new THREE.Box3(); for (const o of [...group.children, ...PARTS.flatMap((n) => parts[n].children)]) if (o.isMesh) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox); }
   // Tren: plegado, cada pata se junta contra su bisagra (deformación por vértice, así sigue siendo una malla por material)
-  const legs = stance(deck), gear = shift(gearKit(legs).build(mats)), pins = legs.map((q) => model([q.x, HINGE, q.z])); group.add(gear);
+  const sunk = -RISE * Math.min(0, ...deck.rooms.map(floorOf)), legs = stance(deck), gear = shift(gearKit(legs, FOOT - sunk).build(mats)), pins = legs.map((q) => model([q.x, q.y + HINGE, q.z])); group.add(gear);
   for (const o of gear.children) {
     const p = o.geometry.attributes.position, m = new Float32Array(p.array.length);
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); let q = pins[0], d = Infinity; for (const c of pins) { const e = (c.x - x) ** 2 + (c.z - z) ** 2; if (e < d) { d = e; q = c; } } m[i * 3] = (q.x - x) * 0.85; m[i * 3 + 1] = (q.y - p.getY(i)) * 0.94; }
@@ -496,7 +505,7 @@ export function buildHull(id, deck = new Deck(id)) {
     if (!lens.has(m)) { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.emissive.set(0xffb454); c.emissiveIntensity = 0.24; c.color.lerp(c.emissive, 0.5); lens.set(m, c); }
     return lens.get(m);
   };
-  group.spec = { ...(HULLS.find((h) => h.id === id) || HULLS[0]), length: box.max.z - box.min.z, width: box.max.x - box.min.x, ground: GROUND };
+  group.spec = { ...(HULLS.find((h) => h.id === id) || HULLS[0]), length: box.max.z - box.min.z, width: box.max.x - box.min.x, ground: GROUND + sunk };
   group.parts = parts; group.docks = clamps.map(model); group.engines = engines; group.deck = deck;
   group.anchors = Object.fromEntries(PARTS.map((n) => [n, model(A[n] || [0, TOP, 2])]));
   group.setPart = (n, on) => { if (parts[n]) parts[n].visible = !!on; };

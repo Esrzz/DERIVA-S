@@ -4,9 +4,9 @@ import { prefs, savePrefs } from './prefs.js';
 /** [tecla original, qué hace] por grupo */
 export const ACTIONS = [
   ['Volar y caminar', [['KeyW', 'Acelerar · caminar adelante'], ['KeyS', 'Frenar · caminar atrás'], ['KeyA', 'Ir a la izquierda'], ['KeyD', 'Ir a la derecha'], ['Space', 'Subir'], ['KeyC', 'Bajar'], ['KeyQ', 'Rolar a la izquierda'], ['KeyE', 'Rolar a la derecha'], ['ShiftLeft', 'Doble aceleración · correr']]],
-  ['Nave', [['KeyG', 'Piloto automático'], ['KeyR', 'Apuntar al destino · girar la pieza'], ['KeyX', 'Aterrizar o despegar'], ['KeyV', 'Primera o tercera persona'], ['KeyH', 'Asistencia'], ['KeyT', 'Marcar lo que está en la mira'], ['Tab', 'Siguiente destino'], ['KeyZ', 'Mirar alrededor sin girar la nave']]],
+  ['Nave', [['KeyG', 'Piloto automático'], ['KeyR', 'Apuntar al destino · girar la pieza'], ['KeyX', 'Aterrizar o despegar'], ['KeyV', 'Primera o tercera persona'], ['KeyH', 'Asistencia'], ['KeyT', 'Marcar lo que está en la mira'], ['Tab', 'Siguiente destino'], ['KeyZ', 'Volver a mirar al frente'], ['KeyK', 'Prender o apagar la radio'], ['KeyU', 'Otra emisora']]],
   ['Astronauta', [['KeyF', 'Usar · levantarse del asiento'], ['KeyB', 'Construir']]],
-  ['Pantallas', [['KeyM', 'Computadora'], ['F2', 'Mapa'], ['KeyI', 'Ficha completa'], ['KeyP', 'Pausa'], ['KeyO', 'Órbitas'], ['KeyL', 'Nombres'], ['KeyN', 'Nebulosas'], ['KeyJ', 'Asteroides y cometas']]],
+  ['Pantallas', [['KeyM', 'Computadora'], ['F2', 'Mapa'], ['KeyI', 'Ficha completa'], ['KeyO', 'Órbitas'], ['KeyL', 'Nombres'], ['KeyN', 'Nebulosas'], ['KeyJ', 'Asteroides y cometas']]],
 ];
 const ALL = ACTIONS.flatMap(([, l]) => l.map(([c]) => c)), FIXED = new Set(['Escape', 'Enter', 'Backspace', 'Slash', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 prefs.keys ||= {}; for (const c in prefs.keys) if (/^(Control|Alt|Meta)/.test(prefs.keys[c])) delete prefs.keys[c];
@@ -17,7 +17,7 @@ let back = null;
 /** Tecla apretada → tecla original de la acción que tiene asignada ('' si quedó libre) */
 export function translate(code) {
   if (code === 'ShiftRight' && keyOf('ShiftLeft') === 'ShiftLeft') return 'ShiftLeft';
-  back ||= new Map(ALL.map((c) => [keyOf(c), c])); return back.get(code) ?? (ALL.includes(code) ? '' : code);
+  back ||= new Map([...ALL].sort((a, b) => !!prefs.keys[a] - !!prefs.keys[b]).map((c) => [keyOf(c), c])); return back.get(code) ?? (ALL.includes(code) ? '' : code);
 }
 /** Asigna una tecla. Si ya la usaba otra acción, se intercambian. Devuelve el aviso */
 export function bind(action, code) {

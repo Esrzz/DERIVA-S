@@ -4,8 +4,11 @@ import * as THREE from 'three';
 import { Orbit } from './orbits.js';
 import { UPos, AU } from './upos.js';
 import { influenceOf } from './gravity.js';
-import { rng, clamp, starPhysics, tempColor, raDecToWorld } from './util.js';
-import { SPHERE_HI, SPHERE_LO, planetMaterial, atmosphereMaterial, starMaterial, makeGlow, makeRing } from './bodies.js';
+import { rng, clamp, tempColor, raDecToWorld } from './util.js';
+import { SPHERE_HI, SPHERE_LO, planetMaterial, atmosphereMaterial, starMaterial, makeGlow, makeRing, makeBeams } from './bodies.js';
+
+import { Hole, makeDisc } from './holeView.js';
+import { physicsOf, inventPair, skyOrbit, axisOf, NEUTRON } from './companions.js';
 
 const RAD = Math.PI / 180, R_EARTH = 6371;
 
@@ -109,7 +112,7 @@ export class Body {
     }
   }
   /** Radio de la zona donde la nave acompaña al cuerpo */
-  get influence() { return this.kind === 'star' ? Infinity : (this.zone ??= influenceOf(this)); }
+  get influence() { return this.kind === 'star' && !this.parent ? Infinity : (this.zone ??= influenceOf(this)); }
 
   updatePosition(jd, origin) {
     if (this.orbit) {
@@ -122,6 +125,7 @@ export class Body {
     this.upos.copy(origin).addVec(this.rel);
   }
   updateSpin(jd) {
+    this.now = jd;
     if (this.spin) {
       const w = ((this.spin[2] + this.spin[3] * (jd - 2451545)) % 360) * RAD;
       _x.copy(this.node).multiplyScalar(Math.cos(w)).addScaledVector(this.cross, Math.sin(w));
@@ -144,9 +148,21 @@ export class Body {
 
   build(group, starColor) {
     if (this.kind === 'star') {
-      this.mesh = new THREE.Mesh(SPHERE_LO, starMaterial(this.color));
-      this.glow = makeGlow(this.color); this.glow.renderOrder = 4; // también se ve a través del cielo
+      this.mesh = new THREE.Mesh(SPHERE_LO, starMaterial(this.color, {
+        cool: this.temp < 2400 && this.radius < 2e5 ? clamp((this.temp - 100) / 1300, 0.15, 1) : 0, seed: [...String(this.id)].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 997, 7) / 7,
+        spots: clamp((8500 - this.temp) / 3500, 0, 1) * (this.temp < 4000 && this.radius < 7e5 ? 1 : 0.6), grain: clamp(26 - 9 * Math.log10(Math.max(1, this.radius / 6e6)), 5, 26), // las azules no tienen manchas; las gigantes, burbujas enormes
+      }));
+      this.glow = makeGlow(this.temp < 4300 && this.kind === 'star' ? this.color.map((c) => c ** 2.2) : this.color); this.glow.renderOrder = 4; // también se ve a través del cielo
       group.add(this.glow);
+      const c = this.compact, axis = this.pair && (this.orbit || this.other?.orbit)?.normal, n = (this.axis = axis ? new THREE.Vector3(axis.x, axis.y, axis.z) : new THREE.Vector3(0.3, 0.9, 0.3).normalize());
+      if (c?.spin || c?.jets) { this.beams = makeBeams(); group.add(this.beams); }
+      if (c?.hole) { this.hole = new Hole(this.radius, n, c.disk); group.add(this.hole.mesh); const a = this.near ? this.other.orbit.a : 0; if (c.disk && a) this.disc = makeDisc('#ff9a55', a * 0.03, a * 0.24); }
+      else if (c?.disk) this.disc = makeDisc('#a9c8ff', this.other.orbit.a * 0.004, this.other.orbit.a * 0.28);
+      else if (this.parent && this.pair.disc) this.disc = makeDisc(this.pair.disc, this.radius * 1.5, Math.min(this.orbit.a * 0.25, 2e7));
+      else if (this.note?.disc) this.disc = makeDisc(this.note.disc[2], this.note.disc[0] * AU, this.note.disc[1] * AU);
+      else if (/^[OB][^ ]*e/.test(this.spect || '')) this.disc = makeDisc('#ff7f6a', this.radius * 1.25, this.radius * 5); // estrella Be: el anillo de gas que suelta por girar tan rápido
+      if (this.disc) { this.disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n); group.add(this.disc); }
+      if (/^W[NCO\d]|LBV/.test(this.spect || '')) { this.wind = makeGlow(/LBV/.test(this.spect) ? [1, 0.55, 0.35] : /^WC/.test(this.spect) ? [1, 0.75, 0.5] : [0.55, 0.65, 1]); this.wind.renderOrder = 3; group.add(this.wind); }
     } else {
       this.mesh = new THREE.Mesh(SPHERE_LO, planetMaterial(this.look, this.ring));
       this.mesh.material.uniforms.uSunColor.value.setRGB(...starColor.map((c) => 0.45 + 0.55 * c));
@@ -162,7 +178,9 @@ export class Body {
     group.add(this.mesh);
   }
   dispose() {
-    for (const m of [this.mesh, this.glow, this.atmo, this.ringMesh]) m?.material.dispose();
+    for (const m of [this.mesh, this.glow, this.atmo, this.ringMesh, this.beams, this.disc, this.wind]) m?.material.dispose();
+    this.hole?.dispose(); this.disc?.geometry.dispose(); this.hole = this.disc = this.wind = null;
+    this.beams?.geometry.dispose(); this.beams = null;
     this.ringMesh?.geometry.dispose();
     this.geo?.a.dispose(); this.geo?.b.dispose(); // la imagen se vuelve a subir sola si el mundo reaparece
     this.mesh = this.glow = this.atmo = this.ringMesh = null;
@@ -174,7 +192,7 @@ export class Body {
     this.dist = this.view.length();
     this.px = this.dist > this.radius ? Math.asin(this.radius / this.dist) / pixAngle : 1e5; // radio en píxeles
     const outer = this.ring ? this.ring.outer : 1;
-    this.mesh.visible = this.px * outer > 0.6;
+    this.mesh.visible = this.px * outer > 0.6 && !this.hole;
     this.mesh.position.copy(this.view);
     this.mesh.quaternion.copy(this.quat);
     const R = this.radius + (this.look?.clouds?.alt || 0); // con nubes, la esfera es el techo de nubes
@@ -186,17 +204,28 @@ export class Body {
     if (this.kind === 'star') {
       const u = this.mesh.material.uniforms;
       u.uCamL.value.copy(camL);
-      u.uTime.value = time;
-      const size = Math.max(this.px * 5, clamp(150 - 14 * Math.log2(1 + this.dist / this.radius / 215), 0, 150) * Math.sqrt(clamp(this.radius / 695700, 0.15, 4)));
+      u.uTime.value = time; if (this.flat) this.mesh.scale.y *= this.flat; const beat = this.note?.pulse; if (beat) this.mesh.scale.multiplyScalar(this.swell = 1 + beat[1] * Math.sin(this.now * 2 * Math.PI / beat[0]));
+      if (this.disc) { this.disc.position.copy(this.view); this.disc.material.uniforms.uTime.value = time; this.disc.visible = this.disc.size / this.dist / pixAngle > 1.5; }
+      if (this.wind) { this.wind.position.copy(this.view); this.wind.quaternion.copy(camera.quaternion); this.wind.scale.setScalar(this.radius * 16); this.wind.material.uniforms.uDisk.value = 0.06; this.wind.material.uniforms.uK.value = 0.55; this.wind.visible = this.dist < this.radius * 4000; }
+      if (this.hole) {
+        this.hole.update(this.view, this.dist, camera, pixAngle, time); if (this.beams) { this.beams.visible = true; this.beams.position.copy(this.view); this.beams.scale.setScalar(this.radius * 9000 * this.compact.jets); this.beams.quaternion.setFromUnitVectors(_y.set(0, 1, 0), this.axis); }
+        const K = 90 * this.compact.disk * clamp(1 - Math.log2(1 + this.dist / (this.radius > 1e5 ? 1e11 : 3e7)) / 9, 0, 1) * clamp((40 - this.hole.px) / 30, 0, 1); this.glow.visible = K > 4; this.glow.position.copy(this.view); this.glow.quaternion.copy(camera.quaternion); this.glow.scale.setScalar(K * pixAngle * this.dist); this.glow.material.uniforms.uDisk.value = 0.02; return;
+      }
+      const dim = this.mesh.material.uniforms.uCool.value ? 0.45 : 1, G = this.compact ? 12000 : this.radius, size = dim * Math.max(this.px * 5, clamp(150 - 14 * Math.log2(1 + this.dist / G / 215), 0, 150) * Math.sqrt(clamp(G / 695700, 0.15, 4)));
+      if (this.beams) { // gira más lento que el real, que no se podría ver
+        this.beams.visible = this.dist < 4e8; this.beams.position.copy(this.view); this.beams.scale.setScalar(2.5e6);
+        this.beams.quaternion.setFromAxisAngle(_v.set(0.25, 0.94, 0.22).normalize(), time * Math.PI * 2 * Math.min(1 / this.compact.spin, 0.22)).multiply(_tip);
+      }
       this.glow.visible = size > 4 && this.dist > this.radius * 1.02;
       this.glow.position.copy(this.view);
       this.glow.quaternion.copy(camera.quaternion);
       this.glow.scale.setScalar(size * pixAngle * this.dist);
-      this.glow.material.uniforms.uDisk.value = clamp(this.px / size, 0, 0.9);
-      this.glow.material.uniforms.uK.value = clamp(size / 60, 0.2, 1);
+      this.glow.material.uniforms.uDisk.value = clamp(this.px / size * (this.flat || 1) * (this.swell || 1), 0, 0.9);
+      let burst = 0; if (this.note?.flare || this.pair?.kind === 'llama') { const T = time / 23 + this.radius % 7, n = Math.floor(T), q = (T - n) * 23 - (Math.sin(n * 91.7) * 0.5 + 0.5) * 12; burst = q > 0 ? Math.min(1, q / 0.8) * Math.exp(-q / 3) : 0; this.glow.scale.multiplyScalar(1 + burst * 0.9); this.glow.material.uniforms.uDisk.value /= 1 + burst * 0.9; }
+      this.glow.material.uniforms.uK.value = clamp(size / 60, 0.2, 1) * dim;
       return;
     }
-    const sunL = _x.copy(this.rel).negate().normalize().applyQuaternion(inv);
+    const sunL = _x.copy(this.system.star.rel).sub(this.rel).normalize().applyQuaternion(inv);
     for (const m of [this.mesh, this.atmo, this.ringMesh]) if (m) {
       m.material.uniforms.uSunL.value.copy(sunL);
       m.material.uniforms.uCamL.value.copy(camL);
@@ -210,6 +239,8 @@ export class Body {
   }
 }
 
+const _tip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.75);
+
 // Pasos angulares exponenciales: ~200 km junto al cuerpo, ~5° en el lado opuesto
 const ORBIT_STEPS = Array.from({ length: 801 }, (_, i) => {
   const s = i / 400 - 1;
@@ -219,27 +250,42 @@ const ORBIT_STEPS = Array.from({ length: 801 }, (_, i) => {
 export class System {
   constructor(cat, idx) {
     this.idx = idx;
-    const phys = starPhysics(cat.mag[idx], cat.temp[idx]);
+    const phys = physicsOf(cat, idx), dead = cat.compact?.get(idx), note = cat.notes?.get(idx), known = cat.pairs?.get(idx);
     const exo = cat.exo[idx];
     this.real = idx === 0 || !!exo;
-    this.color = tempColor(cat.temp[idx]);
+    this.color = tempColor(cat.notes?.get(idx)?.t || cat.temp[idx]);
     this.absmag = cat.mag[idx];
     this.origin = UPos.fromLy(cat.pos[idx * 3], cat.pos[idx * 3 + 1], cat.pos[idx * 3 + 2]);
     const star = this.star = new Body({
       id: `star${idx}`, kind: 'star', name: idx === 0 ? 'Sol' : cat.names[idx], starIdx: idx, color: this.color,
       radius: idx === 0 ? 695700 : exo?.rad ? exo.rad * 695700 : phys.radius, spin: idx === 0 ? SPIN.sun : null, day: 25,
-      lum: idx === 0 ? 1 : phys.lum, temp: exo?.teff || cat.temp[idx], spect: cat.spect[idx],
+      lum: idx === 0 ? 1 : phys.lum, temp: note?.t || exo?.teff || cat.temp[idx], note, flat: note?.flat, spect: cat.spect[idx], compact: dead, suns: dead?.mass ?? note?.m ?? known?.m1,
     });
     this.bodies = [star];
-    if (idx === 0) this.buildSolar(cat); else this.buildExo(cat, exo, phys.lum, exo?.mass || phys.lum ** 0.27 || 1);
-    this.planets = this.bodies.filter((b) => b !== star && b.parent === star);
+    if (idx === 0) this.buildSolar(cat); else if (!dead || exo) this.buildExo(cat, exo, phys.lum, exo?.mass || phys.lum ** 0.27 || 1);
+    if (idx && !exo) this.bodies = this.bodies.filter((b) => b === star || b.orbit.a * (1 - b.orbit.e) > star.radius * 1.6); // ninguno adentro de la estrella
+    this.pairUp(cat, exo, known);
+    this.planets = this.bodies.filter((b) => b.kind !== 'star' && b.parent === star);
     const major = this.planets.filter((b) => idx !== 0 || b.radius > 2000);
-    this.range = Math.max(star.radius * 20, ...major.map((b) => b.orbit.a * (1 + b.orbit.e))); // hasta el último planeta
+    this.range = Math.max(dead ? Math.max(6e6, star.radius * 30) : star.radius * 20, (this.star2?.orbit.a || 0) * 1.3, ...major.map((b) => b.orbit.a * (1 + b.orbit.e))); // hasta el último planeta
     for (const p of this.planets) {
       p.moons = this.bodies.filter((b) => b.parent === p);
       p.reach = Math.max(p.radius * 7, ...p.moons.map((m) => m.orbit.a));
     }
-    this.extent = Math.max(star.radius * 50, ...this.planets.map((b) => b.orbit.a));
+    this.extent = Math.max(dead ? 6e6 : star.radius * 50, (this.star2?.orbit.a || 0) * 1.3, ...this.planets.map((b) => b.orbit.a));
+  }
+
+  /** Suma la estrella compañera, si la tiene. Las medidas son reales donde se conocen */
+  pairUp(cat, exo, known) {
+    if (this.idx === 0 || !cat.pairs || (exo && !known)) return;
+    const star = this.star, first = this.bodies[1], last = this.bodies.at(-1), p = known || (cat.compact.has(this.idx) || cat.notes.has(this.idx) ? null : inventPair(this.idx, { spect: cat.spect[this.idx], temp: star.temp, radius: star.radius, lum: star.lum, inner: first ? first.orbit.a / AU : 1, outer: last?.orbit ? last.orbit.a / AU : 1 })); if (!p) return;
+    const a = p.a ?? axisOf(p.P, p.m1 + p.m2), orbit = skyOrbit({ ...p, a }, new THREE.Vector3().fromArray(cat.pos, this.idx * 3)), radius = p.neutron ? NEUTRON : p.r * 695700, near = orbit.a * (1 + p.e) < 1.2 * AU && orbit.a * (1 + p.e);
+    if (known && !exo) this.bodies = this.bodies.filter((b) => b === star || (near ? b.orbit.a > near * 3.5 : b.orbit.a < orbit.a * (1 - p.e) / 3.5)); // los planetas inventados que la compañera habría expulsado
+    let twin = -1; for (const [j, i] of cat.twin) if (i === this.idx) twin = j;
+    const starIdx = twin >= 0 ? twin : `${this.idx}b`, lum = (radius / 695700) ** 2 * (p.t / 5772) ** 4;
+    this.star2 = new Body({ id: `star${starIdx}`, kind: 'star', name: twin >= 0 ? cat.names[twin] : p.name || `${star.name} B`, starIdx, parent: star, orbit, radius, color: tempColor(Math.min(p.t, 40000)), temp: p.t, lum, day: 25, suns: p.m2, spect: p.spect || (twin >= 0 ? cat.spect[twin] : ''), near, pair: p, absmag: 4.8 - 2.5 * Math.log10(lum) });
+    Object.assign(star, { near, pair: p, other: this.star2, suns: star.suns ?? p.m1 }); this.star2.other = star; if (!near) star.room = this.star2.room = orbit.a * (1 - p.e) / 2; this.share = p.m2 / (p.m1 + p.m2); this.bodies.splice(1, 0, this.star2);
+    for (const q of cat.more.get(this.idx) || []) this.bodies.push(new Body({ id: `star${this.idx}${q.name}`, kind: 'star', name: q.name, starIdx: `${this.idx}${q.name}`, parent: star, orbit: skyOrbit(q, new THREE.Vector3().fromArray(cat.pos, this.idx * 3)), radius: q.r * 695700, color: tempColor(q.t), temp: q.t, lum: q.r ** 2 * (q.t / 5772) ** 4, day: 25, suns: q.m2, spect: '', pair: q, other: star, absmag: 4.8 - 2.5 * Math.log10(q.r ** 2 * (q.t / 5772) ** 4) }));
   }
 
   buildSolar(cat) {
@@ -283,7 +329,12 @@ export class System {
     }
   }
 
-  update(jd) { for (const b of this.bodies) { b.updatePosition(jd, this.origin); b.updateSpin(jd); } }
+  /** Las dos estrellas giran alrededor del centro de masa, que es el punto quieto del sistema */
+  sway(jd) {
+    const s = this.star, o = this.star2.orbit, sec = (jd - this.jd) * 86400; _far.copy(s.rel); o.positionAt(jd, s.rel); s.rel.multiplyScalar(-this.share);
+    if (sec) s.vel.copy(s.rel).sub(_far).divideScalar(sec); else if (sec !== 0) s.vel.set(0, 0, 0); this.jd = jd;
+  }
+  update(jd) { if (this.star2) this.sway(jd); for (const b of this.bodies) { b.updatePosition(jd, this.origin); b.updateSpin(jd); } }
 
   activate(scene) {
     this.group = new THREE.Group();
@@ -309,7 +360,7 @@ export class System {
       g.setAttribute('s', new THREE.BufferAttribute(new Float32Array(s), 1));
       const line = new THREE.Line(g, new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        uniforms: { uColor: { value: new THREE.Color(body.color).lerp(new THREE.Color('#7f93a8'), 0.45) }, uAlpha: { value: 1 } },
+        uniforms: { uColor: { value: (body.kind === 'star' ? new THREE.Color().setRGB(...body.color) : new THREE.Color(body.color)).lerp(new THREE.Color('#7f93a8'), 0.45) }, uAlpha: { value: 1 } },
         vertexShader: `#include <common>
           #include <logdepthbuf_pars_vertex>
           attribute float s; varying float vS;
@@ -355,7 +406,7 @@ export class System {
   // Planetas lejanos como puntos, con la magnitud aparente que les corresponde.
   buildDots() {
     const n = this.bodies.length, g = new THREE.BufferGeometry(), col = new Float32Array(n * 3);
-    this.bodies.forEach((b, i) => (b.kind === 'star' ? new THREE.Color(0, 0, 0) : new THREE.Color(b.color).lerp(new THREE.Color('#fff'), 0.35)).toArray(col, i * 3));
+    this.bodies.forEach((b, i) => (b.kind === 'star' ? (this.star2 ? new THREE.Color().setRGB(...b.color) : new THREE.Color(0, 0, 0)) : new THREE.Color(b.color).lerp(new THREE.Color('#fff'), 0.35)).toArray(col, i * 3));
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     g.setAttribute('mag', new THREE.BufferAttribute(new Float32Array(n), 1));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -388,8 +439,9 @@ export class System {
     this.dots.material.uniforms.uPx.value = px;
     this.bodies.forEach((b, i) => {
       p.setXYZ(i, b.view.x, b.view.y, b.view.z);
-      if (b.kind === 'star' || b.px > 1.5) { m.setX(i, 40); return; }
-      const ds = b.rel.length(), cosA = b.rel.dot(b.view) / (ds * b.dist || 1); // ángulo de fase
+      if (b.kind === 'star') { m.setX(i, this.star2 && b.px < 1.5 ? (b.absmag ?? this.absmag) + 5 * Math.log10(b.dist / 3.0857e14) : 40); return; }
+      if (b.px > 1.5) { m.setX(i, 40); return; }
+      const rel = _x.copy(b.rel).sub(this.star.rel), ds = rel.length(), cosA = rel.dot(b.view) / (ds * b.dist || 1); // ángulo de fase
       const atPlanet = this.absmag + 5 * Math.log10(ds / 3.0857e14);
       m.setX(i, atPlanet - 2.5 * Math.log10(0.35 * (b.radius / b.dist) ** 2 * ((1 + cosA) / 2) ** 1.5 + 1e-40));
     });

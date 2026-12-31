@@ -3,25 +3,68 @@
 // así el costo no crece con la cantidad de salas. Los materiales de Three comunes no se ven bien en esta escena: usar adopt().
 import { Page } from './page.js';
 import * as THREE from 'three';
-import { MACH, ROOMS, HIGH, S, shape, turn } from './deck.js';
-import { buildPilot, buildHands, grip } from './pilot.js';
+import { MACH, ROOMS, HIGH, S, WIDE, RISE, WALL_Y, node, shape, turn } from './deck.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Kit } from './hulls.js';
+import { buildHands, grip, SCAN } from './pilot.js';
+import { Monitor, RadioPad, Scanner, radioKey, tubeKey, VIDEO } from './monitor.js';
+import { STRIDE } from './walker.js';
 import { grime } from './grime.js';
 
 const PI = Math.PI, DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]], key = (x, z) => `${x},${z}`, at = (k) => k.split(',').map(Number), clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const LANE = { cable: -0.28, cano: 0, tubo: 0.28 }, LINE_Y = { cable: 0.032, cano: 0.1, tubo: 0.215 }, LINE_R = { cable: 0.02, cano: 0.034, tubo: 0.066 }, LINE_C = { cable: 0xffb02e, cano: 0x5cc4f2, tubo: 0xe9edf0 };
+const OUT = { cable: 0.29, cano: 0.27, tubo: 0.23 }, OVER = { cable: 2.225, cano: 2.26, tubo: 2.34 }, CEIL = { cable: 2.44, cano: 2.42, tubo: 2.385 }, DROP = 16; // por la pared: cuánto se arrima, alto sobre las puertas; y alto del techo
 const KINDS = ['cable', 'cano', 'tubo'], INSET = 0.07; // las máquinas dejan 7 cm libres hasta el borde de su baldosa
 /** Color de cada sala: acento pintado y tono de sus luces */
 const LOOK = {
   cabina: [0xc8701c, [0.92, 0.8, 0.64]], sala: [0xc9952b, [1, 0.94, 0.84]], bodega: [0x3f80b0, [0.86, 0.95, 1.04]], motor: [0xb8432b, [1.02, 0.83, 0.66]],
   tanque: [0x2f8f8a, [0.84, 1, 0.98]], hangar: [0xd6a51f, [0.92, 0.97, 1.04]], soporte: [0x5f9a48, [1, 0.99, 0.9]],
 };
-const HEIGHT = { generador: 1.35, electro: 1.75, horno: 2.05, sabatier: 2.2, cargador: 1.5, puesto: 1.15, computadora: 1.95, o2: 1.85, boca: 1.3, reactor: 2.3, valvula: 1.4, deposito: 2.5, compuerta: 2.2, taller: 1.75, impresora: 1.7, separador: 2.4, bateria: 1.75 };
+const HEIGHT = { generador: 1.35, electro: 1.75, horno: 2.05, sabatier: 2.2, cargador: 1.5, puesto: 1.15, computadora: 1.95, o2: 1.85, boca: 1.3, reactor: 2.3, valvula: 1.4, deposito: 2.5, compuerta: 2.2, taller: 1.75, impresora: 1.7, separador: 2.4, bateria: 1.75, escalera: 2.56, hueco: 1.05 };
 // Qué equipo comprado muestra cada cosa del plano
-const FIT = { reactor: 'motor', valvula: 'tanque', deposito: 'tanque', o2: 'oxigeno' };
+const FIT = { reactor: 'motor', valvula: 'tanque', deposito: 'tanque', o2: 'oxigeno', electro: 'electro' };
+
+// ------------------------------------------------------------------ teclados y mandos
+/** Superficie inclinada t radianes donde se apoyan teclas y mandos: u a la derecha, v hacia quien la usa, h hacia arriba */
+class Board {
+  constructor(k, x, y, z, t = 0) { this.k = k; this.o = [x, y, z]; this.t = t; this.c = Math.cos(t); this.s = Math.sin(t); }
+  at(u, v, h) { return [this.o[0] + u, this.o[1] + h * this.c - v * this.s, this.o[2] + h * this.s + v * this.c]; }
+  box(mat, w, h, d, u, v, up, r) { this.k.b(mat, w, h, d, ...this.at(u, v, up), { rot: [this.t, 0, 0], ...(r === undefined ? {} : { r }) }); return this; }
+  cyl(mat, r, h, u, v, up, o = {}) { this.k.cyl(mat, r, h, ...this.at(u, v, up), { rot: [this.t, 0, 0], ...o }); return this; }
+  txt(mat, s, size, u, v, h, max) { this.k.txt(mat, s, size, ...this.at(u, v, h), [this.t - PI / 2, 0, 0], max); return this; }
+  /** Tecla con su texto. kind: kcream, kdark o korange */
+  key(s, kind, w, d, u, v, h0 = 0, h = 0.011, size = Math.min(d * 0.5, 0.017)) { this.k.key(kind === 'korange' ? 'orange' : kind, this, w, d, u, v, h0, h); if (s) this.txt(`t${kind}`, s, size, u, v - 0.0008, h0 + h + 0.0004, w * 0.74); return this; }
+  /** Placa atornillada con título; devuelve a qué altura se apoya lo demás */
+  plate(w, d, u, v, title) { this.box('dsteel', w + 0.008, 0.008, d + 0.008, u, v, 0.002, 0.002).box('plate', w, 0.008, d, u, v, 0.005, 0.002); for (const a of [-1, 1]) for (const b of [-1, 1]) this.cyl('steel', 0.0042, 0.003, u + a * (w / 2 - 0.009), v + b * (d / 2 - 0.009), 0.0095, { seg: 6 }); if (title) this.txt('tplate', title, 0.016, u, v - d / 2 + 0.014, 0.0094, w - 0.05); return 0.009; }
+  /** Llave de palanca con tuerca; guard: tapa roja levantada */
+  toggle(u, v, h, on, label, guard = false) { const a = on ? -0.42 : 0.42, tip = this.at(u, v + Math.sin(a) * 0.03, h + 0.032); this.cyl('dsteel', 0.0105, 0.005, u, v, h + 0.002, { seg: 6 }).cyl('steel', 0.006, 0.01, u, v, h + 0.006); this.k.hose('steel', [this.at(u, v, h + 0.008), tip], 0.003, 8).sph('steel', 0.0052, ...tip, { seg: 10 }); if (guard) { this.box('red', 0.03, 0.024, 0.004, u, v - 0.02, h + 0.014, 0.0012); for (const s of [-1, 1]) this.box('red', 0.003, 0.014, 0.03, u + s * 0.0145, v - 0.006, h + 0.007, 0.001); } if (label) this.txt('tplate', label, 0.0115, u, v + 0.026, h + 0.0004, 0.052); return this; }
+  /** Perilla moleteada con marca y escala alrededor */
+  knob(u, v, h, r, turn, label, cap = 'kdark') { this.cyl('dsteel', r * 1.16, 0.004, u, v, h + 0.001).cyl('rubber', r, 0.018, u, v, h + 0.011, { r2: r * 0.9, seg: 20 }).cyl(cap, r * 0.76, 0.003, u, v, h + 0.021, { seg: 20 }); for (let i = 0; i < 14; i++) { const a = i / 14 * 2 * PI; this.box('rubber', 0.003, 0.015, 0.003, u + Math.sin(a) * r * 0.97, v - Math.cos(a) * r * 0.97, h + 0.0105, 0.0008); } const p = (q, y) => this.at(u + Math.sin(turn) * r * q, v - Math.cos(turn) * r * q, y); this.k.hose('white', [p(0.2, h + 0.0226), p(0.74, h + 0.0226)], 0.0013, 5); for (let i = 0; i < 9; i++) { const a = -2.3 + i * 0.575; this.cyl(i > 6 ? 'orange' : 'cream', 0.0017, 0.001, u + Math.sin(a) * r * 1.42, v - Math.cos(a) * r * 1.42, h + 0.0004, { seg: 6 }); } if (label) this.txt('tplate', label, 0.0115, u, v + r * 1.75, h + 0.0004, r * 3.2); return this; }
+  /** Aviso con su luz: placa, texto y barra encendida */
+  lamp(s, u, v, h, w, glow) { this.box('black', w, 0.008, 0.032, u, v, h + 0.003, 0.0016).txt('tplate', s, 0.0125, u, v + 0.0045, h + 0.0075, w - 0.012).box(glow || 'graph', w - 0.016, 0.003, 0.005, u, v - 0.01, h + 0.0072, 0.001); return this; }
+  /** Corredera con ranura */
+  slide(u, v, h, len, at, label) { this.box('black', 0.008, 0.002, len, u, v, h, 0.0006); for (let i = 0; i < 6; i++) this.box('cream', 0.005, 0.001, 0.0014, u + 0.014, v - len / 2 + i * len / 5, h, 0.0003); const z = v + len * (0.5 - at); this.box('dsteel', 0.005, 0.016, 0.01, u, z, h + 0.007, 0.001).box('kdark', 0.022, 0.012, 0.018, u, z, h + 0.018, 0.0035).box('white', 0.018, 0.001, 0.0018, u, z, h + 0.0242, 0.0003); if (label) this.txt('tplate', label, 0.0115, u, v + len / 2 + 0.016, h + 0.0004, 0.05); return this; }
+  /** Teclado numérico de 3 × 4 con columna de funciones */
+  pad(u, v, h, p = 0.04) { const N = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '•', '✓']; this.box('black', p * 4.75, 0.003, p * 4.15, u, v, h, 0.001); N.forEach((s, i) => this.key(s, i === 11 ? 'korange' : 'kcream', p * 0.9, p * 0.9, u + (i % 3 - 1.85) * p, v + ((i / 3 | 0) - 1.5) * p, h + 0.001, 0.012, p * 0.5)); ['NAV', 'EST', 'BORRA', 'OK'].forEach((s, i) => this.key(s, i === 3 ? 'korange' : 'kdark', p * 1.45, p * 0.9, u + 1.5 * p, v + (i - 1.5) * p, h + 0.001, 0.012, 0.0145)); return this; }
+}
+/** Chapa del piso reventada desde afuera */
+function torn() { const k = new Paint(); k.cyl('black', 0.2, 0.012, 0, 0.008, 0, { seg: 9 }); for (let i = 0; i < 9; i++) { const a = i / 9 * 2 * PI, c = Math.cos(a), s = Math.sin(a), h = 0.09 + 0.07 * ((i * 7) % 5) / 4; k.quad(i % 3 ? 'dsteel' : 'steel', [c * 0.19 - s * 0.075, 0.012, s * 0.19 + c * 0.075], [c * 0.19 + s * 0.075, 0.012, s * 0.19 - c * 0.075], [c * 0.27 + s * 0.02, h, s * 0.27 - c * 0.02], [c * 0.27 - s * 0.02, h, s * 0.27 + c * 0.02]); k.quad('graph', [c * 0.19 + s * 0.075, 0.012, s * 0.19 - c * 0.075], [c * 0.19 - s * 0.075, 0.012, s * 0.19 + c * 0.075], [c * 0.27 - s * 0.02, h, s * 0.27 + c * 0.02], [c * 0.27 + s * 0.02, h, s * 0.27 - c * 0.02]); } return k.done(); }
+/** Mandos del piloto, con los ojos en el origen: consolas bajo los antebrazos y botonera al pie de las pantallas */
+function pilotKeys(k) {
+  for (const s of [-1, 1]) {
+    const B = new Board(k, s * 0.765, -0.525, -0.42); let h = B.plate(0.3, 0.135, 0, -0.32, s < 0 ? 'PROPULSIÓN' : 'NAVEGACIÓN');
+    (s < 0 ? [['MOTOR', 'glowC'], ['CALOR', ''], ['ALERTA', '']] : [['RUMBO', 'glowC'], ['ÓRBITA', 'glowA'], ['RADAR', 'glowC']]).forEach(([t, g], i) => B.lamp(t, (i - 1) * 0.09, -0.312, h, 0.082, g));
+    (s < 0 ? ['BOMBA A', 'BOMBA B', 'MEZCLA', 'TREN'] : ['LUCES', 'RADAR', 'RADIO', 'AUX']).forEach((t, i) => { B.toggle((i - 1.5) * 0.062, -0.17, h, i !== 2, t, i === 3); }); B.plate(0.3, 0.115, 0, -0.168);
+    h = B.plate(0.3, 0.215, 0, 0.022, ''); if (s > 0) B.pad(0.0, 0.022, h, 0.044); else { ['FLUJO', 'MEZCLA', 'AIRE'].forEach((t, i) => B.slide((i - 1) * 0.056 - 0.075, 0.01, h, 0.13, [0.7, 0.45, 0.9][i], t)); ['MOTOR', 'TREN', 'SONDA', 'AUX'].forEach((t, i) => B.key(t, i === 0 ? 'korange' : i % 2 ? 'kcream' : 'kdark', 0.082, 0.04, 0.092, (i - 1.5) * 0.047 + 0.022, h, 0.013, 0.017)); }
+    h = B.plate(0.3, 0.13, 0, 0.21, ''); (s < 0 ? ['FLUJO', 'CALOR', 'AIRE'] : ['BRILLO', 'VOZ', 'ZOOM']).forEach((t, i) => B.knob((i - 1) * 0.092, 0.2, h, 0.022, [-0.9, 0.5, 1.5][i] * s, t, i === 1 ? 'orange' : 'kdark'));
+  }
+  const F = new Board(k, 0, -0.5048, -0.8222, PI / 2 - 0.42), L = ['MOTOR', 'RUMBO', 'ÓRBITA', 'TREN', 'LUCES', 'RADAR', 'ALERTA', 'SONDA', 'BODEGA', 'ENERGÍA', 'CALOR', 'AIRE', 'MAPA']; F.box('black', 1.25, 0.004, 0.046, 0, 0, 0, 0.0015); // botonera
+  L.forEach((t, i) => { const u = (i - 6) * 0.095, hot = i === 6; F.key(t, hot ? 'korange' : 'kdark', 0.086, 0.032, u, 0.0055, 0.002, 0.009, 0.0165).box(hot ? 'graph' : [0, 1, 4, 11].includes(i) ? 'glowC' : i === 2 ? 'glowA' : 'graph', 0.05, 0.0035, 0.0045, u, -0.0165, 0.0035, 0.001); });
+}
 
 // ------------------------------------------------------------------ materiales
 // Pintura: [color, aspereza, metal, brillo propio, dibujo]. Los dibujos los resuelve el sombreador
-const PLAIN = 0, WALL = 1, FLOOR = 2, LAMP = 3, HOT = 4, FLOW = 5, HAZARD = 8, LIQUID = 9, TEXT = 10, CHASE = 11, LOUVER = 12, LEAF = 14, SKIN = 15, GHOST = 16, CORE = 17, CLOTH = 18, LEVEL = 19, FROST = 20, BEACON = 21, DEAD = 255; // DEAD: red de las líneas cortadas o cerradas, siempre sin flujo
+const WALL = 1, FLOOR = 2, LAMP = 3, HOT = 4, FLOW = 5, HAZARD = 8, LIQUID = 9, TEXT = 10, CHASE = 11, LOUVER = 12, LEAF = 14, SKIN = 15, GHOST = 16, CORE = 17, CLOTH = 18, LEVEL = 19, FROST = 20, BEACON = 21, DEAD = 255; // DEAD: red de las líneas cortadas o cerradas, siempre sin flujo
 const PAL = {
   wall: [0xc6c1b2, 0.62, 0, 0, WALL], low: [0x4a535d, 0.6, 0.1, 0, WALL], ceil: [0xa9a89f, 0.75, 0, 0, WALL], floor: [0x565b61, 0.5, 0.5, 0, FLOOR],
   cream: [0xcfcabb, 0.55], white: [0xe6e4dc, 0.4], slate: [0x434b55, 0.6, 0.15], graph: [0x2a2d32, 0.65, 0.2], black: [0x141517, 0.85], rubber: [0x1c1d20, 0.9],
@@ -31,6 +74,7 @@ const PAL = {
   lampW: [0xffe9c8, 1, 0, 0.6], lampC: [0xdcecff, 1, 0, 0.6], lampD: [0xffc07a, 1, 0, 0.3], glowA: [0xff9a2e, 1, 0, 0.26], glowC: [0x6cc8ea, 1, 0, 0.26], glowR: [0xff4a2a, 1, 0, 0.3], grow: [0xff8fd0, 1, 0, 0.4],
   status: [0x808080, 0.5, 0, 0, LAMP], hot: [0xff7a22, 0.9, 0, 0, HOT], liquid: [0x3aa8e0, 0.15, 0, 0, LIQUID], chase: [0x66e08a, 0.5, 0, 0, CHASE], core: [0x5cb0ff, 0.3, 0, 0, CORE],
   level: [0x57e08a, 0.5, 0, 0, LEVEL], frost: [0x9fb4c0, 0.45, 0.3, 0, FROST], beacon: [0xff3018, 0.5, 0, 0, BEACON],
+  kdark: [0x343a42, 0.55], tkdark: [0x343a42, 0.55, 0, 0, TEXT], kcream: [0xcfcabb, 0.5], tkcream: [0xcfcabb, 0.5, 0, 0, TEXT], tkorange: [0xcf6a1e, 0.5, 0, 0, TEXT], tplate: [0x1d1f23, 0.7, 0, 0, TEXT], plate: [0x1d1f23, 0.7],
   tcream: [0xcfcabb, 0.6, 0, 0, TEXT], twall: [0xc6c1b2, 0.62, 0, 0, TEXT], tdark: [0x24272c, 0.6, 0, 0, TEXT], tyellow: [0xdba523, 0.6, 0, 0, TEXT],
 };
 const acc = (c) => [c, 0.55]; // pintura de acento lisa
@@ -63,7 +107,7 @@ const LIGHT = /* glsl */`
     return vec2(dif, sp / (0.7 + dot(c, c) * 0.2));
   }
   vec3 shade(vec3 P, vec3 N, vec3 alb, float rough, float metal, float gloss) {
-    ivec2 cell = cellOf(P + N * 0.12); vec4 room = texelFetch(uRooms, ivec2(cell.x + 32, clamp(cell.y, 0, 31)), 0); int flags = int(room.a * 255.0 + 0.5); bool cabin = cell == ivec2(0);
+    ivec2 cell = cellOf(P + N * 0.12); vec4 room = texelFetch(uRooms, ivec2(cell.x + 128, clamp(cell.y, 0, 31)), 0); int flags = int(room.a * 255.0 + 0.5); bool cabin = cell == ivec2(0);
     vec3 l = vec3(P.x - 5.0 * float(cell.x), P.y, P.z - 5.0 * float(cell.y) - 2.0), V = normalize(uEye - P), R = reflect(-V, N); if (dot(room.rgb, vec3(1.0)) < 0.01) room.rgb = vec3(0.5);
     vec3 lamp = room.rgb * 1.25 * (cabin ? uDim : 1.0); // el color de la sala se guarda a 1/1,25
     // oclusión en rincones, y sombra blanda de los equipos sobre el piso
@@ -156,8 +200,16 @@ const FRAG = /* glsl */`
     #include <colorspace_fragment>
   }`;
 
+// Teclado de la computadora, distribución latinoamericana: [texto, ancho en teclas, color]. Sin texto y sin color, un hueco
+const row = (t) => [...t].map((c) => [c, 1]), KEYS = [
+  [['Esc', 1, 'korange'], ['', 1, ''], ...[1, 2, 3, 4].map((n) => [`F${n}`, 1]), ['', 0.5, ''], ...[5, 6, 7, 8].map((n) => [`F${n}`, 1, 'kdark']), ['', 0.5, ''], ...[9, 10, 11, 12].map((n) => [`F${n}`, 1])],
+  [...row("|1234567890'¿"), ['⟵', 2, 'kdark']], [['Tab', 1.5, 'kdark'], ...row('QWERTYUIOP´+'), ['}', 1.5, 'kdark']], [['Bloq', 1.75, 'kdark'], ...row('ASDFGHJKLÑ{'), ['Intro', 2.25, 'korange']],
+  [['Mayús', 2.25, 'kdark'], ...row('ZXCVBNM,.-'), ['Mayús', 2.75, 'kdark']], [['Ctrl', 1.25, 'kdark'], ['Fn', 1.25, 'kdark'], ['Alt', 1.25, 'kdark'], ['', 6.25, 'kcream'], ['Alt', 1.25, 'kdark'], ['◆', 1.25, 'kdark'], ['Menú', 1.25, 'kdark'], ['Ctrl', 1.25, 'kdark']]];
+const LABELS = ['MOTOR', 'RUMBO', 'ÓRBITA', 'TREN', 'LUCES', 'RADAR', 'SONDA', 'RADIO', 'AIRE', 'BODEGA', 'MAPA', 'ALERTA', 'CALOR', 'NAVEGACIÓN', 'PROPULSIÓN', 'ENERGÍA', 'SOPORTE VITAL', 'NAV', 'EST', 'BORRA', 'OK', 'BOMBA A', 'BOMBA B', 'MEZCLA', 'FLUJO', 'BRILLO', 'VOZ', 'ZOOM', 'RED 1', 'RED 2', 'RED 3', 'RED 4', 'AUX', '0', '•', '✓'];
+
 // ------------------------------------------------------------------ rótulos: una sola textura con todos los textos
 const WORDS = [...Object.values(ROOMS).map((r) => r.name.toUpperCase()), ...Object.values(MACH).map((m) => m.name.toUpperCase()), 'AMPLIAR', 'PRECAUCIÓN', 'OXÍGENO', 'CARGA', 'TANQUE', 'ALTA TENSIÓN', 'NO OBSTRUIR', '▲', '▼', 'H₂O', 'N₂', '+6 T', '01', '02', '03', '04', 'HERRAMIENTAS', 'EXTINTOR', 'DERIVA', 'VACÍO', 'SONDAS'];
+WORDS.push(...KEYS.flat().map((q) => q[0]).filter(Boolean), ...LABELS);
 const ATLAS = { w: 1024, h: 1024, line: 44, at: new Map(), tex: null };
 function atlas() {
   if (ATLAS.tex) return ATLAS.tex;
@@ -167,6 +219,7 @@ function atlas() {
 }
 
 // ------------------------------------------------------------------ armado de geometría
+const _iq = new THREE.Quaternion();
 const _m = new THREE.Matrix4(), _e = new THREE.Euler(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1), _n = new THREE.Vector3(), _c = new THREE.Color(), Y = new THREE.Vector3(0, 1, 0), AX = { x: [0, 0, PI / 2], y: [0, 0, 0], z: [PI / 2, 0, 0] };
 // Caja con cantos rebajados: 24 vértices; los triángulos se orientan una sola vez
 const BOX = (() => {
@@ -235,6 +288,11 @@ class Paint {
     atlas(); const a = ATLAS.at.get(str); if (!a) return this; let w = h * a[2] / ATLAS.line; if (w > max) { h *= max / w; w = max; }
     const u0 = a[0] / ATLAS.w, u1 = (a[0] + a[2]) / ATLAS.w, v1 = 1 - a[1] / ATLAS.h, v0 = 1 - (a[1] + ATLAS.line) / ATLAS.h;
     return this.raw(mat, [-w / 2, -h / 2, 0, w / 2, -h / 2, 0, w / 2, h / 2, 0, -w / 2, h / 2, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2, 0, 2, 3], _m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(...rot)), _s.set(1, 1, 1)), [u0, v0, u1, v0, u1, v1, u0, v1]);
+  }
+  /** Tecla de verdad: base ancha, lados inclinados, canto rebajado y cara de arriba. B: tablero donde va · u, v: centro · h0: altura de apoyo */
+  key(mat, B, w, d, u, v, h0, h = 0.011) {
+    const i = Math.min(0.0036, w * 0.13), ring = (g, y, s = 0) => [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, b]) => B.at(u + a * (w / 2 - g), v + b * (d / 2 - g) - s, y)), R = [ring(0, h0), ring(i, h0 + h * 0.84, 0.0007), ring(i + Math.min(0.0022, w * 0.08), h0 + h, 0.0009)];
+    for (let n = 0; n < 2; n++) for (let j = 0; j < 4; j++) { const q = (j + 1) % 4; this.quad(mat, R[n][j], R[n][q], R[n + 1][q], R[n + 1][j]); } return this.quad(mat, ...R[2]);
   }
   /** Bulones en círculo o fila */
   bolts(mat, r, R, n, x, y, z, ax = 'z') { for (let i = 0; i < n; i++) { const a = i / n * 2 * PI, c = Math.cos(a) * R, s = Math.sin(a) * R; this.cyl(mat, r, r, x + (ax === 'x' ? 0 : c), y + (ax === 'y' ? 0 : s), z + (ax === 'z' ? 0 : ax === 'x' ? c : s), { ax, seg: 6 }); } return this; }
@@ -337,16 +395,20 @@ function dress(k, type, u, w, y0, y1, z, A, n, rnd) {
     else { const c = [A, 'slate', 'cream'][n % 3]; for (const s of [-1, 1]) { B(c, w / 2 - 0.04, y1 - y0, 0.095, s * w / 4, (y0 + y1) / 2, 0, { r: 0.015 }); B('louver', w / 2 - 0.14, 0.16, 0.012, s * w / 4, y0 + 0.16, 0.09); B('steel', 0.022, 0.13, 0.03, s * 0.055, (y0 + y1) / 2, 0.09); } if (tall) k.txt('tcream', ['01', '02', '03', '04'][n % 4], 0.12, u - w / 4, y1 - 0.18, z + 0.098); }
   }
 }
-/** Piso y techo de una sala */
-function floors(k, type) {
-  const A = acc(LOOK[type][0]), hole = type === 'hangar';
+/** Resta rectángulos [x0, x1, z0, z1] a otro */
+const carve = (r, holes) => holes.reduce((l, h) => l.flatMap(([a, b, c, d]) => { if (h[0] >= b || h[1] <= a || h[2] >= d || h[3] <= c) return [[a, b, c, d]]; const u = Math.max(a, h[0]), v = Math.min(b, h[1]); return [[a, u, c, d], [v, b, c, d], [u, v, c, Math.max(c, h[2])], [u, v, Math.min(d, h[3]), d]].filter((q) => q[1] - q[0] > 0.03 && q[3] - q[2] > 0.03); }), [r]);
+/** Piso y techo de una sala. up, down: huecos de las escaleras en el techo y en el piso */
+function floors(k, type, up = [], down = []) {
+  const A = acc(LOOK[type][0]), hole = type === 'hangar', cut = (m, w, h, d, x, y, z, o) => { for (const [a, b, c, e] of carve([x - w / 2, x + w / 2, z - d / 2, z + d / 2], up)) k.b(m, b - a, h, e - c, (a + b) / 2, y, (c + e) / 2, o); }, long = (m, x, r, y) => { for (const [, , c, e] of carve([x - 0.02, x + 0.02, -2.06, 2.06], up)) k.bar(m, [x, y, c], [x, y, e], r, 6); };
+  if (down.length) { const s = new THREE.Shape([[-2.5, -2.5], [2.5, -2.5], [2.5, 2.5], [-2.5, 2.5]].map((p) => new THREE.Vector2(...p))); s.holes = down.map(([a, b, c, d]) => new THREE.Path([[a, -c], [b, -c], [b, -d], [a, -d]].map((p) => new THREE.Vector2(...p)))); if (hole) s.holes.push(new THREE.Path().absarc(0, 0, 0.52, 0, 2 * PI, true)); k.add('floor', new THREE.ShapeGeometry(s, 24), [0, 0, 0], [-PI / 2, 0, 0]); } else
   if (hole) { const s = new THREE.Shape([[-2.5, -2.5], [2.5, -2.5], [2.5, 2.5], [-2.5, 2.5]].map((p) => new THREE.Vector2(...p))); s.holes = [new THREE.Path().absarc(0, 0, 0.52, 0, 2 * PI, true)]; k.add('floor', new THREE.ShapeGeometry(s, 24), [0, 0, 0], [-PI / 2, 0, 0]); } else k.plane('floor', 5, 5, 0, 0, 0, [-PI / 2, 0, 0]);
-  k.plane('ceil', 5, 5, 0, HIGH, 0, [PI / 2, 0, 0]);
+  for (const [a, b, c, d] of carve([-2.5, 2.5, -2.5, 2.5], up)) k.plane('ceil', b - a, d - c, (a + b) / 2, HIGH, (c + d) / 2, [PI / 2, 0, 0]);
+  for (const [a, b, c, d] of up) { for (const x of [a, b]) k.b('hazard', 0.05, 0.05, d - c + 0.05, x, HIGH - 0.02, (c + d) / 2, { r: 0.004 }); for (const z of [c, d]) k.b('hazard', b - a, 0.05, 0.05, (a + b) / 2, HIGH - 0.02, z, { r: 0.004 }); }
   for (const s of [-1, 1]) { // dos luminarias: una cálida y otra fría
-    k.b('dsteel', 0.3, 0.08, 3.6, s, 2.56, 0); k.b('graph', 0.2, 0.02, 3.44, s, 2.516, 0); k.b(type === 'cabina' ? 'lampD' : s < 0 ? 'lampW' : 'lampC', 0.13, 0.014, 3.36, s, 2.506, 0, { r: 0.002 }); for (const z of [-0.85, 0, 0.85]) k.b('graph', 0.22, 0.012, 0.03, s, 2.497, z); k.bar('rubber', [s * 1.35, 2.565, -2.06], [s * 1.35, 2.565, 2.06], 0.018, 6).bar(type === 'motor' ? 'copper' : 'orange', [s * 1.42, 2.57, -2.06], [s * 1.42, 2.57, 2.06], 0.013, 6);
+    cut('dsteel', 0.3, 0.08, 3.6, s, 2.56, 0); cut('graph', 0.2, 0.02, 3.44, s, 2.516, 0); cut(type === 'cabina' ? 'lampD' : s < 0 ? 'lampW' : 'lampC', 0.13, 0.014, 3.36, s, 2.506, 0, { r: 0.002 }); for (const z of [-0.85, 0, 0.85]) cut('graph', 0.22, 0.012, 0.031, s, 2.497, z); long('rubber', s * 1.35, 0.018, 2.565); long(type === 'motor' ? 'copper' : 'orange', s * 1.42, 0.013, 2.57);
   }
-  for (const z of [-1.5, 1.5]) { k.b('dsteel', 4.3, 0.09, 0.13, 0, 2.555, z); k.b('graph', 4.2, 0.02, 0.05, 0, 2.505, z); }
-  k.b('cream', 0.56, 0.13, 4.6, 0, 2.535, 0); for (const z of [-1, 0, 1]) k.b('louver', 0.4, 0.016, 0.42, 0, 2.466, z); for (const z of [-1.95, 1.95]) k.b(A, 0.57, 0.135, 0.09, 0, 2.535, z);
+  for (const z of [-1.5, 1.5]) { cut('dsteel', 4.3, 0.09, 0.13, 0, 2.555, z); cut('graph', 4.2, 0.02, 0.05, 0, 2.505, z); }
+  cut('cream', 0.56, 0.13, 4.6, 0, 2.535, 0); for (const z of [-1, 0, 1]) cut('louver', 0.4, 0.016, 0.42, 0, 2.466, z); for (const z of [-1.95, 1.95]) cut(A, 0.57, 0.135, 0.09, 0, 2.535, z);
 }
 
 // ------------------------------------------------------------------ máquinas, con el frente a +z y la baldosa (0, 0) en el origen
@@ -389,8 +451,13 @@ const MAKE = {
     for (let i = 0; i < 4; i++) k.tor('orange', 0.17 - i * 0.006, 0.022, 0.32, 0.92, -0.16 + i * 0.05, { ax: 'x', side: 6 }); k.cyl('dsteel', 0.05, 0.2, 0.3, 0.92, -0.1, { ax: 'x' }); k.bend('orange', [[0.33, 0.76, 0.02], [0.3, 0.55, 0.22], [0.12, 0.5, 0.26], [0.17, 0.72, 0.25]], 0.022); k.b('graph', 0.09, 0.2, 0.09, 0.17, 0.78, 0.2).cyl('steel', 0.03, 0.08, 0.17, 0.91, 0.2); lampAt(k, 0, 1.45, -0.06, 0.24); k.txt('tyellow', 'CARGADOR DE SONDAS', 0.07, 0, 0.23, 0.434, [0, 0, 0], 0.7);
   },
   computadora(k) { // estación de pared; la pantalla va aparte
-    k.b('slate', 0.86, 0.8, 0.5, 0, 0.42, -0.2, { r: 0.03 }).b('graph', 0.8, 0.08, 0.42, 0, 0.04, -0.2).b('louver', 0.6, 0.36, 0.012, 0, 0.4, 0.052); k.b('dsteel', 0.88, 0.05, 0.62, 0, 0.85, -0.12, { rot: [0.12, 0, 0] }).b('graph', 0.6, 0.03, 0.22, -0.06, 0.885, -0.02, { rot: [0.12, 0, 0] });
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 11; j++) k.b((i * 5 + j) % 13 === 4 ? 'glowA' : 'cream', 0.04, 0.014, 0.034, -0.32 + j * 0.052, 0.905 - i * 0.0056, -0.085 + i * 0.044, { rot: [0.12, 0, 0], r: 0.004 }); k.sph('orange', 0.04, 0.34, 0.9, 0);
+    k.b('slate', 0.86, 0.8, 0.5, 0, 0.42, -0.2, { r: 0.03 }).b('graph', 0.8, 0.08, 0.42, 0, 0.04, -0.2).b('louver', 0.6, 0.36, 0.012, 0, 0.4, 0.052); k.b('dsteel', 0.88, 0.05, 0.62, 0, 0.85, -0.12, { rot: [0.12, 0, 0] });
+    const B = new Board(k, 0, 0.85, -0.12, 0.12), U = 0.0342, X = -0.105, top = 0.025; // teclado con carcasa, apoyamuñecas, luces y cable
+    B.box('graph', 0.548, 0.02, 0.262, X, 0.052, top + 0.01, 0.007).box('black', 15 * U + 0.008, 0.004, 6 * U + 0.018, X, 0.062, top + 0.02, 0.0015).box('rubber', 0.52, 0.016, 0.052, X, 0.216, top + 0.008, 0.006).box('orange', 0.548, 0.003, 0.003, X, -0.0785, top + 0.0205, 0.0008);
+    KEYS.forEach((R, i) => { let u = X - 7.5 * U; const v = 0.062 + (i - 2.5) * U + (i ? 0.004 : -0.004), h0 = top + 0.0215 + (5 - i) * 0.0008; for (const [t, w, kind = 'kcream'] of R) { if (t || kind) B.key(t, kind, w * U - 0.0032, U - 0.0032, u + w * U / 2, v, h0, 0.0115, t.length > 1 ? 0.0135 : 0.0185); u += w * U; } }); for (const j of [3, 6]) B.box('kdark', 0.009, 0.001, 0.0018, X + (1.75 + j + 0.5 - 7.5) * U, 0.062 + 0.5 * U + 0.0125, top + 0.0348, 0.0004); // marcas de F y J
+    B.txt('tcream', 'DERIVA', 0.012, X - 0.23, -0.0665, top + 0.0204); for (let i = 0; i < 3; i++) B.cyl(i ? 'dsteel' : 'glowC', 0.0028, 0.002, X + 0.21 + i * 0.016, -0.0665, top + 0.0205, { seg: 10 }); k.bend('rubber', [B.at(X + 0.2, -0.075, top + 0.01), B.at(X + 0.22, -0.14, top + 0.006), B.at(X + 0.12, -0.19, top + 0.006), [0.02, 0.9, -0.37]], 0.005, 6);
+    B.box('graph', 0.16, 0.022, 0.2, 0.305, 0.06, top + 0.011, 0.008).cyl('dsteel', 0.05, 0.006, 0.305, 0.035, top + 0.024, { seg: 28 }); k.tor('black', 0.041, 0.005, ...B.at(0.305, 0.035, top + 0.027), { rot: [PI / 2 + 0.12, 0, 0], seg: 28 }).sph('orange', 0.037, ...B.at(0.305, 0.035, top + 0.028), { seg: 28 }); // bola de mando, hundida en su aro
+    for (const s of [-1, 1]) B.key('', s < 0 ? 'kcream' : 'kdark', 0.062, 0.04, 0.305 + s * 0.034, 0.13, top + 0.021, 0.009); B.box('rubber', 0.004, 0.006, 0.04, 0.305, 0.13, top + 0.025, 0.001);
     k.b('dsteel', 0.2, 0.5, 0.12, 0, 1.2, -0.38).b('graph', 0.94, 0.6, 0.07, 0, 1.51, -0.3, { r: 0.02 }); for (const s of [-1, 1]) k.b('graph', 0.04, 0.6, 0.05, s * 0.452, 1.51, -0.25, { r: 0.01 }); // monitor 16:9 con la pantalla hundida en el marco
     k.b('graph', 0.94, 0.038, 0.05, 0, 1.782, -0.25, { r: 0.01 }).b('graph', 0.94, 0.068, 0.05, 0, 1.243, -0.25, { r: 0.01 }).b('orange', 0.12, 0.007, 0.004, 0, 1.243, -0.224, { r: 0.001 }).b('status', 0.022, 0.008, 0.004, 0.41, 1.243, -0.224, { r: 0.001 }); for (const s of [-1, 1]) k.bend('rubber', [[s * 0.3, 1.2, -0.36], [s * 0.36, 1.0, -0.4], [s * 0.34, 0.86, -0.38]], 0.014, 6);
     k.b('slate', 0.86, 0.12, 0.16, 0, 1.92, -0.38); k.txt('tdark', 'COMPUTADORA', 0.075, 0, 1.92, -0.298);
@@ -455,14 +522,24 @@ const MAKE = {
     k.b('black', 0.09, 1.16, 0.03, 0.3, 1.0, 0.25); for (let i = 0; i < 12; i++) { const y = 0.45 + i * 0.094, h = 0.074; k.raw('level', [0.268, y, 0.267, 0.332, y, 0.267, 0.332, y + h, 0.267, 0.268, y + h, 0.267], [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2, 0, 2, 3], null, Array(4).fill([(i + 0.4) / 12, 0]).flat()); }
     lampAt(k, -0.12, 1.68, 0.29, 0.2); k.txt('tyellow', 'BATERÍA', 0.1, 0, 0.23, 0.434);
   },
+  escalera(k) { // el pie en +z; los últimos escalones asoman en el piso de arriba
+    const L = Math.hypot(RISE, 2.84), a = Math.atan2(RISE, 2.84), at = (t) => [RISE * t, 1.42 - 2.84 * t]; for (const s of [-1, 1]) { k.b('slate', 0.05, 0.2, L, s * 0.405, RISE / 2 - 0.06, -0.02, { rot: [a, 0, 0] }).b('orange', 0.012, 0.03, L, s * 0.433, RISE / 2 - 0.06, -0.02, { rot: [a, 0, 0], r: 0.002 }); }
+    for (let i = 1; i < 13; i++) { const [y, z] = at(i / 13); k.b('dsteel', 0.77, 0.035, 0.24, 0, y - 0.02, z - 0.05).b('hazard', 0.76, 0.012, 0.03, 0, y + 0.002, z + 0.06, { r: 0.002 }).b('lampW', 0.3, 0.008, 0.008, 0, y - 0.045, z + 0.06, { r: 0.001 }); }
+    for (const s of [-1, 1]) { const up = (t, h) => { const [y, z] = at(t); return [s * 0.44, y + h, z]; }; k.hose('orange', [up(0.02, 0.05), up(0.02, 0.85), up(0.98, 0.95)], 0.021, 8); k.bar('dsteel', up(0.04, 0.45), up(0.98, 0.5), 0.011, 6); for (const t of [0.3, 0.62, 0.98]) k.bar('dsteel', up(t, 0), up(t, t > 0.9 ? 0.95 : 0.88), 0.014, 6); k.b('dsteel', 0.12, 0.03, 0.2, s * 0.42, 0.015, 1.36); }
+  },
+  hueco(k) { // boca de la escalera, con baranda en tres lados y la chapa entre los dos pisos
+    const y = -1.3, W = 0.5, D = 1.5, q = (m, a, b) => k.quad(m, [a[0], y, a[1]], [b[0], y, b[1]], [b[0], 0, b[1]], [a[0], 0, a[1]]); q('graph', [-W, D], [-W, -D]); q('graph', [W, -D], [W, D]); q('graph', [-W, -D], [W, -D]); q('graph', [W, D], [-W, D]);
+    for (const s of [-1, 1]) { k.b('hazard', 0.06, 0.02, 3.02, s * W, 0.008, 0, { r: 0.004 }); for (const h of [0.5, 1]) k.bar(h > 0.9 ? 'orange' : 'dsteel', [s * 0.47, h, -1.4], [s * 0.47, h, 1.46], h > 0.9 ? 0.022 : 0.013, 8); for (const z of [-1.4, -0.45, 0.5, 1.46]) k.bar('dsteel', [s * 0.47, 0, z], [s * 0.47, 1, z], 0.018, 8); }
+    for (const z of [-D, D]) k.b('hazard', 1, 0.02, 0.06, 0, 0.008, z, { r: 0.004 }); for (const h of [0.5, 1]) k.bar(h > 0.9 ? 'orange' : 'dsteel', [-0.47, h, 1.46], [0.47, h, 1.46], h > 0.9 ? 0.022 : 0.013, 8); for (const z of [-0.8, 0.8]) for (const s of [-1, 1]) k.b('lampW', 0.012, 0.03, 0.4, s * 0.49, -0.5, z, { r: 0.002 });
+  },
   puesto(k) { // consolas que rodean al piloto; el tablero central lo pone Cockpit
     const A = 'orange'; k.b('graph', 4.86, 0.62, 0.2, 0, 0.33, -0.36); // antepecho
     k.b('slate', 4.86, 0.05, 0.62, 0, 0.7, -0.14, { rot: [0.05, 0, 0] }); k.b('dsteel', 4.86, 0.03, 0.05, 0, 0.695, 0.17);
     for (const s of [-1, 1]) { // consolas laterales
-      k.b('graph', 0.8, 0.62, 1.55, s * 2.02, 0.33, 0.62, { r: 0.03 }).b('slate', 0.82, 0.05, 1.6, s * 2.02, 0.66, 0.62); k.b('graph', 0.6, 0.3, 0.05, s * 1.42, 0.84, 0.02, { rot: [-0.75, -s * 0.45, 0] });
-      const R = new THREE.Euler(-0.75, -s * 0.45, 0), put = (m, w, h, u, v) => { _p.set(u, v, m === 'black' ? 0.0245 : m === 'dsteel' ? 0.027 : 0.028).applyEuler(R); k.b(m, w, h, 0.004, s * 1.42 + _p.x, 0.84 + _p.y, 0.02 + _p.z, { rot: [-0.75, -s * 0.45, 0], r: 0.001 }); }; // indicadores de barra
-      put('black', 0.55, 0.25, 0, 0); for (let i = 0; i < 9; i++) { const v = 0.05 + 0.1 * Math.abs(Math.sin(i * 2.3 + s)); put(i % 4 === 1 ? 'glowA' : 'glowC', 0.022, v, -0.23 + i * 0.034, -0.095 + v / 2); } for (let i = 0; i < 5; i++) { put('dsteel', 0.17, 0.004, 0.16, 0.09 - i * 0.04); put(i === 2 ? 'glowA' : 'glowC', 0.05 + 0.03 * ((i * 3) % 4), 0.012, 0.115 + 0.015 * ((i * 3) % 4), 0.075 - i * 0.04); }
-      for (let i = 0; i < 7; i++) for (let j = 0; j < 5; j++) if ((i * 3 + j * 5 + s) % 4) k.b((i * 5 + j) % 9 === 0 ? 'glowA' : (i + j * 3) % 11 === 0 ? 'glowC' : (i + j) % 6 === 1 ? A : 'dsteel', 0.06, 0.03, 0.05, s * 2.02 - 0.22 + j * 0.11, 0.695, 0.05 + i * 0.13, { r: 0.006 });
+      k.b('graph', 0.8, 0.62, 1.55, s * 2.02, 0.33, 0.62, { r: 0.03 }).b('slate', 0.82, 0.05, 1.6, s * 2.02, 0.66, 0.62);
+      const B = new Board(k, s * 2.0, 0.685, 0.89); let h = B.plate(0.46, 0.2, -s * 0.09, -0.58, s < 0 ? 'ENERGÍA' : 'SOPORTE VITAL'); (s < 0 ? ['RED 1', 'RED 2', 'RED 3', 'RED 4', 'BODEGA', 'AUX'] : ['AIRE', 'CALOR', 'FLUJO', 'BOMBA A', 'BOMBA B', 'ALERTA']).forEach((t, i) => B.toggle(-s * 0.09 + (i - 2.5) * 0.07, -0.565, h, i !== 4, t, i === 5)); // dos filas de mandos y, cerca del piloto, el teclado
+      h = B.plate(0.46, 0.26, -s * 0.09, -0.3, ''); if (s < 0) [0, 1, 2, 3, 4].forEach((i) => B.slide(0.09 + (i - 2) * 0.085, -0.315, h, 0.17, [0.8, 0.55, 0.3, 0.65, 0.9][i], ['RED 1', 'RED 2', 'RED 3', 'RED 4', 'AUX'][i])); else ['AIRE', 'CALOR', 'FLUJO'].forEach((t, i) => B.knob(-0.09 + (i - 1) * 0.145, -0.31, h, 0.036, [-1.2, 0.3, 1.1][i], t, i ? 'kdark' : 'orange'));
+      h = B.plate(0.46, 0.3, -s * 0.09, 0.02, s < 0 ? 'BODEGA' : 'SONDA'); B.pad(-s * 0.09, 0.03, h, 0.056); for (let i = 0; i < 4; i++) B.lamp(['RADIO', 'MAPA', 'LUCES', 'TREN'][i], -s * 0.09 + (i - 1.5) * 0.112, 0.26, 0, 0.1, i === 1 ? 'glowA' : i === 3 ? '' : 'glowC');
       k.b('louver', 0.012, 0.4, 0.9, s * 1.614, 0.3, 0.6); k.b(A, 0.014, 0.035, 1.5, s * 1.612, 0.58, 0.62); for (let i = 0; i < 3; i++) { k.cyl('dsteel', 0.012, 0.14, s * 2.3, 0.75, 0.3 + i * 0.22); k.sph(i ? 'red' : 'yellow', 0.024, s * 2.3, 0.83, 0.3 + i * 0.22); }
     }
     for (const s of [-1, 1]) { k.b('dsteel', 0.05, 0.022, 1.7, s * 0.2, 0.012, 0.75); } k.b('status', 0.3, 0.014, 0.012, 0, 0.71, 0.2);
@@ -494,6 +571,29 @@ function tile(k, line, x, z, arms, D, net) {
   for (const e of arms) if (e.wall) { // pasamuros: brida en la pared, o canaleta en el umbral
     const ax = DIRS[e.d][0] ? 'x' : 'z', [p, , q] = pt(e.d, 0.5 - LANE[line] * (DIRS[e.d][0] + DIRS[e.d][1]) - (e.wall === 'door' ? 0 : 0.05)); if (e.wall === 'door') { k.b('dsteel', ax === 'x' ? 0.18 : r * 2 + 0.07, y + r + 0.012, ax === 'z' ? 0.18 : r * 2 + 0.07, p, (y + r + 0.012) / 2, q); k.b(c, ax === 'x' ? 0.05 : r * 2 + 0.075, y + r + 0.016, ax === 'z' ? 0.05 : r * 2 + 0.075, p, (y + r + 0.016) / 2, q); } else k.cyl('dsteel', r + 0.05, 0.05, p, Math.max(y, 0.0), q, { ax, seg: 18 }).cyl(c, r + 0.03, 0.075, p, y, q, { ax, seg: 18 });
   }
+}
+
+/** Punto por donde pasa una línea en su baldosa. gates: baldosas con puerta, donde la de la pared sube por encima */
+function anchor(deck, l, h, x, z, gates) {
+  if (h !== 1) return [x + LANE[l], h ? (h > 0 ? CEIL[l] : -LINE_R[l] * 0.55) : LINE_Y[l], z + LANE[l]]; const p = [x, gates.has(key(x, z)) ? OVER[l] : WALL_Y[l], z]; for (const d of deck.hugs(x, z)) { p[0] += DIRS[d][0] * OUT[l]; p[2] += DIRS[d][1] * OUT[l]; } return p;
+}
+/** Recorrido de un tramo fuera del piso, listo para dibujar. arms: [{d, g, wall}] · drop: metros en el piso si baja hasta él */
+function route(deck, l, h, x, z, arms, D, net, drop, gates) {
+  const A = anchor(deck, l, h, x, z, gates), hoses = [], bends = [], rings = [], put = (pts, d1) => { pts = pts.filter((p, i) => !i || Math.hypot(...p.map((v, n) => v - pts[i - 1][n])) > 1e-3); const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(...pts[i].map((v, n) => v - pts[i - 1][n]))); if (cum.at(-1) < 1e-3) return; hoses.push([pts, cum.map((c) => D + (d1 - D) * c / cum.at(-1))]); bends.push(...pts.slice(1, -1)); };
+  for (const { d, g, wall } of arms) {
+    const [a, b] = DIRS[d]; let C; if (h !== 1) { C = [A[0] + a * 0.5, A[1], A[2] + b * 0.5]; put([A, C], D + g * 0.5); }
+    else { const B = anchor(deck, l, h, x + a, z + b, gates), y = Math.max(A[1], B[1]), w = deck.hugs(x + a, z + b), side = deck.hugs(x, z).find((q) => q % 2 !== d % 2 && w.includes(q)), u = side === undefined ? [0, 0] : DIRS[side]; C = [x + a * 0.5 + (a ? 0 : u[0] * OUT[l]), y, z + b * 0.5 + (b ? 0 : u[1] * OUT[l])]; put([A, [A[0], y, A[2]], a ? [A[0], y, C[2]] : [C[0], y, A[2]], C], D + g * 0.5); }
+    if (wall && !(wall === 'door' && h !== 1)) rings.push([C, a ? 'x' : 'z']);
+  }
+  if (drop !== null) { const F = [x + LANE[l], LINE_Y[l], z + LANE[l]]; put([A, [A[0], F[1], A[2]], F], drop); }
+  const flat = arms.length === 2 && (arms[0].d + 2) % 4 === arms[1].d && drop === null; return { l, h, net, A, hoses, bends, rings, joint: !flat, along: arms[0] ? DIRS[arms[0].d][0] ? 'x' : 'z' : 'x', wall: h === 1 ? deck.hugs(x, z) : [] };
+}
+function high(k, { l, h, net, A, hoses, bends, rings, joint, along, wall }) {
+  const r = LINE_R[l], skin = [...SKINS[l], net], side = { cable: 6, cano: 9, tubo: 12 }[l], m = l === 'cable' ? 'graph' : 'dsteel', c = [LINE_C[l], 0.5];
+  for (const [pts, ts] of hoses) { k.hose(skin, pts, r, side, ts); if (h < 0) { const [a, b] = [pts[0], pts[1]]; if (Math.abs(a[1] - b[1]) < 1e-3) { const X = Math.abs(a[0] - b[0]) > Math.abs(a[2] - b[2]), L = Math.hypot(a[0] - b[0], a[2] - b[2]), x = (a[0] + b[0]) / 2, z = (a[2] + b[2]) / 2, w = r + 0.035; k.b('black', X ? L : w * 2, 0.004, X ? w * 2 : L, x, 0.003, z, { r: 0 }); for (const s of [-1, 1]) k.b('dsteel', X ? L : 0.018, 0.016, X ? 0.018 : L, x + (X ? 0 : s * w), 0.007, z + (X ? s * w : 0), { r: 0.003 }); for (const q of [-0.13, 0.13]) k.b(q > 0 ? c : 'dsteel', X ? 0.02 : w * 2, 0.012, X ? w * 2 : 0.02, x + (X ? q : 0), 0.012 + r * 0.45, z + (X ? 0 : q), { r: 0.003 }); } } }
+  for (const p of [...bends, ...(joint ? [A] : [])]) k.sph(m, r * 1.32, ...p); for (const [p, ax] of rings) k.cyl('dsteel', r + 0.05, 0.06, ...p, { ax, seg: 18 }).cyl(c, r + 0.03, 0.085, ...p, { ax, seg: 18 });
+  if (h === 2) { k.b('dsteel', 0.03, HIGH - A[1], 0.03, A[0], (HIGH + A[1]) / 2, A[2]).b(c, along === 'x' ? 0.03 : r * 2 + 0.03, r * 2 + 0.03, along === 'x' ? r * 2 + 0.03 : 0.03, ...A); }
+  for (const d of wall) { const [a, b] = DIRS[d], t = 0.5 - OUT[l]; k.b('dsteel', a ? t : 0.03, 0.03, b ? t : 0.03, A[0] + a * t / 2, A[1], A[2] + b * t / 2); } if (wall.length === 1) k.b(c, along === 'x' ? 0.03 : r * 2 + 0.03, r * 2 + 0.03, along === 'x' ? r * 2 + 0.03 : 0.03, ...A);
 }
 
 /** Llave de paso sobre una línea que corre en z. Abierta: palanca a lo largo y verde; cerrada: cruzada y roja. En el cable, una cuchilla que baja o queda levantada */
@@ -557,8 +657,8 @@ const NEED = { ghost: [0.3, 0.3, 0.32], off: [0.16, 0.17, 0.19], ok: [0.02, 0.62
 export class Interior {
   constructor(cockpit) {
     this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = true; this.top = new THREE.Scene(); // top: las manos, que nunca se meten en las paredes
-    this.seat = new THREE.Vector3(0, 1.25, 1.4); this.camera = new THREE.PerspectiveCamera(60, 1, 0.03, 200); this.cockpit = cockpit; this.time = 0; this.stats = { build: 0, parts: 0 };
-    this.state = new Float32Array(256 * 4 * 4); this.stateTex = new THREE.DataTexture(this.state, 256, 4, THREE.RGBAFormat, THREE.FloatType); this.roomData = new Uint8Array(64 * 32 * 4); this.roomTex = new THREE.DataTexture(this.roomData, 64, 32); this.roomTex.needsUpdate = true;
+    this.seat = new THREE.Vector3(0, 1.25, 1.4); this.camera = new THREE.PerspectiveCamera(60, 1, 0.03, 120); this.cockpit = cockpit; this.time = 0; this.stats = { build: 0, parts: 0 };
+    this.state = new Float32Array(256 * 4 * 4); this.stateTex = new THREE.DataTexture(this.state, 256, 4, THREE.RGBAFormat, THREE.FloatType); this.roomData = new Uint8Array(256 * 32 * 4); this.roomTex = new THREE.DataTexture(this.roomData, 256, 32); this.roomTex.needsUpdate = true;
     this.shadeTex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RedFormat); this.shadeTex.unpackAlignment = 1; this.shadeTex.needsUpdate = true;
     const U = this.u = { uState: { value: this.stateTex }, uRooms: { value: this.roomTex }, uShade: { value: this.shadeTex }, uNoise: { value: grime() }, uShadeBox: { value: new THREE.Vector4(0, 0, 1, 1) }, uText: { value: atlas() }, uEye: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunK: { value: 0 }, uDim: { value: 1 }, uTime: { value: 0 }, uFocus: { value: 0 }, uPlain: { value: 0 }, uDynP: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uDynC: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) } };
     this.paint = new THREE.ShaderMaterial({ uniforms: U, vertexShader: VERT, fragmentShader: FRAG }); this.clean = new THREE.ShaderMaterial({ uniforms: { ...U, uPlain: { value: 1 } }, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide }); // clean: lo que se mueve, sin manchas fijas al mundo
@@ -573,21 +673,54 @@ export class Interior {
   mount(c) {
     const cab = this.cab = new THREE.Group(); cab.position.copy(this.seat); this.scene.add(cab); if (!c) return; const f = c.first, swap = (g) => { const m = adopt(g, this.clean); g.clear(); g.add(m); return g; };
     cab.add(swap(c.base), ...c.levers.map(swap)); const bezel = adopt(c.panel, this.clean); for (const g of c.panel.children) { const s = g.children.find((o) => o.material.map); s.material = SCREEN(s.material.map); s.frustumCulled = false; g.clear(); g.add(s); } c.panel.add(bezel); cab.add(c.panel);
-    f.chair.position.set(0, 0, 0); swap(f.chair); swap(f.body); for (const a of f.arms) { const m = adopt(a.skin, this.clean); f.remove(a.skin); a.skin = m; swap(a.hand); f.add(m); } f.last[0] = 9; cab.add(f); this.pilot = f;
+    f.chair.position.set(0, 0, 0); swap(f.chair); swap(f.body); for (const a of f.arms) { const m = adopt(a.skin, this.clean); f.remove(a.skin); a.skin = m; swap(a.hand); f.add(m); } f.last[0] = 9; cab.add(f); this.pilot = f; for (const a of f.arms) if (a.finger) swap(a.finger);
+    // Monitores del costado, cada uno en su brazo sobre el mostrador, y la radio a la derecha del tablero. Sus pantallas se tocan
+    this.pads = { izq: new Monitor(), der: new Monitor(), radio: new RadioPad() }; this.touch = []; const k = new Kit(), box = (K, m, w, h, d, r, p, rot) => K.add(m, new RoundedBoxGeometry(w, h, d, 2, r), p, rot);
+    const pad = (id, w, h, parent, pos, rot, more) => { const g = new THREE.Group(), K = new Kit(); g.position.set(...pos); g.rotation.set(rot[0], rot[1], 0, 'YXZ'); box(K, 'frame', w + 0.034, h + 0.034, 0.03, 0.01, [0, 0, -0.0172]); more?.(K); const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h), SCREEN(this.pads[id].tex)); s.frustumCulled = false; s.userData.pad = id; g.add(adopt(K.build(c.mats), this.clean), s); parent.add(g); this.touch.push(s); };
+    for (const s of [-1, 1]) { pad(s < 0 ? 'izq' : 'der', 0.56, 0.35, cab, [s * 1.14, -0.09, -1.28], [-0.05, -s * 0.7], (K) => box(K, 'dash', 0.2, 0.14, 0.05, 0.012, [0, 0, -0.045])); const b = [s * 1.24, -0.52, -1.5], e = [s * 1.24, -0.13, -1.41]; k.add('dash', new THREE.CylinderGeometry(0.07, 0.08, 0.03, 24), b).bar('frame', b, e, 0.02, 14).add('dash', new THREE.SphereGeometry(0.032, 16, 12), e).bar('frame', e, [s * 1.17, -0.11, -1.32], 0.018, 12).bar('trim', [b[0], -0.4, -1.472], [b[0], -0.37, -1.465], 0.0225, 14); }
+    cab.add(adopt(k.build(c.mats), this.clean)); const keys = new Paint(); pilotKeys(keys); const kb = new THREE.Mesh(geometry(keys.done()), this.clean); kb.frustumCulled = false; cab.add(kb);
+    pad('radio', 0.212, 0.15, c.panel, [0.702, 0.098, 0.078], [-0.3, -0.42], (K) => { box(K, 'trim', 0.12, 0.006, 0.006, 0.002, [0, -0.098, -0.006]); K.bar('frame', [0, -0.05, -0.03], [-0.02, -0.2, -0.08], 0.018, 12); });
+  }
+  /** Pantalla que hay en la dirección dir desde el ojo: {id, u, v, at} con u, v de 0 a 1 desde arriba a la izquierda. null si no hay ninguna a mano */
+  hit(eye, dir) {
+    if (this.cabin === false || !this.touch) return null; const R = this.caster ||= new THREE.Raycaster(); R.set(eye, dir); R.far = 2.4; const h = R.intersectObjects(this.touch, false)[0]; return h ? { id: h.object.userData.pad, u: h.uv.x, v: 1 - h.uv.y, at: this.cab.worldToLocal(h.point.clone()) } : null;
+  }
+  /** Esquinas del video de ese monitor vistas desde el ojo, en ejes de la cámara: arriba izquierda, arriba derecha, abajo derecha, abajo izquierda */
+  frameOf(id, eye, quat) {
+    const s = this.touch?.find((o) => o.userData.pad === id); if (!s) return null; s.updateWorldMatrix(true, false); const { width: w, height: h } = s.geometry.parameters, inv = _iq.copy(quat).invert(), [a, b, c, d] = VIDEO;
+    return [[a, b], [c, b], [c, d], [a, d]].map(([u, v]) => s.localToWorld(new THREE.Vector3((u - 0.5) * w, (0.5 - v) * h, 0.001)).sub(eye).applyQuaternion(inv));
+  }
+  /** El piloto estira la mano hasta ese punto; fn corre cuando el dedo toca */
+  tap(at, fn) { const p = this.press; if (this.sit < 0.5 || !this.pilot) return fn(); if (p) { p.fn?.(); Object.assign(p, { fn, hold: 0 }); p.to.copy(at); } else this.press = { k: 0, to: at.clone(), at: at.clone(), fn, hold: 0 }; }
+  finger(dt) {
+    const p = this.press; if (!p) return; const on = this.sit > 0.5; if (!on) { p.fn?.(); this.press = null; return this.pilot.touch(null); }
+    p.k = clamp(p.k + (p.fn || p.hold > 0 ? dt / 0.3 : -dt / 0.38), 0, 1); p.at.lerp(p.to, 1 - Math.exp(-dt * 16)); if (p.fn && p.k === 1 && p.at.distanceTo(p.to) < 0.01) { const f = p.fn; p.fn = null; p.hold = 0.42; f(); } else if (!p.fn) p.hold -= dt;
+    if (p.k <= 0) { this.press = null; return this.pilot.touch(null); } this.pilot.touch(p.at, p.k * p.k * (3 - 2 * p.k));
+  }
+  /** Pantallas vivas. s.board: datos del juego · s.pages: qué muestra cada monitor · s.hover: la que está en la mira · s.radio · s.scan */
+  live(dt, s) {
+    const H = s.hover, side = (id) => (H?.id !== id ? 0 : s.pages?.[id] === 'video' && H.v > 0.14 ? tubeKey(H.u, H.v) : H.u < 0.5 ? -1 : 1), key = H?.id === 'radio' ? radioKey(H.u, H.v) : '', sig = `${side('izq')}${side('der')}${s.pages?.izq}${s.pages?.der}`; this.padT = (this.padT || 0) - dt; this.radT = (this.radT || 0) - dt; this.scanT = (this.scanT || 0) - dt;
+    if (this.pads && s.board && this.cabin !== false) {
+      if (this.padT <= 0 || sig !== this.padSig) { this.padT = s.quick ? 0.08 : 0.5; this.padSig = sig; const w = s.board(); for (const id of ['izq', 'der']) this.pads[id].draw(s.pages[id], w, side(id)); }
+      const push = this.press?.hold > 0.2 ? this.press.key : '', rs = `${key}${push}`; if (this.radT <= 0 || rs !== this.radSig) { const r = s.radio(); this.radT = r.on ? 0.1 : 0.5; this.radSig = rs; this.pads.radio.draw(r, key, push); }
+    }
+    if (this.scan && !s.seated && !s.tool && s.scan && this.scanT <= 0) { this.scanT = 0.25; this.scan.draw(s.scan(), this.time); }
   }
 
   // -------------------------------------------------------------- plano → geometría
   /** Huella de llaves y averías, que cambian sin que cambie deck.version */
   mark(deck) {
     let h = 7; const eat = (v) => { if (typeof v === 'string') for (let i = 0; i < v.length; i++) h = Math.imul(h, 31) + v.charCodeAt(i) | 0; else h = Math.imul(h, 31) + (v | 0) + 5 | 0; };
-    if (deck.valves) for (const k of deck.valves.keys()) { eat(k); eat(deck.valves.get(k) ? 1 : 2); } if (deck.faults) for (const f of deck.faults) { eat(f.kind); eat(f.line); eat(f.x); eat(f.z); eat(f.item); } return h;
+    if (deck.valves) for (const k of deck.valves.keys()) { eat(k); eat(deck.valves.get(k) ? 1 : 2); } if (deck.faults) for (const f of deck.faults) { eat(f.kind); eat(f.line); eat(f.x); eat(f.z); eat(f.h); eat(f.item); } return h;
   }
   setDeck(deck, fit = {}) {
     this.sig = this.mark(deck); KINDS.forEach((l, i) => { this.nets[i] = deck.nets(l); });
-    const k = `${deck.version}|${fit.motor}|${fit.tanque}|${fit.oxigeno}`; if (deck === this.deck && k === this.key) return; const t0 = performance.now(); this.deck = deck; this.key = k; this.fit = fit; let parts = 0;
+    const k = `${deck.version}|${fit.motor}|${fit.tanque}|${fit.oxigeno}|${fit.electro}`; if (deck === this.deck && k === this.key) return; const t0 = performance.now(); this.deck = deck; this.key = k; this.fit = fit; let parts = 0;
     const rk = (r) => key(r.i, r.j), doors = new Map(), gates = new Set(), spots = new Set(deck.spots().map(({ i, j }) => key(i, j))), missing = (m) => FIT[m.kind] !== undefined && fit[FIT[m.kind]] !== undefined && !fit[FIT[m.kind]];
     for (const d of deck.doors()) { doors.set(`${rk(d.a)}|${d.dir}`, d.b); doors.set(`${rk(d.b)}|${d.dir + 2}`, d.a); const g = deck.gate(d.b, d.a); gates.add(`${key(d.x, d.z)}|${key(...g)}`).add(`${key(...g)}|${key(d.x, d.z)}`); }
     this.doorOf = doors; // para saber qué salas se ven
+    const gate = this.gates = new Set([...gates].map((t) => t.split('|')[0])), pit = (r, kind) => deck.items.filter((m) => m.kind === kind && deck.roomAt(m.x, m.z) === r).map((m) => { const { tiles } = deck.shape(m), xs = tiles.map((t) => t[0] - S * r.i), zs = tiles.map((t) => t[1] - S * r.j - 2); return [Math.min(...xs) - 0.5, Math.max(...xs) + 0.5, Math.min(...zs) - 0.5, Math.max(...zs) + 0.5]; });
+    this.stairs = deck.items.filter((m) => MACH[m.kind].stair).map((m) => ({ up: MACH[m.kind].stair, room: deck.roomAt(m.x, m.z), to: deck.roomAt(m.x + MACH[m.kind].stair * WIDE, m.z), x: m.x, z: m.z })).filter((s) => s.to);
     const live = new Set(deck.items.map((m) => String(m.id))); for (const id of this.slots.keys()) if (!live.has(id)) this.slots.delete(id); const used = new Set(this.slots.values()); let free = 1; for (const id of live) if (!this.slots.has(id)) { while (used.has(free) && free < 255) free++; used.add(free); this.slots.set(id, free); }
     const put = (store, id, sig, list, x, z) => { // rehace una parte solo si cambió
       const old = store.get(id); if (old?.sig === sig) return; if (old) { this.scene.remove(old.mesh); old.mesh.geometry.dispose(); store.delete(id); } const l = list(); if (!l.length) return; parts++;
@@ -597,10 +730,10 @@ export class Interior {
     // Salas
     for (const r of deck.rooms) {
       const X = S * r.i, Z = S * r.j + 2, id = rk(r), sides = DIRS.map(([a, b], d) => { const n = doors.get(`${id}|${d}`); if (n) return ['door', false, n.type]; if (r.type === 'cabina') return [d === 3 ? 'window' : d === 1 ? 'plain' : 'side', d === 1 && spots.has(key(r.i, r.j + 1))]; return [d % 2 || deck.room(r.i + a, r.j + b) ? 'plain' : 'port', spots.has(key(r.i + a, r.j + b))]; });
-      const L = LOOK[r.type][1], o = ((r.i + 32) + 64 * r.j) * 4; for (let n = 0; n < 3; n++) this.roomData[o + n] = clamp(L[n] / 1.25, 0, 1) * 255; this.roomData[o + 3] = ['port', 'side'].reduce((f, w) => f | (sides[0][0] === w ? 1 : 0) | (sides[2][0] === w ? 2 : 0), 0);
+      const L = LOOK[r.type][1], o = ((r.i + 128) + 256 * r.j) * 4; for (let n = 0; n < 3; n++) this.roomData[o + n] = clamp(L[n] / 1.25, 0, 1) * 255; this.roomData[o + 3] = ['port', 'side'].reduce((f, w) => f | (sides[0][0] === w ? 1 : 0) | (sides[2][0] === w ? 2 : 0), 0);
       if (sides[0][0] === 'port') { pane(X + 2.55, Z - 1, 0.28); pane(X + 2.55, Z + 1, 0.28); } if (sides[2][0] === 'port') { pane(X - 2.55, Z - 1, 0.28); pane(X - 2.55, Z + 1, 0.28); } if (r.type === 'hangar') glass.plane('white', 1, 1, X, -0.2, Z, [-PI / 2, 0, 0]);
       if (r.type === 'cabina') { glass.plane('white', 4, 1.6, 0, 1.55, -0.55); for (const s of [-1, 1]) glass.plane('white', 1.6, 1.2, s * 2.55, 1.5, 1, [0, PI / 2, 0]); }
-      put(this.shells, id, r.type + JSON.stringify(sides), () => [{ o: made(`f:${r.type}`, (p) => floors(p, r.type)), x: X, z: Z, slot: 0 }, ...sides.flatMap(([kind, panel, to], d) => {
+      const up = pit(r, 'escalera'), down = pit(r, 'hueco'); put(this.shells, id, r.type + JSON.stringify([sides, up, down]), () => [{ o: made(`f:${r.type}:${JSON.stringify([up, down])}`, (p) => floors(p, r.type, up, down)), x: X, z: Z, slot: 0 }, ...sides.flatMap(([kind, panel, to], d) => {
         const n = kind === 'side' ? (d === 2 ? 1 : 2) : (Math.abs(r.i * 3 + r.j * 5) + d) % 4, q = (3 - d) & 3, at = { r: q, x: X, z: Z, slot: 0 }, out = [{ o: made(`w:${r.type}:${kind}:${+panel}:${n}`, (p) => wall(p, r.type, kind, panel, n)), ...at }];
         if (to) out.push({ o: made(`s:${to}`, (p) => { p.b(acc(LOOK[to][0]), 1.1, 0.125, 0.012, 0, 2.185, -2.392); p.b('graph', 1.04, 0.1, 0.012, 0, 2.185, -2.388); p.txt('tdark', ROOMS[to].name.toUpperCase(), 0.098, 0, 2.185, -2.38, [0, 0, 0], 1.0); }), ...at });
         if (kind !== 'window' && d % 2 === 0) out.push({ o: made(`n:${r.type}`, (p) => p.txt([0xa9a89f, 0.75, 0, 0, TEXT], ROOMS[r.type].name.toUpperCase(), 0.24, 0, 2.4, -2.248, [PI / 4, 0, 0], 2.6)), ...at }); return out;
@@ -610,11 +743,11 @@ export class Interior {
     const stubs = new Map(), sockets = new Map(), info = Object.fromEntries(KINDS.map((l) => [l, deck.nets(l)])), root = Object.fromEntries(KINDS.map((l) => [l, new Map()]));
     for (const m of deck.items) {
       const { tiles, ports } = deck.shape(m), own = new Set(tiles.map((t) => key(...t))), toward = (x, z) => DIRS.findIndex(([a, b]) => own.has(key(x + a, z + b))), list = []; sockets.set(m, list);
-      const join = (l, x, z, dir, g, io) => { const d = toward(x, z), t = `${l}|${key(x, z)}`, n = info[l].get(key(x, z)); if (d < 0) return; list.push([l, x, z, d, io]); if (n === undefined && !deck.lines[l].has(key(x, z))) return; if (!stubs.has(t)) stubs.set(t, []); if (!stubs.get(t).some((s) => s.d === d)) stubs.get(t).push({ d, g }); if (n !== undefined && g < 0 && (dir === 'out' || !root[l].has(n))) root[l].set(n, key(x, z)); };
+      const join = (l, x, z, dir, g, io) => { const d = toward(x, z), t = `${l}|${key(x, z)}`, on = deck.grounded(l, x, z), n = deck.netAt(l, x, z); if (d < 0) return; list.push([l, x, z, d, io]); if (!on.length) return; if (!stubs.has(t)) stubs.set(t, []); if (!stubs.get(t).some((s) => s.d === d)) stubs.get(t).push({ d, g }); if (n !== undefined && g < 0 && (dir === 'out' || !root[l].has(n))) root[l].set(n, on.find((t) => info[l].get(t) === n)); };
       for (const p of ports) join(p.line, p.x, p.z, p.dir, p.dir === 'in' ? 1 : -1, p.dir);
       for (const [q, l] of (MACH[m.kind].touch || []).entries()) {
-        const [cx, cz] = [tiles.reduce((s, t) => s + t[0], 0) / tiles.length, tiles.reduce((s, t) => s + t[1], 0) / tiles.length], best = new Map(); let dead = null; for (const t of deck.around(m)) { const n = info[l].get(key(...t)), w = Math.hypot(t[0] - cx, t[1] - cz); if (n !== undefined && !(best.get(n)?.w <= w)) best.set(n, { t, w }); if (n === undefined && deck.lines[l].has(key(...t)) && !(dead?.w <= w)) dead = { t, w }; }
-        const outs = (n) => deck.items.some((o) => deck.shape(o).ports.some((p) => p.line === l && p.dir === 'out' && info[l].get(key(p.x, p.z)) === n)); for (const [n, { t }] of best) join(l, ...t, '', l === 'cable' ? (MACH[m.kind].gen ? -1 : 1) : m.kind === 'o2' || outs(n) ? 1 : -1, '');
+        const [cx, cz] = [tiles.reduce((s, t) => s + t[0], 0) / tiles.length, tiles.reduce((s, t) => s + t[1], 0) / tiles.length], best = new Map(); let dead = null; for (const t of deck.around(m)) { const n = deck.netAt(l, ...t), w = Math.hypot(t[0] - cx, t[1] - cz); if (n !== undefined && !(best.get(n)?.w <= w)) best.set(n, { t, w }); if (n === undefined && deck.grounded(l, ...t).length && !(dead?.w <= w)) dead = { t, w }; }
+        const outs = (n) => deck.items.some((o) => deck.shape(o).ports.some((p) => p.line === l && p.dir === 'out' && deck.netAt(l, p.x, p.z) === n)); for (const [n, { t }] of best) join(l, ...t, '', l === 'cable' ? (MACH[m.kind].gen ? -1 : 1) : m.kind === 'o2' || outs(n) ? 1 : -1, '');
         if (dead && ![...best.values()].some((b) => b.w <= dead.w)) join(l, ...dead.t, '', l === 'cable' && MACH[m.kind].gen ? -1 : 1, ''); // la baldosa averiada sigue unida, sin flujo
         else if (!best.size) { const M = MACH[m.kind], a = turn([q ? M.w - 1 : 0, M.d], m.r), [ox, oz] = offset(m.kind, m.x, m.z, m.r); join(l, a[0] + ox, a[1] + oz, '', 1, ''); }
       }
@@ -630,17 +763,19 @@ export class Interior {
     }
     // Líneas: la distancia al origen de la red da el sentido de los pulsos
     const far = {}; for (const l of KINDS) {
-      const D = far[l] = new Map(), M = deck.lines[l]; for (const [k, n] of info[l]) if (!root[l].has(n)) root[l].set(n, k);
-      for (const start of root[l].values()) { const go = [start]; D.set(start, 0); for (let i = 0; i < go.length; i++) { const [x, z] = at(go[i]); DIRS.forEach(([a, b], d) => { const u = key(x + a, z + b); if (M.get(go[i]) & 1 << d && M.has(u) && !D.has(u) && info[l].get(u) === info[l].get(go[i])) { D.set(u, D.get(go[i]) + 1); go.push(u); } }); } }
-      for (const [k, bits] of M) if (info[l].get(k) === undefined) { const [x, z] = at(k); let d = 0; DIRS.forEach(([a, b], n) => { if (bits & 1 << n) d = Math.max(d, D.get(key(x + a, z + b)) || 0); }); D.set(k, d + 1); }
+      const D = far[l] = new Map(), M = deck.lines[l], ties = deck.ties(l); for (const [k, n] of info[l]) if (!root[l].has(n)) root[l].set(n, k);
+      for (const start of root[l].values()) { const go = [start]; D.set(start, 0); for (let i = 0; i < go.length; i++) { const [x, z, h] = at(go[i]), add = (u, k) => { if (M.has(u) && !D.has(u) && info[l].get(u) === info[l].get(go[i])) { D.set(u, D.get(go[i]) + k); go.push(u); } }; DIRS.forEach(([a, b], d) => { if (M.get(go[i]) & 1 << d) add(node(x + a, z + b, h), 1); }); for (const u of ties.get(go[i]) || []) { const [p, q] = at(u); if (q === z && (p - x) % WIDE === 0) add(u, 2); } } }
+      for (const [k, bits] of M) if (info[l].get(k) === undefined) { const [x, z, h] = at(k); let d = 0; DIRS.forEach(([a, b], n) => { if (bits & 1 << n) d = Math.max(d, D.get(node(x + a, z + b, h)) || 0); }); D.set(k, d + 1); }
     }
-    const lines = new Map(deck.rooms.map((r) => [rk(r), []])); for (const l of KINDS) for (const [k, bits] of deck.lines[l]) {
-      const [x, z] = at(k), room = deck.roomAt(x, z); if (!room) continue; const D = far[l].get(k) || 0, arms = [];
-      DIRS.forEach(([a, b], d) => { const u = key(x + a, z + b); if (!(bits & 1 << d) || !deck.lines[l].has(u)) return; arms.push({ d, len: 0.5, g: Math.sign((far[l].get(u) || 0) - D) || 1, wall: deck.roomAt(x + a, z + b) === room ? '' : gates.has(`${k}|${u}`) ? 'door' : 'wall' }); });
+    const lines = new Map(deck.rooms.map((r) => [rk(r), []])), rise = Object.fromEntries(KINDS.map((l) => [l, new Set(deck.risers(l).flatMap(([[x, z]]) => [key(x, z), key(x + WIDE, z)]))])); for (const l of KINDS) for (const [k, bits] of deck.lines[l]) {
+      const [x, z, h] = at(k), room = deck.roomAt(x, z); if (!room) continue; const D = far[l].get(k) || 0, arms = [], net = info[l].get(k) !== undefined ? info[l].get(k) % DEAD : DEAD, flat = key(x, z);
+      DIRS.forEach(([a, b], d) => { const u = node(x + a, z + b, h); if (!(bits & 1 << d) || !deck.lines[l].has(u)) return; arms.push({ d, len: 0.5, g: Math.sign((far[l].get(u) || 0) - D) || 1, wall: deck.roomAt(x + a, z + b) === room ? '' : gates.has(`${flat}|${key(x + a, z + b)}`) ? 'door' : 'wall' }); });
+      const on = deck.grounded(l, x, z), first = on[0] === k; if (first && rise[l].has(flat)) { const low = deck.roomAt(x + WIDE, z) && rise[l].has(key(x + WIDE, z)), o = deck.grounded(l, x + (low ? WIDE : -WIDE), z)[0], X = x + LANE[l], Z = z + LANE[l], y = LINE_Y[l]; lines.get(rk(room)).push({ l, h: 3, net, A: [X, y, Z], hoses: [[low ? [[X, y, Z], [X, RISE, Z]] : [[X, y, Z], [X, -0.1, Z]], [D, low ? far[l].get(o) || 0 : D + 0.1]]], bends: [], rings: [[[X, low ? HIGH : 0.01, Z], 'y']], joint: true, along: 'x', wall: [] }); }
+      if (h) { const F = `${l}|${flat}`, st = stubs.get(F) || [], join = bits & DROP && (st.length || on.length > 1 || rise[l].has(flat)), d = first ? D + 1 : on.length ? (far[l].get(on[0]) || 0) + (at(on[0])[2] ? 1 : 0) : 0; if (join && first && st.length) lines.get(rk(room)).push([l, x, z, st.map((s) => ({ d: s.d, g: s.g, len: 0.5 + INSET - LANE[l] * (DIRS[s.d][0] + DIRS[s.d][1]), wall: '' })), D + 1, net]); lines.get(rk(room)).push(route(deck, l, h, x, z, arms, D, net, join ? d : null, gate)); continue; }
       for (const s of stubs.get(`${l}|${k}`) || []) if (!arms.some((a) => a.d === s.d)) arms.push({ d: s.d, g: s.g, len: 0.5 + INSET - LANE[l] * (DIRS[s.d][0] + DIRS[s.d][1]), wall: '' });
-      lines.get(rk(room)).push([l, x, z, arms, D, info[l].has(k) && info[l].get(k) !== undefined ? info[l].get(k) % DEAD : DEAD]);
+      lines.get(rk(room)).push([l, x, z, arms, D, net]);
     }
-    for (const r of deck.rooms) { const l = lines.get(rk(r)); put(this.pipes, rk(r), JSON.stringify(l), () => { if (!l.length) return []; const p = new Paint(); for (const t of l) tile(p, ...t); return [{ o: p.done() }]; }, S * r.i, S * r.j + 2); }
+    for (const r of deck.rooms) { const l = lines.get(rk(r)); put(this.pipes, rk(r), JSON.stringify(l), () => { if (!l.length) return []; const p = new Paint(); for (const t of l) if (t.l) high(p, t); else tile(p, ...t); return [{ o: p.done() }]; }, S * r.i, S * r.j + 2); }
     for (const store of [this.shells, this.machs, this.pipes]) for (const [id, o] of store) if (!byRoom.has(id)) { this.scene.remove(o.mesh); o.mesh.geometry.dispose(); store.delete(id); }
     this.roomTex.needsUpdate = true; this.glass.geometry.dispose(); this.glass.geometry = geometry(glass.done()); this.shadow(deck, missing); this.moving(deck, missing); this.trouble(deck); this.planT = 0; this.ghostKey = this.focusKey = ' ';
     this.stats = { build: performance.now() - t0, parts };
@@ -675,12 +810,13 @@ export class Interior {
   /** Llaves de paso y averías */
   trouble(deck) {
     if (this.extra) { this.scene.remove(this.extra); this.extra.geometry.dispose(); this.extra = null; } for (const k of this.knocks) this.scene.remove(k.mesh); this.knocks = []; const list = [], from = [], how = [], pos = [], idx = [];
-    const axis = (l, x, z) => ((deck.lines[l]?.get(key(x, z)) || 0) & 5 ? 1 : 0), puff = (n, kind, p, dx = 0, dz = 0) => { for (let i = 0; i < n; i++) { const b = from.length / 3; for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { pos.push(u, v, 0); from.push(...p); how.push(i / n + 0.013 * i, kind, dx, dz); } idx.push(b, b + 1, b + 2, b, b + 2, b + 3); } };
-    if (deck.valves) for (const [k, open] of deck.valves) { const [l, t] = k.split('|'); if (!t || LANE[l] === undefined) continue; const [x, z] = at(t); list.push({ o: valve(l, !!open), r: axis(l, x, z), x: x + LANE[l], z: z + LANE[l] }); }
+    const axis = (l, x, z, h) => ((deck.lines[l]?.get(node(x, z, h)) || 0) & 5 ? 1 : 0), spot = (l, x, z, h) => { const p = anchor(deck, l, h || 0, x, z, this.gates); p[1] -= LINE_Y[l]; return p; }, puff = (n, kind, p, dx = 0, dz = 0) => { for (let i = 0; i < n; i++) { const b = from.length / 3; for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { pos.push(u, v, 0); from.push(...p); how.push(i / n + 0.013 * i, kind, dx, dz); } idx.push(b, b + 1, b + 2, b, b + 2, b + 3); } };
+    if (deck.valves) for (const [k, open] of deck.valves) { const [l, t] = k.split('|'); if (!t || LANE[l] === undefined) continue; const [x, z, h] = at(t), p = spot(l, x, z, h); list.push({ o: valve(l, !!open), r: axis(l, x, z, h), x: p[0], y: p[1], z: p[2] }); }
     for (const f of deck.faults || []) {
       if (f.kind === 'filtro') { const m = deck.items.find((o) => String(o.id) === String(f.item)); if (!m) continue; const { tiles } = deck.shape(m), n = tiles.length; puff(24, 2, [tiles.reduce((s, t) => s + t[0], 0) / n, (HEIGHT[m.kind] || 1.4) - 0.06, tiles.reduce((s, t) => s + t[1], 0) / n]); continue; }
-      if (LANE[f.line] === undefined || f.x === undefined) continue; const X = f.x + LANE[f.line], Z = f.z + LANE[f.line], r = axis(f.line, f.x, f.z), o = broken(f.kind, f.line), y = LINE_Y[f.line];
-      if (f.kind === 'atasco') { const mesh = new THREE.Mesh(shared(`a:${f.line}`, () => geometry(o)), this.clean); mesh.position.set(X, 0, Z); mesh.rotation.y = r * PI / 2; this.scene.add(mesh); this.knocks.push({ mesh, x: X, z: Z, s: f.x * 1.7 + f.z }); } else list.push({ o, r, x: X, z: Z });
+      if (f.kind === 'brecha') { list.push({ o: shared('brecha', torn), r: f.id & 3, x: f.x, y: 0, z: f.z }); puff(40, 1, [f.x, 0.12, f.z], 0.12, 0.12); this.glows.push({ pos: [f.x, 0.5, f.z], color: [0.9, 0.1, 0.04], k: () => (0.5 + 0.5 * Math.sin((this.time % 3600) * 7)) ** 3 }); continue; }
+      if (LANE[f.line] === undefined || f.x === undefined) continue; const [X, up, Z] = spot(f.line, f.x, f.z, f.h), r = axis(f.line, f.x, f.z, f.h), o = broken(f.kind, f.line), y = LINE_Y[f.line] + up;
+      if (f.kind === 'atasco') { const mesh = new THREE.Mesh(shared(`a:${f.line}`, () => geometry(o)), this.clean); mesh.position.set(X, up, Z); mesh.rotation.y = r * PI / 2; this.scene.add(mesh); this.knocks.push({ mesh, x: X, y: up, z: Z, s: f.x * 1.7 + f.z }); } else list.push({ o, r, x: X, y: up, z: Z });
       if (f.kind === 'corte') puff(30, 0, [X, y + 0.03, Z], f.x + f.z * 0.37); else if (f.kind === 'fuga') puff(34, 1, [X, y + 0.04, Z], r ? 0.1 : 0.45, r ? 0.45 : 0.1);
       this.glows.push({ pos: [X, y + 0.3, Z], color: f.kind === 'corte' ? [0.9, 0.7, 0.4] : [0.8, 0.07, 0.03], k: f.kind === 'corte' ? () => (Math.sin(this.time * 47) * Math.sin(this.time * 13.1) > 0.25 ? 1 : 0.05) : () => (0.5 + 0.5 * Math.sin((this.time % 3600) * 7)) ** 3 });
     }
@@ -700,62 +836,69 @@ export class Interior {
     KINDS.forEach((l, r) => { for (let n = 0, N = Math.min(DEAD, s.flow?.[l]?.length || 0), o = 256 * 4 * (r + 1) + 3; n < 256; n++, o += 4) st[o] = approach(st[o], n < N && s.flow[l][n] ? 1 : 0, k); }); this.stateTex.needsUpdate = true;
     this.spin.forEach((p, i) => { p.v = approach(p.v, this.workOf(p.id), 1 - Math.exp(-dt * 1.2)); p.a = (p.a + p.v * 26 * dt) % (2 * PI); this.rotor.setMatrixAt(i, _m.makeRotationZ(p.a).premultiply(p.m)); }); if (this.spin.length) this.rotor.instanceMatrix.needsUpdate = true;
     for (const o of this.movers) { o.t += this.workOf(o.id) * dt; for (const [m, move] of o.list) move(m, o.t); } this.puffs.material.uniforms.uTime.value = T % 600;
-    for (const o of this.knocks) { const p = (T * 1.9 + o.s) % 1, q = p < 0.3 ? Math.exp(-p * 16) * Math.sin(p * 95) : 0; o.mesh.position.set(o.x + q * 0.012, Math.abs(q) * 0.014, o.z + q * 0.009); }
+    for (const o of this.knocks) { const p = (T * 1.9 + o.s) % 1, q = p < 0.3 ? Math.exp(-p * 16) * Math.sin(p * 95) : 0; o.mesh.position.set(o.x + q * 0.012, o.y + Math.abs(q) * 0.014, o.z + q * 0.009); }
     if (this.pilot) { // con el piloto de pie, la butaca corre hacia el tablero y deja el paso
-      const g = this.pilot, on = this.sit > 0.5; g.body.visible = on; for (const a of g.arms) a.skin.visible = a.hand.visible = on; g.chair.position.z = -0.36 * (1 - this.sit);
-      this.cockpit.levers.forEach((l, i) => { const q = grip(this.helm, i, _g); l.position.copy(q.pos); l.quaternion.copy(q.quat); }); if (on) { g.pose(this.helm); g.body.rotation.z = -this.helm.roll * 0.02; }
+      const g = this.pilot, on = this.sit > 0.5; g.body.visible = on; for (const a of g.arms) { a.skin.visible = on; a.hand.visible = on && !a.point; if (a.finger) a.finger.visible = on && a.point; } g.chair.position.z = -0.36 * (1 - this.sit);
+      this.cockpit.levers.forEach((l, i) => { const q = grip(this.helm, i, _g); l.position.copy(q.pos); l.quaternion.copy(q.quat); }); if (on) g.pose(this.helm); this.finger(dt); if (on) { g.body.rotation.z = -this.helm.roll * 0.02; }
       this.shown -= dt; if (this.shown <= 0 && s.screens && this.cabin !== false) { this.shown = 0.2; this.cockpit.draw(s.screens); }
     }
-    this.u.uDim.value = 1 - 0.5 * this.sit; this.carry(dt, s); this.planT -= dt; if (this.planT <= 0 && this.cabin !== false) { this.planT = 1; if (s.page) this.page.show(s.page()); }
+    this.u.uDim.value = 1 - 0.5 * this.sit; this.carry(dt, s); this.live(dt, s); this.planT -= dt; if (this.planT <= 0 && this.cabin !== false) { this.planT = 1; if (s.page) this.page.show(s.page()); }
     for (const m of [this.frame.material, this.ghostMat, this.floorMat, this.volMat]) m.uniforms.uTime.value = T;
   }
   /** Manos y herramienta, con vaivén al caminar; al cambiar bajan y suben con la nueva */
   carry(dt, s) {
-    const want = s.tool ? (TOOLS.includes(s.tool) ? s.tool : 'plano') : null, walk = clamp(s.walk || 0, 0, 1); this.bob = approach(this.bob, walk, 1 - Math.exp(-dt * 8)); this.step += dt * (4 + 5 * walk) * (walk > 0.02 ? 1 : 0);
-    if (want !== this.tool) { this.swap = Math.min(1, this.swap + dt * 6); if (this.swap >= 1 || this.tool === undefined) { this.tool = want; if (!this.hands.has(want)) { const g = buildHands(want), m = adopt(g, this.clean); g.traverse((o) => o.geometry?.dispose()); this.hands.set(want, m); } this.hold.clear(); this.hold.add(this.hands.get(want)); } } else this.swap = Math.max(0, this.swap - dt * 5);
-    this.sway = [Math.sin(this.step) * 0.011 * this.bob + Math.sin(this.time * 0.9) * 0.002, -Math.abs(Math.cos(this.step)) * 0.014 * this.bob - this.swap * 0.3 - this.sit * 0.4 + Math.sin(this.time * 1.3) * 0.002, Math.sin(this.step * 0.5) * 0.004 * this.bob];
+    const want = s.tool ? (TOOLS.includes(s.tool) ? s.tool : 'plano') : null, walk = clamp(s.walk || 0, 0, 1); this.bob = approach(this.bob, walk, 1 - Math.exp(-dt * 8)); const p = this.step = (s.step || 0) * PI / STRIDE; // el mismo paso que mueve la vista y que suena
+    if (want !== this.tool) { this.swap = Math.min(1, this.swap + dt * 6); if (this.swap >= 1 || this.tool === undefined) { this.tool = want; if (!this.hands.has(want)) { const g = buildHands(want), m = new THREE.Group(); m.add(adopt(g, this.clean)); g.traverse((o) => o.geometry?.dispose()); if (!want) { this.scan = new Scanner(); const s = new THREE.Mesh(new THREE.PlaneGeometry(SCAN.w, SCAN.h), SCREEN(this.scan.tex)); s.position.set(...SCAN.pos); s.rotation.x = SCAN.tilt; s.frustumCulled = false; m.add(s); } this.hands.set(want, m); } this.hold.clear(); this.hold.add(this.hands.get(want)); } } else this.swap = Math.max(0, this.swap - dt * 5);
+    this.sway = [Math.sin(p) * 0.011 * this.bob + Math.sin(this.time * 0.9) * 0.002, -Math.abs(Math.sin(p - 0.45)) * 0.012 * this.bob - this.swap * 0.3 - this.sit * 0.4 + Math.sin(this.time * 1.3) * 0.002, Math.sin(p) * 0.003 * this.bob];
   }
 
   // -------------------------------------------------------------- vista previa y realce
   preview(p) {
-    const k = p ? JSON.stringify([p.machine, p.x, p.z, p.r, p.line, p.tiles, p.room, p.ok]) : ''; if (k === this.ghostKey) return; this.ghostKey = k; const g = this.ghost; g.visible = !!p; for (const o of g.children) if (!o.userData.keep) o.geometry.dispose(); g.clear(); if (!p) return;
-    const ok = p.ok ?? !!p.room, col = ok ? OK : NO; for (const m of [this.ghostMat, this.floorMat, this.volMat]) m.uniforms.uColor.value.set(col); const mesh = (o, mat, order = 6) => { const m = new THREE.Mesh(o.isBufferGeometry ? o : geometry(o), mat); m.frustumCulled = false; m.renderOrder = order; g.add(m); return m; }, floor = new Paint();
+    const k = p ? JSON.stringify([p.machine, p.x, p.z, p.r, p.line, p.h, p.tiles, p.room, p.ok, p.part]) : ''; if (k === this.ghostKey) return; this.ghostKey = k; const g = this.ghost; g.visible = !!p; for (const o of g.children) if (!o.userData.keep) o.geometry.dispose(); g.clear(); if (!p) return;
+    const ok = p.ok ?? !!p.room, col = p.part ? '#ffb454' : ok ? OK : NO; for (const m of [this.ghostMat, this.floorMat, this.volMat]) m.uniforms.uColor.value.set(col); const mesh = (o, mat, order = 6) => { const m = new THREE.Mesh(o.isBufferGeometry ? o : geometry(o), mat); m.frustumCulled = false; m.renderOrder = order; g.add(m); return m; }, floor = new Paint();
     const pad = (x, z) => { for (const [a, b] of DIRS) floor.b('white', a ? 0.035 : 0.92, 0.012, a ? 0.92 : 0.035, x + a * 0.445, 0.012, z + b * 0.445, { r: 0.002 }); floor.plane('white', 0.8, 0.8, x, 0.012, z, [-PI / 2, 0, 0]); };
     if (p.machine) { const r = p.r & 3, [x, z] = offset(p.machine, p.x, p.z, r), list = [{ o: machine(p.machine), r, x, z }], s = shape(p.machine, p.x, p.z, r); for (const t of s.tiles) pad(...t); // chevron: hacia dónde queda el frente
       const M = MACH[p.machine], [a, b] = turn([(M.w - 1) / 2, M.d - 0.38], r), [u, v] = turn([0, 1], r), X = a + x, Z = b + z; floor.raw('white', [X - v * 0.2, 0.014, Z + u * 0.2, X + v * 0.2, 0.014, Z - u * 0.2, X + u * 0.26, 0.014, Z + v * 0.26], [0, 1, 0, 0, 1, 0, 0, 1, 0], [0, 1, 2]);
       const ports = new Paint(); for (const q of s.ports) { const own = new Set(s.tiles.map((t) => key(...t))), d = DIRS.findIndex(([m, n]) => own.has(key(q.x + m, q.z + n))), [m, n] = DIRS[d], l = q.line, px = q.x + (m ? 0 : LANE[l]), pz = q.z + (n ? 0 : LANE[l]); ports.hose([LINE_C[l], 0.4, 0, 0.25], [[px + m * 0.57, LINE_Y[l] + 0.06, pz + n * 0.57], [px - m * 0.1, LINE_Y[l] + 0.06, pz - n * 0.1]], LINE_R[l], 10, null, true); }
       mesh(merge(list), this.ghostMat); if (ports.n) mesh(ports.done(), this.paint, 0); }
-    else if (p.line) { const l = p.line, line = new Paint(), T = p.tiles || []; T.forEach(([x, z], i) => { pad(x, z); const arms = []; for (const n of [T[i - 1], T[i + 1]]) if (n) { const d = DIRS.findIndex(([a, b]) => x + a === n[0] && z + b === n[1]); if (d >= 0) arms.push({ d, len: 0.5, g: 1, wall: '' }); } tile(line, l, x, z, arms, i, 0); }); if (T.length) mesh(line.done(), this.ghostMat); }
+    else if (p.line) { const l = p.line, line = new Paint(), T = p.tiles || []; T.forEach(([x, z], i) => { pad(x, z); const arms = []; for (const n of [T[i - 1], T[i + 1]]) if (n) { const d = DIRS.findIndex(([a, b]) => x + a === n[0] && z + b === n[1]); if (d >= 0) arms.push({ d, len: 0.5, g: 1, wall: '' }); } if (p.h) { arms.forEach((a) => { const [u, v] = DIRS[a.d]; a.wall = this.deck.roomAt(x + u, z + v) === this.deck.roomAt(x, z) ? '' : 'wall'; }); high(line, route(this.deck, l, p.h, x, z, arms, i, 0, i && i < T.length - 1 ? null : i, this.gates)); } else tile(line, l, x, z, arms, i, 0); }); if (T.length) mesh(line.done(), this.ghostMat); }
     else if (p.room) { const { type, i, j } = p.room, b = new THREE.Mesh(this.frame.geometry, this.volMat); b.userData.keep = true; b.scale.set(4.9, HIGH, 4.9); b.position.set(S * i, HIGH / 2, S * j + 2); this.volMat.uniforms.uSize.value.copy(b.scale); b.frustumCulled = false; b.renderOrder = 7; g.add(b); const f = ROOMS[type]?.fixed || [], list = f.map(([kind, x, z, r]) => { const [ox, oz] = offset(kind, S * i + x, S * j + z, r); return { o: machine(kind), r, x: ox, z: oz }; }); if (list.length) { this.xray ||= HOLO({ depthTest: false }); this.xray.uniforms.uColor.value.set(col); this.xray.uniforms.uFill.value = 0.04; mesh(merge(list), this.xray, 7); } }
     if (floor.n) mesh(floor.done(), this.floorMat);
   }
   focus(f) {
-    const item = f?.item && typeof f.item !== 'object' ? this.deck?.get(f.item) : f?.item, k = item ? `m${item.id}` : f?.tile ? `t${f.tile}` : f?.wall ? `w${f.wall.i},${f.wall.j},${f.wall.room.i},${f.wall.room.j}` : ''; if (k === this.focusKey) return; this.focusKey = k; const m = this.frame, b = m.scale; m.visible = !!k; this.u.uFocus.value = item ? this.slots.get(String(item.id)) || 0 : 0;
+    let item = f?.item && typeof f.item !== 'object' ? this.deck?.get(f.item) : f?.item; if (item && MACH[item.kind].stair) item = null; const k = item ? `m${item.id}` : f?.tile ? `t${f.tile},${f.h || 0},${f.line}` : f?.wall ? `w${f.wall.i},${f.wall.j},${f.wall.room.i},${f.wall.room.j}` : ''; if (k === this.focusKey) return; this.focusKey = k; const m = this.frame, b = m.scale; m.visible = !!k; this.u.uFocus.value = item ? this.slots.get(String(item.id)) || 0 : 0;
     if (item) { const { tiles } = shape(item.kind, item.x, item.z, item.r), xs = tiles.map((t) => t[0]), zs = tiles.map((t) => t[1]), h = (HEIGHT[item.kind] || 1.4) + 0.06; b.set(Math.max(...xs) - Math.min(...xs) + 0.96, h, Math.max(...zs) - Math.min(...zs) + 0.96); m.position.set((Math.max(...xs) + Math.min(...xs)) / 2, h / 2 + 0.005, (Math.max(...zs) + Math.min(...zs)) / 2); }
+    else if (f?.tile && f.h) { const p = anchor(this.deck, f.line, f.h, ...f.tile, this.gates), w = LINE_R[f.line] * 2 + 0.16, r = (this.deck.lines[f.line].get(node(...f.tile, f.h)) || 0) & 5; b.set(r ? 0.98 : w, w, r ? w : 0.98); m.position.set(...p); }
     else if (f?.tile) { b.set(0.98, f.line === 'tubo' ? 0.36 : 0.2, 0.98); m.position.set(f.tile[0], b.y / 2 + 0.005, f.tile[1]); }
     else if (f?.wall) { const { i, j, room } = f.wall, a = i - room.i, c = j - room.j; b.set(a ? 0.2 : 1.56, 2.12, a ? 1.56 : 0.2); m.position.set(S * room.i + a * 2.38, 1.07, S * room.j + 2 + c * 2.38); }
     m.material.uniforms.uSize.value.copy(b); m.material.uniforms.uFill.value = f?.wall ? 0.06 : f?.tile ? 0.1 : 0.015;
   }
 
   /** Salas que se ven desde el ojo, pasando de puerta en puerta */
-  seen(eye) {
-    const d = this.deck, here = d.roomAt(Math.round(eye.x), Math.round(eye.z)), out = new Set(); if (!here) return null; const M = _m.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
+  seen(eye, from = null) {
+    const d = this.deck, here = from || [d.roomAt(Math.round(eye.x), Math.round(eye.z))], out = new Set(); if (!here[0]) return null; const M = _m.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
     const go = (r, box, from, n) => { out.add(key(r.i, r.j)); if (n > 14) return; for (let q = 0; q < 4; q++) { const to = this.doorOf.get(`${key(r.i, r.j)}|${q}`); if (!to || to === from) continue; const [a, b] = DIRS[q], X = S * r.i + a * 2.5, Z = S * r.j + 2 + b * 2.5; let u0 = 9, u1 = -9, v0 = 9, v1 = -9, near = 0;
       for (const s of [-0.72, 0.72]) for (const y of [0, 2.12]) { const x = X + (a ? 0 : s), z = Z + (b ? 0 : s), w = M[3] * x + M[7] * y + M[11] * z + M[15]; if (w < 0.05) { near++; continue; } const u = (M[0] * x + M[4] * y + M[8] * z + M[12]) / w, v = (M[1] * x + M[5] * y + M[9] * z + M[13]) / w; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
       if (near === 4) { if (Math.hypot(eye.x - X, eye.z - Z) > 0.9) continue; go(to, box, r, n + 1); continue; } const c = near ? box : [Math.max(box[0], u0), Math.min(box[1], u1), Math.max(box[2], v0), Math.min(box[3], v1)]; if (c[0] < c[1] && c[2] < c[3]) go(to, c, r, n + 1); } };
-    go(here, [-1, 1, -1, 1], null, 0); return out;
+    for (const r of here) go(r, [-1, 1, -1, 1], null, 0); return out;
   }
   render(renderer, camera, eye, quat, sunDir, light = 1) {
-    if (!this.deck) return; const c = this.camera; if (c.fov !== camera.fov || c.aspect !== camera.aspect) { c.fov = camera.fov; c.aspect = camera.aspect; c.updateProjectionMatrix(); } c.position.copy(eye); c.quaternion.copy(quat); c.updateMatrixWorld(); this.eye = eye;
-    const see = this.seen(eye); // de adelante hacia atrás, y las paredes al final: lo tapado no se pinta
+    if (!this.deck) return; const c = this.camera; if (c.fov !== camera.fov || c.aspect !== camera.aspect) { c.fov = camera.fov; c.aspect = camera.aspect; c.updateProjectionMatrix(); } c.quaternion.copy(quat); this.eye = eye; const auto = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth(); let calls = 0; const see = this.look(eye, null, sunDir, light); if (this.cockpit) this.cockpit.panel.scale.setScalar(approach(1, Math.min(1, Math.tan(c.fov * PI / 360) * c.aspect * 0.86 * 0.96 / 0.6), this.sit)); // en ventana angosta, las tres pantallas entran igual
+    let cabin = this.cab.visible; renderer.render(this.scene, c); calls += renderer.info.render.calls;
+    // Por las escaleras se ve el otro piso: la misma escena desde el ojo corrido a sus coordenadas
+    _n.set(0, 0, -1).applyQuaternion(quat); const nx = _n.x, nz = _n.z; for (const dir of [1, -1]) { const to = new Set(); for (const s of this.stairs || []) if (s.up === dir && (!see || see.has(key(s.room.i, s.room.j))) && (Math.hypot(s.x - eye.x, s.z - eye.z) < 3 || nx * (s.x - eye.x) + nz * (s.z - eye.z) > -1.5)) to.add(s.to); if (!to.size) continue; this.look(_far.set(eye.x + dir * WIDE, eye.y - dir * RISE, eye.z), [...to], sunDir, light); cabin ||= this.cab.visible; renderer.render(this.scene, c); calls += renderer.info.render.calls; }
+    this.cabin = cabin;
+    if (this.sit < 0.6 && this.sway) { c.position.copy(eye); c.updateMatrixWorld(); const [x, y, z] = this.sway; this.hold.position.set(x, y, z).applyQuaternion(quat).add(eye); this.hold.quaternion.copy(quat); renderer.clearDepth(); renderer.render(this.top, c); calls += renderer.info.render.calls; } this.stats.calls = calls; renderer.autoClear = auto;
+  }
+  /** Pone el ojo y prende solo lo que se ve desde ahí. from: salas por las que se empieza a mirar */
+  look(eye, from, sunDir, light) {
+    const c = this.camera; c.position.copy(eye); c.updateMatrixWorld(); const see = this.seen(eye, from); // de adelante hacia atrás, y las paredes al final: lo tapado no se pinta
     [this.machs, this.pipes, this.shells].forEach((store, n) => { for (const [id, o] of store) { const m = o.mesh, c = m.geometry.boundingSphere.center; m.visible = !see || see.has(id); m.renderOrder = -900 + Math.round(Math.hypot(c.x - eye.x, c.z - eye.z)) * 3 + n; } });
-    this.cabin = this.cab.visible = this.screen.visible = !see || see.has('0,0'); if (this.cockpit) this.cockpit.panel.scale.setScalar(approach(1, Math.min(1, Math.tan(c.fov * PI / 360) * c.aspect * 0.86 * 0.96 / 0.6), this.sit)); // en ventana angosta, las tres pantallas entran igual
+    this.cab.visible = this.screen.visible = !see || see.has('0,0');
     const U = this.u; U.uEye.value.copy(eye); U.uSun.value.copy(sunDir).normalize(); U.uSunK.value = light; const D = this.nearD ||= new Float64Array(4), G = this.nearG ||= [null, null, null, null]; D.fill(22); G.fill(null);
     for (const g of this.glows) { const d = Math.hypot(g.pos[0] - eye.x, g.pos[2] - eye.z); let i = 3; if (d >= D[3]) continue; while (i > 0 && D[i - 1] > d) { D[i] = D[i - 1]; G[i] = G[i - 1]; i--; } D[i] = d; G[i] = g; } // las cuatro más cercanas
-    for (let i = 0; i < 4; i++) { const o = G[i], p = U.uDynP.value[i]; if (o) { p.set(o.pos[0], o.pos[1], o.pos[2], 1); U.uDynC.value[i].set(o.color[0], o.color[1], o.color[2]).multiplyScalar(o.k()); } else p.w = 0; }
-    const auto = renderer.autoClear; renderer.autoClear = false; renderer.clearDepth(); renderer.render(this.scene, c); let calls = renderer.info.render.calls;
-    if (this.sit < 0.6 && this.sway) { const [x, y, z] = this.sway; this.hold.position.set(x, y, z).applyQuaternion(quat).add(eye); this.hold.quaternion.copy(quat); renderer.clearDepth(); renderer.render(this.top, c); calls += renderer.info.render.calls; } this.stats.calls = calls; renderer.autoClear = auto;
+    for (let i = 0; i < 4; i++) { const o = G[i], p = U.uDynP.value[i]; if (o) { p.set(o.pos[0], o.pos[1], o.pos[2], 1); U.uDynC.value[i].set(o.color[0], o.color[1], o.color[2]).multiplyScalar(o.k()); } else p.w = 0; } return see;
   }
   dispose() { for (const s of [this.scene, this.top]) s.traverse((o) => o.geometry?.dispose()); this.paint.dispose(); this.clean.dispose(); this.puffs.material.dispose(); for (const t of [this.stateTex, this.roomTex, this.shadeTex, this.planTex]) t.dispose(); }
 }
-const _g = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
+const _g = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() }, _far = new THREE.Vector3();

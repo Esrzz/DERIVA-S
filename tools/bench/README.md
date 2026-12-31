@@ -18,7 +18,6 @@ En `http://localhost:5173/tools/bench/`:
 | `?escenario=todo` | Corre todo y busca fugas (de uno a tres minutos, según lo cargada que esté la máquina) |
 | `?escenario=tierra,luna` | Corre solo esos (los nombres están en `escenarios.js`) |
 | `?probar=tierra` | Quita elementos de a uno (terreno, estrellas, etiquetas…) y dice cuánto ahorra cada uno, con su error |
-| `?probar=tierra&mejoras` | Igual, con las mejoras propuestas de `mejoras.js`, aplicadas solo en memoria |
 | `&lastre=3` | Suma 3 ms a cada cuadro, para comprobar que el banco detecta una regresión |
 | `&real` | Un cuadro por refresco de pantalla, como jugando. Más lento de correr |
 | `&dpr=2`, `&calidad=media` | Otra densidad de píxeles u otra calidad (no comparables con la base) |
@@ -56,5 +55,4 @@ en memoria, así que **nunca lee ni escribe la partida ni los ajustes guardados*
   apretadas que jugando. Con `&real` llegan a su ritmo.
 - La primera compilación de shaders de la vida del navegador es más lenta que las siguientes, que salen de su caché.
 - La base vale solo para la misma placa, tamaño y calidad.
-- `mejoras.js` depende de los shaders actuales: borrar cada mejora cuando se implemente.
 - La memoria es la de toda la pestaña y el navegador la redondea; sirve para ver tendencias.

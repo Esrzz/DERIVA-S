@@ -2,7 +2,6 @@
 import { Juego, ceder } from './juego.js';
 import { ESCENARIOS, fugas } from './escenarios.js';
 import { PRUEBAS } from './pruebas.js';
-import { MEJORAS } from './mejoras.js';
 import { META, resumir, comparar, serie, diferencia, ocupada } from './estadistica.js';
 
 const $ = (id) => document.getElementById(id), url = new URLSearchParams(location.search);
@@ -73,7 +72,7 @@ async function todo(ids, conFugas) {
 }
 
 /** Quita elementos de a uno. Alterna tandas cortas con y sin el elemento, mirando al mismo lado, y compara cada par: así el ruido de otros programas pesa poco. */
-async function probar(id, cuales = Object.keys(url.has('mejoras') ? MEJORAS : PRUEBAS), pares = 10) {
+async function probar(id, cuales = Object.keys(PRUEBAS), pares = 10) {
   const esc = ESCENARIOS[id], filas = [], previa = 2, largo = 6; ocupado(true);
   try {
     await juego.abrir(); abierto = true; await esc.preparar?.(juego); for (let i = 0; i < 40; i++) await juego.cuadro();
@@ -81,7 +80,7 @@ async function probar(id, cuales = Object.keys(url.has('mejoras') ? MEJORAS : PR
     const ref = await medir({ cada: esc.cada }, 120);
     for (const nombre of cuales) {
       $('estado').textContent = `Sin ${nombre}…`;
-      const prueba = PRUEBAS[nombre] || MEJORAS[nombre], una = await prueba(juego); if (!una) continue;
+      const prueba = PRUEBAS[nombre], una = await prueba(juego); if (!una) continue;
       for (let i = 0; i < 6; i++) await juego.cuadro(); una(); await juego.terminarConsultas(); // compilar, si hace falta, antes de medir
       const con = [], sin = [];
       for (let k = 0; k < pares; k++) for (const quitar of k % 2 ? [true, false] : [false, true]) { // en espejo, para que girar no favorezca a ninguno
@@ -132,5 +131,5 @@ $('correr').onclick = () => lanzar($('cual').value);
 $('probar').onclick = () => probar(ESCENARIOS[$('cual').value] ? $('cual').value : 'tierra');
 $('exportar').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(informe, null, 1)], { type: 'application/json' })); a.download = 'bench.json'; a.click(); URL.revokeObjectURL(a.href); };
 $('guardar').onclick = async () => { $('estado').textContent = await fetch('http://127.0.0.1:5199', { method: 'POST', body: JSON.stringify(informe) }).then((r) => r.text()).catch(() => 'Primero ejecutá «npm run bench -- recibir» en la carpeta del juego.'); };
-window.banco = { juego, lanzar, probar, medir, correr, PRUEBAS, MEJORAS, ESCENARIOS, get informe() { return informe; } };
+window.banco = { juego, lanzar, probar, medir, correr, PRUEBAS, ESCENARIOS, get informe() { return informe; } };
 if (url.get('probar')) { $('cual').value = url.get('probar'); probar(url.get('probar')); } else if (url.get('escenario')) { $('cual').value = url.get('escenario').split(',')[0]; lanzar(url.get('escenario')); }

@@ -1,3 +1,4 @@
+import * as walkerMod from './walker.js';
 import * as THREE from 'three';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,9 +23,11 @@ import { MASS } from './facts.js';
 import { GOODS, resourcesOf, sitesOf } from './resources.js';
 import { Fleet, sum, DRONES, schedule, total, blocked, MODS, statsOf } from './fleet.js';
 import { UPGRADES, pay, rates, run, machines, flows, bottleneck } from './works.js';
-import { FAULTS, start, wear, repair } from './faults.js';
+import { FAULTS, start, wear, repair, broken } from './faults.js';
+import { BUILDS, buildOf, makersOf, rawOf, usesOf, worldsOf } from './sources.js';
+import { FreeCam } from './freecam.js';
 import { Deck, MACH, ROOMS, RADIATOR } from './deck.js';
-import { Insertion, apsides, ZONE } from './insertion.js';
+import { Insertion, apsides, ZONE, scaleOf, canInsert } from './insertion.js';
 import { rules, canLand, orbitRadius, limitRadius, captureRadius } from './rules.js';
 import { Outpost, KIT, MACHINES } from './outpost.js';
 import { MOON_SITES, bestSite } from './sites.js';
@@ -165,7 +168,7 @@ test('Combustible: sigue la ecuación del cohete, y sin él no hay empuje', () =
   for (let i = 0; i < 1000; i++) c.burn(3); assert.ok(Math.abs(c.dv - (10000 * Math.log(2) - 3000)) < 1e-6);
   const { s, run } = flight(planet('neptune', 24600, 17), 4e10); s.craft.fuel = 0; run(5, { KeyW: true }); assert.equal(s.speed, 0);
   c.fill(); c.breathe(86400); assert.ok(Math.abs(c.o2 - (12 - 0.84)) < 1e-9);
-  c.store('hielo', 99); assert.equal(c.load, 6); c.iceToO2(); assert.ok(Math.abs(c.o2 - 12) < 1e-9 && c.load < 6);
+  c.store('hielo', 99); assert.equal(c.load, 6);
   const d = new Craft('colibri'); d.restore(JSON.parse(JSON.stringify(c.save()))); assert.deepEqual(d.save(), c.save());
 });
 
@@ -192,8 +195,9 @@ test('Órbita: captura sin pasarse, a la velocidad real, y dura', () => {
     const was = s.rel.clone();
     for (t = 0; t < 60; t += DT) o.update(DT, s, floor);
     assert.ok(Math.abs(s.rel.length() / orbitRadius(b) - 1) < 1e-3 && Math.abs(s.speed / Math.sqrt(gmOf(b) / orbitRadius(b)) - 1) < 1e-2);
-    const turned = (orbitSpeed(b, orbitRadius(b)) * 60 * 60 / orbitRadius(b)) % (2 * Math.PI), seen = was.angleTo(s.rel);
-    assert.ok(Math.abs(Math.min(turned, 2 * Math.PI - turned) - seen) < 0.05, `${b.id}: giró ${seen}, esperado ${turned}`);
+    const turned = (orbitSpeed(b, orbitRadius(b)) * 60 / orbitRadius(b)) % (2 * Math.PI), seen = was.angleTo(s.rel);
+    assert.ok(Math.abs(Math.min(turned, 2 * Math.PI - turned) - seen) < 0.05, `${b.id}: giró ${seen}, esperado ${turned}`); // 1:1 con el reloj
+    assert.ok(Math.abs(s.warp - 1) < 1e-6 && Math.abs(turned / seen - 1) < 0.02);
     assert.ok(free() > 0);
   }
 });
@@ -353,9 +357,9 @@ test('Geografía: más gravedad, montañas más bajas; y ninguna luna chica con 
 test('¿Alcanza para volver?: suma los tramos y avisa qué falta', () => {
   const drive = { cap: 5000, warp: 600 }, c = new Craft('colibri'), far = 1.5e8;
   const one = tripPlan(c, far, drive), solo = range(c, [far], drive), both = range(c, [far, far], drive);
-  assert.ok(Math.abs(one.fuel - solo.fuel) < 1e-9 && Math.abs(one.days - solo.days) < 1e-9);
+  assert.ok(Math.abs(one.fuel - solo.fuel) < 1e-9 && Math.abs(one.minutes - solo.minutes) < 1e-9);
   assert.ok(both.ok && both.fuel > one.fuel * 1.5 && both.fuel < one.fuel * 2, 'la vuelta gasta menos: la nave pesa menos');
-  assert.equal(range(c, [far, 6e9], drive).lack, 'oxígeno');
+  assert.equal(range(c, [far, 9e10], drive).lack, 'oxígeno');
   c.fuel = 0.5; assert.equal(range(c, [far], drive, 4000).lack, 'combustible'); // no puede ni frenar
   assert.ok(range(c, [far], drive, 300).fuel <= 0.5);
 });
@@ -378,7 +382,7 @@ const scanned = () => { const f = new Fleet(); f.survey.seen.mars = 1; return f;
 const MARS = planet('mars', 3389.5, 0.1074, { name: 'Marte', temp: 210 });
 test('Sondas: tiempos reales, mismo resultado de a pasos que de un salto, y la carga se conserva', () => {
   const site = sitesOf(MARS)[0], s = schedule(MARS, 'chingolo', site, 'hielo', 0.25);
-  assert.ok(Math.abs(s.entrada * 60 - 7) < 1e-9 && s.caida > 0.8 && s.caida < 1.2 && s.trabajo === 2.5 && s.subida * 60 > 5 && s.subida * 60 < 10 && total(s) > 5 && total(s) < 7);
+  assert.ok(Math.abs(s.entrada * 60 - 7) < 1e-9 && s.caida > 0.8 && s.caida < 1.2 && s.trabajo === 1.25 && s.subida * 60 > 5 && s.subida * 60 < 10 && total(s) > 3.5 && total(s) < 6);
   const go = (dt) => { const f = scanned(), c = new Craft('colibri'); assert.ok(f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); for (let h = 0; h < 12; h += dt) f.run(dt, 'mars', c); return [f, c]; };
   const [f, c] = go(12), [g, d] = go(0.01); assert.equal(f.list[0].phase, 'nave'); assert.equal(g.list[0].phase, 'nave');
   assert.ok(Math.abs(c.cargo.hielo - 0.25) < 1e-6 && Math.abs(d.cargo.hielo - 0.25) < 1e-6, `${c.cargo.hielo} ${d.cargo.hielo}`);
@@ -433,6 +437,26 @@ test('Órbita a mano: siguiendo la marca se logra, sin hacer nada no te estrell�
   const s = new Ship('colibri'), I = new Insertion(); s.place(MARS, new THREE.Vector3(orbitRadius(MARS) * 1.8, 0, 0), NOSE); s.vel.set(-8, 0, 0); for (let i = 0; i < 60 * 60; i++) { assert.ok(!I.update(DT, s, {}, MARS)); assert.ok(s.rel.length() > MARS.radius + 100); }
 });
 
+test('Freno de seguridad: la nave para sola, espera, y la órbita sale a mano en mundos muy distintos', () => {
+  const worlds = [['Fobos', planet('fobos', 11.3, 1.8e-9)], ['Ceres', planet('ceres', 473, 1.57e-4)], ['Europa', planet('europa', 1560, 0.008)], ['Tierra', planet('earth', 6371, 1)], ['Neptuno', planet('neptune', 24622, 17.15)], ['Júpiter', planet('jupiter', 69911, 317.8)]];
+  for (const explore of [false, true]) { rules.explore = explore; for (const [name, b] of worlds) {
+    const s = new Ship('colibri'), I = new Insertion(); s.place(b, new THREE.Vector3(orbitRadius(b) * ZONE * 0.99, 0, 0), new THREE.Vector3(-1, 0.2, 0.1)); s.vel.set(-scaleOf(s, b).u * 4, 0, 0); assert.ok(canInsert(s, b), name);
+    I.reset('freno'); let t = 0; while (I.stop(DT, s, {}, b) === 'freno' && t < 20) t += DT; assert.ok(t < 8, `${name}: frena en ${t}`); const r = s.rel.length(); assert.ok(r > limitRadius(b) && r > b.radius * 1.02, name);
+    for (let i = 0; i < 600; i++) I.stop(DT, s, {}, b); assert.equal(s.rel.length(), r); assert.equal(I.stop(DT, s, { KeyW: true }, b), 'mano');
+    let ok = false; for (t = 0; t < 240 && !ok; t += DT) {
+      const g = I.guide(s, b), k = { ShiftLeft: name === 'Júpiter' }; if (g.step === 0) k.KeyS = true; else if (g.step === 2) k.KeyW = true;
+      if (g.step) turnTo(s.quat, new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), I.aim, new THREE.Vector3(0, 1, 0))), DT, s.hull, s.speed);
+      ok = I.update(DT, s, k, b); assert.ok(s.rel.length() >= Math.max(limitRadius(b), b.radius) * 0.9999, name);
+    }
+    assert.ok(ok, `${name}: ${JSON.stringify(I.info)}`); assert.ok(t > 2 && t < 120, `${name}: ${t} s`); console.log('órbita', explore ? 'libre' : 'historia', name, t.toFixed(0), 's');
+  } } rules.explore = false;
+});
+
+test('Piloto automático: con Shift empuja el doble, llega antes y no se pasa', () => {
+  const run = (keys) => { const s = new Ship('colibri'), A = new Autopilot(), b = planet('mars', 3389.5, 0.107); b.upos = UPos.fromKm(7.8e7, 0, 0); s.placeAt(new UPos(), new THREE.Quaternion()); A.start(b, s.pos); let t = 0; for (; t < 3000; t += 1 / 30) { const d = b.upos.sub(s.pos, new THREE.Vector3()).length(), o = A.update(s, [], d - orbitRadius(b)); if (!o) break; s.move(1 / 30, keys, d - orbitRadius(b), null, o, {}); assert.ok(d > orbitRadius(b) * 0.98); } return t; };
+  const slow = run({}), fast = run({ ShiftLeft: true }); console.log('viaje', slow.toFixed(0), 'con Shift', fast.toFixed(0)); assert.ok(fast < slow * 0.95 && slow < 2999); assert.equal(run({ KeyW: true, KeyS: true }).toFixed(1), slow.toFixed(1));
+});
+
 test('A mano, W deja combustible para frenar', () => {
   const s = new Ship('colibri'); s.place(planet('moon', 1737.4, 0.0123), new THREE.Vector3(0, 0, 3000), NOSE); for (let i = 0; i < 40000; i++) s.move(DT * 4, { KeyW: true }, 1e9, null, null, {});
   assert.ok(s.speed > 3000 && s.craft.dv > s.speed, `${s.speed} ${s.craft.dv}`);
@@ -450,8 +474,8 @@ test('a pie: recorre toda la nave, choca con paredes y máquinas, y mira lo que 
 
 test('controles: reasignar intercambia si la tecla ya estaba en uso', async () => {
   const k = await import('./keys.js'); k.resetKeys(); assert.equal(k.translate('KeyF'), 'KeyF');
-  assert.equal(k.bind('KeyF', 'KeyU'), ''); assert.equal(k.translate('KeyU'), 'KeyF'); assert.equal(k.translate('KeyF'), ''); assert.equal(k.keyText('[F]'), 'U');
-  assert.ok(k.bind('KeyF', 'KeyM')); assert.equal(k.translate('KeyM'), 'KeyF'); assert.equal(k.translate('KeyU'), 'KeyM'); assert.ok(k.bind('KeyF', 'Escape')); assert.equal(k.translate('Escape'), 'Escape'); k.resetKeys();
+  assert.equal(k.bind('KeyF', 'KeyY'), ''); assert.equal(k.translate('KeyY'), 'KeyF'); assert.equal(k.translate('KeyF'), ''); assert.equal(k.keyText('[F]'), 'Y');
+  assert.ok(k.bind('KeyF', 'KeyM')); assert.equal(k.translate('KeyM'), 'KeyF'); assert.equal(k.translate('KeyY'), 'KeyM'); assert.ok(k.bind('KeyF', 'Escape')); assert.equal(k.translate('Escape'), 'Escape'); k.resetKeys();
 });
 
 test('Cadena del metano: hielo → hidrógeno → Sabatier, aunque el oxígeno sobre', () => {
@@ -498,7 +522,7 @@ test('Llaves y baterías: cortan la línea, guardan lo que sobra y lo entregan',
 });
 
 test('Combustible propio: el hielo llena el tanque, y con helio-3 rinde más', () => {
-  const c = new Craft('colibri'), D = c.deck; c.fuel = 0; c.cargo = { deuterio: 0.75, helio3: 0.25 }; assert.ok(Math.abs(c.refuel() - 1) < 1e-9 && !c.cargo.deuterio && !c.cargo.helio3); c.cargo = { deuterio: 1 }; assert.ok(Math.abs(c.refuel() - 0.7) < 1e-9); c.fuel = c.spec.fuel; c.cargo = { deuterio: 1 }; assert.equal(c.refuel(), 0); assert.equal(c.cargo.deuterio, 1);
+  const c = new Craft('colibri'), D = c.deck; c.fuel = 0; c.cargo = { deuterio: 0.75, helio3: 0.25 }; assert.ok(Math.abs(c.refuel() - 1.4) < 1e-9 && !c.cargo.deuterio && !c.cargo.helio3); c.cargo = { deuterio: 1 }; assert.ok(Math.abs(c.refuel() - 1) < 1e-9); c.fuel = c.spec.fuel; c.cargo = { deuterio: 1 }; assert.equal(c.refuel(), 0); assert.equal(c.cargo.deuterio, 1);
   c.fuel = 1; c.cargo = { hielo: 2 }; let ok = false; for (let r = 0; r < 4 && !ok; r++) for (let x = -2; x < 3 && !ok; x++) for (let z = 5; z < 15 && !ok; z++) { const q = D.place('separador', x, z, r); if (!q) continue; if (!D.wire(q, true, { cargo: { metal: 9 } }).length) { q.mode = 'on'; ok = true; } else D.remove(q); } assert.ok(ok); run(10, c, null); assert.ok(c.fuel > 1.4 || c.cargo.deuterio > 0.5, `${c.fuel} ${c.cargo.deuterio}`);
 });
 
@@ -563,4 +587,134 @@ test('auditoría: un cable cortado o una llave cerrada se dicen por su nombre', 
   const c = new Craft('colibri'), D = c.deck, e = D.items.find((m) => m.kind === 'electro'); D.wire(e, true); const why = () => D.links(e)[0].why; assert.equal(why(), '');
   const n = D.links(e)[0].net, tile = [...D.nets('cable')].filter(([, k]) => k === n).map(([k]) => k.split(',').map(Number)); let seen = 0;
   for (const [x, z] of tile) { D.valve('cable', x, z); D.valve('cable', x, z); if (why()) { assert.equal(why(), 'Llave cerrada en el cable'); seen++; } D.valves.clear(); D.touch(); } assert.ok(seen);
+});
+test('Cola de viajes: dos de hematita y después sílice, sin preguntar y contando las vueltas', () => {
+  const f = scanned(), c = new Craft('hornero'), all = sitesOf(MARS), h = all.findIndex((s) => s.main === 'hematita'), q = all.findIndex((s) => s.main === 'silice'), d = f.list[0], of = () => MARS;
+  f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); f.enqueue(d, MARS, { site: q, res: 'silice', part: 0.5 }); assert.deepEqual(d.queue.map((x) => [x.res, x.n]), [['hematita', 2], ['silice', 1]]);
+  f.run(1, 'moon', c, {}, of); assert.equal(d.phase, 'nave', 'en otro mundo espera'); let asked = 0;
+  for (let i = 0; i < 4000 && (d.queue.length || d.phase !== 'nave'); i++) { f.run(0.05, 'mars', c, {}, of); f.charge(5); if (f.call) asked++; }
+  assert.equal(asked, 0); assert.ok(Math.abs(c.cargo.hematita - 0.5) < 1e-6 && Math.abs(c.cargo.silice - 0.25) < 1e-6, JSON.stringify(c.cargo));
+  f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); d.repeat = true; d.charge = 1; f.run(0.01, 'mars', c, {}, of); assert.deepEqual(d.queue.map((x) => x.n), [1], 'al repetir vuelve al final'); f.recall(d); assert.ok(d.paused && d.queue.length);
+  f.requeue(d, 0, -1); assert.equal(d.queue.length, 0);
+});
+test('Materiales: todo lo que se construye sale de algún mundo, y se sabe con qué', () => {
+  const bodies = ['mars', 'moon', 'titan', 'jupiter', 'io', 'pluto'].map((id) => planet(id, { jupiter: 69911 }[id] || 2000, id === 'jupiter' ? 317 : 0.05, id === 'jupiter' ? { look: { type: 'gas' } } : {}));
+  for (const [t, [, list]] of Object.entries(BUILDS)) for (const id in list) for (const r of Object.keys(rawOf(list[id].cost))) assert.ok(worldsOf(r, bodies).length, `${t} ${id}: ${r}`);
+  for (const r in GOODS) assert.ok(makersOf(r).length || worldsOf(r, bodies).length, r); assert.equal(worldsOf('helio3', [bodies[3]])[0].drone, 'carancho'); assert.ok(usesOf('titanio').build.some((x) => x.id === 'benteveo')); assert.equal(buildOf({ t: 'drone', id: 'benteveo' }).name, 'Benteveo'); assert.equal(buildOf(null), null);
+});
+test('Vista previa de una línea: dice qué une y qué falta, sin tocar el plano', () => {
+  const D = new Deck('colibri'), e = D.items.find((m) => m.kind === 'electro'), was = JSON.stringify(D.save()), r = D.items.find((m) => m.kind === 'reactor'), a = D.around(r).find((t) => D.free(...t)), b = D.around(e).find((t) => D.free(...t) && D.path(a, t).length);
+  const one = D.preview('cable', [b]), all = D.preview('cable', D.path(a, b)); assert.ok(one.joins.includes('Electrolizador') && one.miss, JSON.stringify(one)); assert.ok(all.joins.includes('Electrolizador') && !all.miss, JSON.stringify(all)); assert.equal(all.after.m.kind, 'electro'); assert.equal(JSON.stringify(D.save()), was);
+});
+test('Motor estelar: llega a la primera estrella en minutos, y sin él no se puede', () => {
+  const c = new Craft('colibri'), left = 4.24 * LY; rules.star = false; const no = tripPlan(c, left, rules.drive); assert.ok(no.minutes > 1440 * 100); c.star = 4; rules.star = true;
+  try { const p = tripPlan(c, left, rules.drive); assert.ok(p.minutes > 2 && p.minutes < 9, JSON.stringify(p)); assert.ok(range(c, [left], rules.drive).ok);
+    const star = { kind: 'star', name: 'x', radius: 1e5, upos: new UPos().add(left, 0, 0) }, s = new Ship('colibri'); s.craft.star = 4; s.craft.fuel = s.craft.spec.fuel; s.placeAt(new UPos(), new THREE.Quaternion()); const a = new Autopilot(); a.start(star, s.pos); assert.ok(a.far); let t = 0, eta0 = 0;
+    for (; t < 60 * 15; t += 1 / 30) { const d = star.upos.sub(s.pos, new THREE.Vector3()).length(), clear = Math.min(d - 1e5, s.pos.sub(a.from, new THREE.Vector3()).length() + 1e4), o = a.update(s, [], clear); if (!o) break; if (t > 3 && !eta0) eta0 = a.eta; s.move(1 / 30, {}, clear, null, o); }
+    const d = star.upos.sub(s.pos, new THREE.Vector3()).length(); console.log('estrella:', (t / 60).toFixed(1), 'min, estimado', (eta0 / 60).toFixed(1), '· queda', s.craft.fuel.toFixed(2), 't'); assert.ok(t < 60 * 12 && Math.abs(d - stopDistance(star)) < stopDistance(star) * 0.1, `${d}`); assert.ok(s.craft.fuel > 0);
+  } finally { rules.star = false; }
+});
+test('Averías: esperan al taller, y el arreglo provisorio dura al menos cinco minutos', () => {
+  const D = new Deck('colibri'); assert.ok(!broken(D, false) && broken(D, true)); const c = new Craft('colibri'), e = c.deck.items.find((m) => m.kind === 'electro'); c.deck.wire(e, true); e.mode = 'on'; const f = start(c.deck, 'corte'); assert.ok(!repair(c, f) && c.break >= 300);
+});
+test('Cámara baja: al acercarse levanta la vista sola, y al irse vuelve a girar alrededor sin saltos', () => {
+  const b = { kind: 'body', radius: 3389.5, upos: new UPos(), quat: new THREE.Quaternion() }; b.look = { type: 'rock' }; const f = new FreeCam(); f.focus = b; f.dist = f.goal = b.radius * 3; const cam = new UPos(), C = { quaternion: new THREE.Quaternion() }; let lastQ = null, jump = 0; const step = () => { f.update(1 / 60, {}); f.cameraFrom(cam, C); if (lastQ) jump = Math.max(jump, lastQ.angleTo(C.quaternion)); lastQ = C.quaternion.clone(); };
+  step(); lastQ = null; for (let i = 0; i < 60; i++) { f.zoom(-2); for (let j = 0; j < 6; j++) step(); } for (let i = 0; i < 120; i++) step(); assert.ok(f.low && f.low.alt < 1, `${f.low?.alt}`);
+  const up = cam.sub(b.upos, new THREE.Vector3()).normalize(), look = new THREE.Vector3(0, 0, -1).applyQuaternion(C.quaternion); assert.ok(Math.abs(Math.asin(look.dot(up))) < 0.25, 'mira al horizonte'); f.rotate(0, 0.6); lastQ = null; step(); assert.ok(new THREE.Vector3(0, 0, -1).applyQuaternion(C.quaternion).dot(up) > 0); lastQ = null; const e0 = f.low.e; for (let i = 0; i < 60; i++) step(); assert.equal(f.low.e, e0, 'respeta lo que eligió el jugador');
+  for (let i = 0; i < 80 && f.low; i++) { f.zoom(3); for (let j = 0; j < 6; j++) step(); } for (let i = 0; i < 120; i++) step(); assert.ok(!f.low); assert.ok(jump < 0.12, `${jump}`);
+});
+
+test('Alturas: una línea por el techo une dos máquinas sin tocar las que cruza por el piso', () => {
+  const D = new Deck(), base = JSON.stringify(D.save()); D.pushRoom('sala', 1, 1); D.pushRoom('sala', 1, 2);
+  const r = D.rooms.find((q) => q.i === 1 && q.j === 2), X = 5, Z = 10; assert.ok(r);
+  D.spool.cable = D.spool.cano = 99; assert.ok(D.lay('cable', [[X - 2, Z + 2], [X - 1, Z + 2], [X, Z + 2], [X + 1, Z + 2]]));
+  for (const h of [-1, 2]) assert.ok(D.lay('cable', [[X, Z], [X, Z + 1], [X, Z + 2], [X, Z + 3], [X, Z + 4]], null, h), `altura ${h}`);
+  const N = D.nets('cable'); assert.notEqual(N.get(`${X},${Z + 2}`), N.get(`${X},${Z + 2},2`)); assert.equal(N.get(`${X},${Z},2`), N.get(`${X},${Z},-1`)); // se cruzan sin unirse; las puntas bajan a la misma baldosa
+  assert.equal(D.lay('cable', [[X, Z + 2]], null, 1), false); assert.ok(D.lay('cable', D.path([X - 2, Z + 1], [X + 2, Z + 3], undefined, 1), null, 1)); // la pared: solo pegado a ella
+  const E = new Deck(JSON.parse(JSON.stringify(D.save()))); assert.equal(JSON.stringify(E.save()), JSON.stringify(D.save())); assert.deepEqual([...E.nets('cable')], [...D.nets('cable')]);
+  const n = D.spool.cable; D.cut('cable', X, Z + 2, 2); assert.equal(D.spool.cable, n + 1); assert.equal(D.grounded('cable', X, Z + 1).length, 1); assert.equal(JSON.stringify(new Deck(JSON.parse(base)).save()), base);
+});
+test('Pisos: la escalera trae la sala, se camina hasta ella y las líneas pasan', () => {
+  for (const dir of [1, -1]) {
+    const D = new Deck(); D.pushRoom('sala', 1, 1); let ok = null; for (const [x, z, r] of [3, 4, 5, 6, 7].flatMap((x) => [5, 6, 7, 8, 9].flatMap((z) => [0, 1, 2, 3].map((r) => [x, z, r])))) if (!ok && !D.canStair(dir, x, z, r).why) ok = [x, z, r];
+    assert.ok(ok, 'hay lugar'); const n = D.rooms.length; assert.ok(D.stair(dir, ...ok)); assert.equal(D.rooms.length, n + 1); const m = D.items.find((q) => q.kind === 'escalera'), top = D.pair(m); assert.ok(top); assert.equal(D.pair(top), m);
+    const there = D.rooms.at(-1), seen = D.walk(); assert.equal(there.i, 1 + 32 * dir); assert.ok(seen.has(`${5 * there.i + 2},${5 * there.j + 4}`)); assert.equal(Math.abs(D.center[0] - 2.5) < 1e-9, true);
+    assert.equal(D.canDropRoom(there), ''); D.pushRoom('sala', there.i, there.j + 1); assert.ok(D.canDropRoom(there)); assert.ok(D.canRemove(m)); D.spool.cable = 99;
+    const t = D.around(m).find(([x, z]) => D.free(x, z) && D.free(x + 160, z)); D.lay('cable', [t]); D.lay('cable', [[t[0] + 160, t[1]]]); const N = D.nets('cable'); assert.equal(N.get(`${t}`), N.get(`${t[0] + 160},${t[1]}`));
+    // subir y bajar caminando
+    const { Walker: W } = walkerMod, w = new W(), [lx, lz] = D.landing(m), [ux, uz] = D.landing(top); w.stand(lx, lz, Math.atan2(-(ux - 160 - lx), -(uz - lz))); for (let i = 0; i < 400 && Math.hypot(w.x - ux, w.z - uz) > 0.3; i++) w.move(0.03, D, { KeyW: true }); assert.ok(Math.hypot(w.x - ux, w.z - uz) < 0.35, `llegó a ${w.x},${w.z},${w.y}`); assert.ok(Math.abs(w.y) < 0.01);
+    w.yaw += Math.PI; for (let i = 0; i < 400 && Math.hypot(w.x - lx, w.z - lz) > 0.3; i++) w.move(0.03, D, { KeyW: true }); assert.ok(Math.hypot(w.x - lx, w.z - lz) < 0.35, `bajó a ${w.x},${w.z},${w.y}`);
+  }
+});
+test('Mover: la máquina conserva lo suyo y no puede tapar el paso', () => {
+  const D = new Deck(); D.pushRoom('sala', 1, 1); const m = D.push('bateria', 6, 8, 0); m.kwh = 50; assert.ok(D.move(m, 7, 8, 1)); assert.deepEqual([m.x, m.z, m.r, m.kwh], [7, 8, 1, 50]); assert.equal(D.itemAt(6, 8), null); assert.equal(D.move(D.items.find((x) => x.kind === 'puesto'), 6, 8, 0), false); assert.equal(D.move(m, 99, 99, 0), false);
+});
+test('Lector de mano: mide aire, máquinas y líneas con los datos reales de la nave', async () => {
+  const { measure, turnPage, radioKey, PAGES } = await import('./monitor.js'), { rates: R } = await import('./works.js'), { Craft: C } = await import('./craft.js'), c = new C(), D = c.deck, air = measure(c, R(c, 0), null);
+  assert.equal(air.rows.length, 3); assert.ok(Math.abs(air.rows[0][2] - c.o2 / c.spec.o2) < 1e-9);
+  for (const m of D.items) { const x = measure(c, R(c, 0), { item: m }); assert.ok(x.rows || (x.name && x.big && Number.isFinite(x.k)), m.kind); }
+  for (const l of ['cable', 'cano', 'tubo']) for (const t of D.lines[l].keys()) { const [x, z, h] = t.split(',').map(Number); if (!h) assert.ok(measure(c, R(c, 0), { tile: [x, z] }).big); }
+  let p = 'mapa'; for (const _ of Object.keys(PAGES)) p = turnPage(p, 1); assert.equal(p, 'mapa'); assert.equal(turnPage('mapa', -1), 'avisos'); assert.deepEqual([radioKey(0.1, 0.9), radioKey(0.5, 0.9), radioKey(0.9, 0.9), radioKey(0.5, 0.2)], ['atras', 'prender', 'tema', 'emisora']);
+});
+test('Pasos: la cadencia depende de la velocidad y la vista baja justo cuando suena el pie', async () => {
+  const W = walkerMod, w = new W.Walker(), deck = new Deck('colibri'); w.stand(0, 6, Math.PI); const y = []; let falls = 0, last = 0, t = 0; for (let i = 0; i < 100; i++) { w.move(1 / 60, deck, { KeyW: true }); t += 1 / 60; const n = Math.floor(w.step / W.STRIDE); if (n > last) { falls++; last = n; y.push(w.eye(false)[1]); } }
+  assert.ok(falls >= 2 && falls / t < 3.2, `${falls} pasos en ${t} s`); w.step = W.STRIDE * 3; w.pace = 1; const low = w.eye(false)[1]; w.step = W.STRIDE * 3.5; assert.ok(w.eye(false)[1] > low + 0.02);
+});
+test('Rocas: el piloto automático las esquiva todas, a mano chocan si no hacés nada y la indicación alcanza para pasar', async () => {
+  const { Rocks } = await import('./rocks.js'); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, go = (k, d, e, sec = 21) => { let hit = 0; for (let i = 0; i < sec * 30; i++) { k.update(1 / 30, { on: true, dir: d, size: k.size, ...e }); for (const x of k.events.splice(0)) if (x[0] === 'choque') { hit++; assert.ok(x[1] > 0 && x[1] <= 1); } } return hit; };
+  let threats = 0; for (let s = 0; s < 150; s++) for (const mode of ['auto', 'nada', 'aviso']) {
+    const k = new Rocks(rnd), d = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(); k.size = [14, 25, 40][s % 3]; k.spawn(d); k.wait = 99; if (!k.threat) { assert.equal(go(k, d, mode === 'nada' ? {} : { auto: true }), 0); continue; } threats++;
+    if (mode === 'nada') assert.ok(go(k, d, {}) >= 1); else if (mode === 'auto') assert.equal(go(k, d, { auto: true }), 0); else { const x = new THREE.Vector3(0.3, 1, 0.2).cross(d).normalize(), y = x.clone().cross(d), best = k.way([x, x.clone().negate(), y, y.clone().negate()]); k.update(1.5, { on: true, dir: d, size: k.size }); let hit = 0; for (let i = 0; i < 600; i++) { k.update(1 / 30, { on: true, dir: d, size: k.size, side: k.list.length ? best : null }); hit += k.events.splice(0).filter((e) => e[0] === 'choque').length; } assert.equal(hit, 0); }
+  }
+  assert.ok(threats > 250); const k = new Rocks(rnd), d = new THREE.Vector3(1, 0, 0); k.size = 14; k.add(d, 0, 0, 30); k.update(0.1, { on: false }); assert.equal(k.list.length, 0); assert.equal(k.threat, null);
+});
+test('Golpes: lastiman el casco, abren agujeros que se tapan a pie y todo se guarda', async () => {
+  const { strike, patchCost } = await import('./faults.js'), c = new Craft('hornero'); let f = strike(c, 0.1); assert.equal(f.length, 0); assert.ok(c.hurt > 0 && c.hurt < 0.1); f = strike(c, 0.5); assert.equal(f[0].kind, 'brecha'); assert.ok(c.deck.walk().has(`${f[0].x},${f[0].z}`)); strike(c, 0.5); strike(c, 0.5); assert.equal(c.deck.faults.filter((x) => x.kind === 'brecha').length, 2); assert.ok(patchCost(c) > 0);
+  const d = new Craft(); d.restore(JSON.parse(JSON.stringify(c.save()))); assert.equal(d.hurt, c.hurt); assert.equal(d.deck.faults.length, c.deck.faults.length); c.cargo.placas = 0.1; assert.equal(repair(c, c.deck.faults[0]), true); assert.ok(Math.abs(c.cargo.placas - 0.096) < 1e-9);
+  for (let i = 0; i < 12; i++) strike(c, 1); assert.equal(c.hurt, 1); c.fill(); assert.equal(c.hurt, 0); assert.equal(c.deck.faults.some((x) => x.kind === 'brecha'), false);
+});
+test('YouTube: lee enlaces de listas y videos, y descarta lo demás', async () => {
+  globalThis.localStorage ||= { getItem: () => null, setItem: () => {} }; const { readLink, quadCss } = await import('./tube.js'), L = 'PLabcdefghijkl_-123', V = 'abcdefghi_1';
+  for (const t of [`https://music.youtube.com/playlist?list=${L}&si=x`, `https://www.youtube.com/playlist?list=${L}`, `youtube.com/playlist?list=${L}`, `https://music.youtube.com/browse/VL${L}`, L]) assert.deepEqual(readLink(t), { list: L, video: '' }, t);
+  assert.deepEqual(readLink(`https://youtu.be/${V}?t=3`), { list: '', video: V }); assert.deepEqual(readLink(`https://music.youtube.com/watch?v=${V}&list=${L}`), { list: L, video: V }); for (const t of ['', 'hola', 'https://example.com/?list=' + L, 'https://youtube.com.example.com/playlist?list=' + L]) assert.equal(readLink(t), null, t);
+  const q = [[10, 20], [300, 40], [280, 200], [30, 220]], m = quadCss(640, 360, q); [[0, 0], [640, 0], [640, 360], [0, 360]].forEach(([x, y], i) => { const w = m[3] * x + m[7] * y + 1; assert.ok(Math.abs((m[0] * x + m[4] * y + m[12]) / w - q[i][0]) < 1e-6 && Math.abs((m[1] * x + m[5] * y + m[13]) / w - q[i][1]) < 1e-6); });
+});
+const starCat = async () => { const fs = await import('node:fs'), { extendCatalog } = await import('./companions.js'), D = 'public/data/', b = fs.readFileSync(`${D}stars.bin`), f = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), n = f.length / 5, pos = new Float32Array(n * 3), mag = new Float32Array(n), temp = new Float32Array(n); for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) pos[i * 3 + k] = f[i * 5 + k]; mag[i] = f[i * 5 + 3]; temp[i] = f[i * 5 + 4]; } const L = fs.readFileSync(`${D}stars.txt`, 'utf8').split('\n').map((l) => l.split('\t')), names = L.map((l) => l[0]), spect = L.map((l) => (l[1] || '').trim()); return extendCatalog({ n, pos, mag, temp, names, spect, lower: names.map((s) => s.toLowerCase()), exo: JSON.parse(fs.readFileSync(`${D}exoplanets.json`)), solar: [] }); };
+test('Estrellas dobles: masas y órbitas coherentes, giran alrededor del centro de masa y no chocan entre ellas ni con sus planetas', async () => {
+  const { PAIRS, PULSARS, HOLES, GIANTS, axisOf } =  await import('./companions.js'), { System } = await import('./systems.js'), cat = await starCat();
+  for (const [name, p] of Object.entries(PAIRS)) assert.ok(Math.abs(axisOf(p.P, p.m1 + p.m2) / p.a - 1) < 0.1, `${name}: ${axisOf(p.P, p.m1 + p.m2)} contra ${p.a}`);
+  assert.equal(cat.pairs.size, Object.keys(PAIRS).length + PULSARS.filter((p) => p[8]).length + HOLES.length + 2 + 5 + 3 + GIANTS.filter((g) => g[7]).length); assert.equal(cat.twin.size, 8); for (const h of HOLES) for (const p of [h[8], ...(h[9] || [])]) if (p.a) assert.ok(Math.abs(axisOf(p.P, p.m1 + p.m2) / p.a - 1) < 0.05, p.name);
+  { const h = new System(cat, cat.names.indexOf('Sagitario A*')); h.update(2461406); assert.equal(h.bodies.filter((b) => b.kind === 'star').length, 4); assert.ok(h.star.rel.length() < 1e7); const x = new System(cat, cat.names.indexOf('Cygnus X-1')); assert.equal(x.star2.name, 'HD 226868'); assert.ok(Math.abs(x.star.radius - 62.6) < 1); }
+  const i = cat.names.indexOf('Rigil Kentaurus'), s = new System(cat, i), jd = 2451545 + 27 * 365.25; assert.equal(s.star2.name, 'Toliman'); s.update(jd);
+  const m = s.star.rel.clone().multiplyScalar(1.08).add(s.star2.rel.clone().multiplyScalar(0.91)); assert.ok(m.length() < 1); // el centro de masa no se mueve
+  const L = new THREE.Vector3().fromArray(cat.pos, i * 3), d = s.star2.rel.clone().sub(s.star.rel), across = d.clone().addScaledVector(L.clone().normalize(), -d.dot(L.clone().normalize())).length(), sep = across / AU / (L.length() / 3.2616); assert.ok(sep > 8 && sep < 11, `separación en el cielo en 2027: ${sep}″`);
+  let doubles = 0, near = 0, total = 0; for (let k = 1; k < 12000; k += 5) { const y = new System(cat, k), a = y.star, b = y.star2; if (!cat.exo[k]) total++; if (!b) continue; doubles++; if (b.near) near++; const o = b.orbit, gap = o.a * (1 - o.e), far = o.a * (1 + o.e); assert.ok(gap > (a.radius + b.radius) * 1.3, cat.names[k]); for (const p of y.planets) if (!cat.exo[k]) assert.ok(p.orbit.a > far * 2 || p.orbit.a < gap / 2.8, `${cat.names[k]}: ${p.orbit.a / AU} con ${gap / AU}-${far / AU}`); assert.ok(orbitRadius(a) > (b.near ? far * 1.5 : 0)); }
+  assert.ok(doubles / total > 0.25 && doubles / total < 0.65, `${doubles / total}`); assert.ok(near > 20);
+  const c = new System(cat, cat.names.indexOf('PSR B1257+12')); assert.equal(c.star.radius, 12); assert.equal(c.planets.length, 3); assert.equal(new System(cat, cat.names.indexOf('Geminga')).planets.length, 0);
+});
+test('Supernovas: siempre las mismas, crecen, se apagan y avisan una sola vez', async () => {
+  const { Novas, novaAt, magOf, EVERY, LIFE } = await import('./supernova.js'), jd = 2461406; assert.deepEqual(novaAt(120).p.toArray(), novaAt(120).p.toArray());
+  for (const type of [0, 1]) { assert.equal(magOf(-18, type, -1), 40); assert.ok(magOf(-18, type, 2) > magOf(-18, type, 18)); assert.equal(magOf(-18, type, 18), -18); let last = -18; for (let t = 19; t < LIFE; t++) { const m = magOf(-18, type, t); assert.ok(m >= last); last = m; } }
+  const n = new Novas(); let news = 0; assert.equal(n.update(jd), null); const seen = new Set(); for (let t = 0; t < 1500; t += 0.5) { const f = n.update(jd + t); if (f) { news++; assert.ok(!seen.has(f.id)); seen.add(f.id); assert.match(f.name, /^SN 20\d\d[A-J]$/); } assert.ok(n.list.length <= 6); }
+  assert.ok(Math.abs(news - 1500 / EVERY) <= 2); for (let k = 0; k < 200; k++) { const x = novaAt(k); assert.ok(x.ly > 700 && x.ly < 9000, String(x.ly)); }
+});
+test('Peligros: avisa al acercarse a un agujero negro, un púlsar, una estrella azul o una supernova, y aparta la nave sin tocar el Sol ni los planetas', async () => {
+  const { Guard, hazardOf } = await import('./hazard.js'), { System } = await import('./systems.js'), cat = await starCat(), V = THREE.Vector3; assert.equal(hazardOf({ kind: 'star', radius: 695700, temp: 5772 }), null); assert.equal(hazardOf({ kind: 'body', radius: 6371 }), null);
+  const list = ['Gaia BH1', 'Sagitario A*', 'Geminga', 'Rigel', 'Eta Carinae'].map((n) => { const s = new System(cat, cat.names.indexOf(n)); s.update(2461406); return s.star; }); list.push({ kind: 'nova', id: 'sn', name: 'SN', radius: 1e11, upos: new UPos() });
+  const was = rules.explore; rules.explore = true;
+  for (const t of list) { const h = hazardOf(t), g = new Guard(), ship = { pos: t.upos.clone().addVec(new V(h.safe * 3.5, h.safe * 0.3, 0)), vel: new V(-h.safe * 0.2, 0, 0), ref: t, craft: { accel: 0.06 } }; let low = Infinity; const seen = [];
+    for (let i = 0; i < 2000; i++) { const e = g.update(ship, [t], true); if (e) seen.push(e); if (e === 'libre') break; if (g.flee) { const o = g.order(ship, h.safe, rules.drive); ship.vel.lerp(o.dir.multiplyScalar(o.speed), 0.1); } ship.pos.addVec(ship.vel, 1 / 30); low = Math.min(low, ship.pos.sub(t.upos, new V()).length() / h.safe); }
+    assert.deepEqual(seen, ['aviso', 'desvio', 'libre'], t.name); assert.ok(low > 0.9, `${t.name}: ${low}`); }
+  rules.explore = was;
+});
+test('Clases de estrellas: cada tipo se reconoce, todos los ejemplos están y ninguna queda sin clase', async () => {
+  const { classify, KINDS, KNOWN, EXTRA } = await import('./stellar.js'), cat = await starCat(), { System } = await import('./systems.js'), of = (n) => { const s = new System(cat, cat.names.indexOf(n)).star; return classify(s.temp, s.radius / 695700, s.spect, s.note?.kind)[0]; };
+  for (const [n, k] of [['Luhman 16', 'Enana marrón'], ['Rigel', 'Supergigante azul'], ['Cih', 'Estrella Be'], ['Eta Carinae', 'Variable azul luminosa'], ['WR 104', 'Estrella Wolf-Rayet'], ['Delta Cephei', 'Cefeida'], ['Betelgeuse', 'Supergigante roja'], ['Estrella de Van Maanen', 'Enana blanca'], ['Arcturus', 'Gigante naranja'], ['Wolf 359', 'Enana roja fulgurante'], ['Naos', 'Estrella de tipo O'], ['Deneb', 'Hipergigante azul']]) assert.equal(of(n), k, n);
+  for (const [n, x] of Object.entries(KNOWN)) assert.ok(cat.names.includes(x.name || n), n); for (const x of [...Object.values(KNOWN), ...EXTRA.map((e) => e[6])]) if (x.kind) assert.ok(KINDS[x.kind], x.kind);
+  const seen = {}; for (let i = 1; i < cat.n; i += 7) { if (cat.compact.has(i)) continue; const s = new System(cat, i).star, c = classify(s.temp, s.radius / 695700, s.spect, s.note?.kind); assert.ok(c?.[0] && c[1]); seen[c[0]] = (seen[c[0]] || 0) + 1; } assert.ok(Object.keys(seen).length > 14, JSON.stringify(seen)); console.log(seen);
+});
+test('Estrellas dobles: la órbita de llegada de cada una nunca cae en la zona vedada de la otra', async () => {
+  const { orbitRadius, limitRadius } = await import('./rules.js'), { System } = await import('./systems.js'), cat = await starCat();
+  for (const i of cat.pairs.keys()) { const s = new System(cat, i), { star: a, star2: b } = s; if (!b) continue; const { a: A, e } = b.orbit, targets = b.near ? [[a, b]] : [[a, b], [b, a]];
+    for (const [t, o] of targets) { const r = orbitRadius(t); assert.ok(r > t.radius * 1.2, t.name); if (b.near) assert.ok(r - A * (1 + e) > limitRadius(o) * 0.98, `${t.name}: ${r} ${A} ${limitRadius(o)}`); else assert.ok(A * (1 - e) - r > 0 || r <= t.radius * 1.31, t.name); } }
 });

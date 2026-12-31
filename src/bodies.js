@@ -318,18 +318,20 @@ export function atmosphereMaterial(atmo) {
   });
 }
 
-export function starMaterial(color) {
+/** cool: 1 para una enana marrón, con bandas de nubes y luz débil · seed: cambia el dibujo · spots: 0 a 1, cuántas manchas · grain: tamaño de las burbujas de gas (26 en una enana, 5 en una supergigante) */
+export function starMaterial(color, { cool = 0, seed = 0, spots = 0.5, grain = 26 } = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color().setRGB(...color, THREE.SRGBColorSpace) }, uTime: { value: 0 }, uCamL: { value: new THREE.Vector3(0, 0, 3) } },
+    uniforms: { uColor: { value: new THREE.Color().setRGB(...color, THREE.SRGBColorSpace) }, uCool: { value: cool }, uLook: { value: new THREE.Vector3(seed, spots, grain) }, uTime: { value: 0 }, uCamL: { value: new THREE.Vector3(0, 0, 3) } },
     vertexShader: VERT,
     fragmentShader: FRAG_HEAD + NOISE + /* glsl */ `
-      uniform vec3 uColor, uCamL; uniform float uTime;
+      uniform vec3 uColor, uCamL, uLook; uniform float uTime, uCool;
       void main() {
         #include <logdepthbuf_fragment>
         vec3 P = normalize(vP); float mu = max(dot(P, normalize(uCamL - vP)), 0.0);
-        float g = fbm(P * 26.0 + uTime * 0.05) * 0.6 + fbm(P * 90.0 - uTime * 0.04) * 0.4;
-        float spots = smoothstep(0.33, 0.25, fbm(P * 5.0 + 3.0));
-        vec3 c = mix(uColor * uColor, vec3(1.0), 0.25 + 0.45 * mu) * (0.55 + 0.45 * pow(mu, 0.6)) * (0.72 + 0.56 * g);
+        vec3 Q = P + uLook.x; float big = smoothstep(20.0, 6.0, uLook.z), g = fbm(Q * uLook.z + uTime * 0.05) * 0.6 + fbm(Q * uLook.z * 3.5 - uTime * 0.04) * 0.4; g = mix(g, 0.5 + (g - 0.5) * 2.2, big);
+        float belt = exp(-pow((abs(P.y) - 0.32) * 4.2, 2.0)), lim = 0.2 + 0.16 * uLook.y * belt, sp = fbm(Q * 8.0 + 3.0), spots = smoothstep(lim, lim - 0.05, sp) * step(0.01, uLook.y); // en dos franjas, como en el Sol
+        float cold = smoothstep(0.92, 0.5, uColor.b); vec3 c = mix(pow(uColor, vec3(2.0 + 2.2 * cold)), vec3(1.0), (0.25 + 0.45 * mu) * (1.0 - 0.85 * cold)) * (0.55 + 0.45 * pow(mu, 0.6)) * (0.72 + 0.56 * g) * mix(vec3(1.0), vec3(1.0, 0.84, 0.6), cold);
+        if (uCool > 0.0) { float n = fbm(vec3(P.x * 2.0 + uTime * 0.01, P.y * 9.0, P.z * 2.0) + uLook.x), k = smoothstep(0.3, 0.7, fbm(vec3(P.y * 7.0 + n * 1.6, n * 2.0, 4.0) + uLook.x)); c = mix(vec3(0.16, 0.035, 0.05), uColor * vec3(0.8, 0.5, 0.42), k * uCool + (1.0 - uCool) * 0.12) * (0.35 + 0.65 * pow(mu, 0.7)); spots = 0.0; }
         gl_FragColor = vec4(c * (1.0 - spots * 0.6) * 1.15, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -356,6 +358,27 @@ export function makeGlow(color) {
   }));
   m.frustumCulled = false;
   return m;
+}
+
+/** Los dos haces de un púlsar, de punta en el centro. Largo 1 */
+export function makeBeams() {
+  const half = new THREE.ConeGeometry(0.075, 1, 48, 24, true).translate(0, -0.5, 0), other = half.clone().rotateX(Math.PI), n = half.attributes.position.count, g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal']) { const a = new Float32Array(n * 6); a.set(half.attributes[k].array); a.set(other.attributes[k].array, n * 3); g.setAttribute(k, new THREE.BufferAttribute(a, 3)); }
+  g.setIndex([...half.index.array, ...[...half.index.array].map((i) => i + n)]);
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: `#include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying float vL, vN; void main() { vL = abs(position.y); vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = abs(dot(normalize(normalMatrix * normal), normalize(mv.xyz))); gl_Position = projectionMatrix * mv;
+      #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `#include <common>
+      #include <logdepthbuf_pars_fragment>
+      varying float vL, vN; void main() {
+      #include <logdepthbuf_fragment>
+      gl_FragColor = vec4(mix(vec3(0.85, 0.93, 1.0), vec3(0.42, 0.6, 1.0), vL), vN * vN * vN * 0.55 * pow(1.0 - vL, 2.2)); }`,
+  }));
+  m.frustumCulled = false; m.renderOrder = 4; return m;
 }
 
 export function makeRing(ring) {

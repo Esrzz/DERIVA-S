@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit } from './hulls.js';
 import { grime } from './grime.js';
-import { DRONES, PHASES, telemetry } from './fleet.js';
+import { PHASES, telemetry } from './fleet.js';
 import { gmOf, surfaceGravity } from './gravity.js';
 import { orbitRadius } from './rules.js';
 import { isSolid } from './solid.js';
@@ -46,11 +46,11 @@ class Rig extends Kit {
     this.box('metal', r, r * 1.3, wide, mid, y, z);
     return this.joint(0);
   }
-  /** Mástil con taladro: la broca gira y baja hasta clavarse. y0 a y1: alto del mástil; foot: suelo */
+  /** Mástil con taladro: la broca gira y se estira hasta clavarse; sin uso, se recoge entera al costado del mástil. y0 a y1: alto del mástil; foot: suelo */
   drill(x, z, y0, y1, foot, w) {
     const bit = foot + 0.35;
     this.box('dark', w * 1.5, y1 - y0, w * 1.5, x, (y0 + y1) / 2, z - w * 1.9).box('accent', w * 2.6, w * 2.2, w * 2.6, x, y1 + w * 0.6, z - w * 0.8).bar('metal', [x, y0, z - w * 1.9], [x * 0.6, y0 + 0.1, z * 0.6], w * 0.5, 8);
-    this.joint(DRILL, 1, [x, 0, z], [0, 1, 0]).bar('metal', [x, bit, z], [x, y1 + w * 0.5, z], w * 0.42, 10).add('dark', new THREE.ConeGeometry(w * 0.7, w * 2.2, 10), [x, bit - w * 0.6, z], [Math.PI, 0, 0]);
+    this.joint(DRILL, (y1 - y0 - w * 0.6) / (y1 + w * 2.2 - bit), [x, y1 + w * 0.5, z], [0, 1, 0]).bar('metal', [x, bit, z], [x, y1 + w * 0.5, z], w * 0.42, 10).add('dark', new THREE.ConeGeometry(w * 0.7, w * 2.2, 10), [x, bit - w * 0.6, z], [Math.PI, 0, 0]);
     for (let i = 0; i < 26; i++) { const a = i * 0.75; this.box('metal', w * 1.1, w * 0.13, w * 0.5, x + Math.cos(a) * w * 0.6, bit + i * w * 0.17, z + Math.sin(a) * w * 0.6, [0.25, -a, 0]); }
     return this.joint(0);
   }
@@ -169,7 +169,7 @@ function skinMaterial() {
       float turn() { return hk.x > 3.5 && hk.x < 4.5 ? uSpin : hk.x > 0.5 ? uA[int(hk.x + 0.5)] * hk.y : 0.0; }`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = spin(normal, hx, turn());')
       .replace('#include <begin_vertex>', `vec3 transformed = hk.x > 0.5 ? spin(position - hp, hx, turn()) + hp : position;
-        if (hk.x > 3.5 && hk.x < 4.5) transformed.y += (1.0 - uA[4]) * 1.3; vPbr = pbr; vRest = position; vRestN = normal;`);
+        if (hk.x > 3.5 && hk.x < 4.5) transformed.y = hp.y - (hp.y - transformed.y) * mix(hk.y, 1.0, uA[4]); vPbr = pbr; vRest = position; vRestN = normal;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       uniform vec3 uSun, uAmb; uniform float uHeat, uGlow, uBlink; uniform sampler2D uGrime; float wRough, wMetal, wH;
       vec4 tri(vec3 q, vec3 w) { vec3 a = dFdx(q), b = dFdy(q); // las caras planas, que son casi todas, leen una sola vez
@@ -293,13 +293,14 @@ function ellipse(ra, rp, x) {
 }
 
 export class DroneView {
-  constructor(scene) { this.scene = scene; this.group = new THREE.Group(); scene.add(this.group); this.state = new Map(); this.kinds = {}; this.views = new Map(); this.stamp = -1; this.jd = 0; this.dt = 0; }
+  constructor(scene) { this.scene = scene; this.group = new THREE.Group(); scene.add(this.group); this.state = new Map(); this.kinds = {}; this.views = new Map(); this.stamp = -1; this.jd = 0; this.dt = 0; this.pace = 1; }
 
   // ---------------------------------------- dónde está cada una
   /** Calcula dónde está cada sonda. Llamalo después de mover la nave y antes de la cámara; update() lo hace si faltó */
-  tick({ ship, fleet, bodyOf, time, jd }) {
+  // jd: el reloj con que trabajan las sondas · pace: cuánto más rápido va que el del cielo y el de la nave
+  tick({ ship, fleet, bodyOf, time, jd, pace = 1 }) {
     if (this.stamp === time && this.fleet === fleet) return;
-    this.dt = this.stamp < 0 ? 0 : clamp(time - this.stamp, 0, 0.1); this.jd = jd ?? this.jd + clamp(time - Math.max(this.stamp, 0), 0, 1) * 60 / 86400; this.stamp = time; this.ship = ship; this.fleet = fleet;
+    this.dt = this.stamp < 0 ? 0 : clamp(time - this.stamp, 0, 0.1); this.jd = jd ?? this.jd + clamp(time - Math.max(this.stamp, 0), 0, 1) * 60 / 86400; this.stamp = time; this.ship = ship; this.fleet = fleet; this.pace = pace;
     this.shipQ = (this.shipQ || new THREE.Quaternion()).copy(ship.body).multiply(_q.setFromEuler(_e.set(ship.parked ? 0 : ship.bank.y * 0.12, 0, ship.roll || 0)));
     for (const id of this.state.keys()) if (!fleet.get(id)) this.state.delete(id);
     fleet.list.forEach((d, i) => {
@@ -328,8 +329,8 @@ export class DroneView {
   circle(p, out) { return spin(out.fromArray(p.u), _c.fromArray(p.n), p.w * (this.jd - p.jd) * 24).multiplyScalar(p.r); }
   launch(d, b, ship, back) {
     const r0 = orbitRadius(b), near = this.here(b, ship, r0), u = near ? ship.rel.clone() : V(1, 0, 0).applyAxisAngle(V(0, 1, 0), d.n * 2.4 + d.id), n = near ? ship.rel.clone().cross(ship.vel).normalize() : V(0.12, 1, 0.05).normalize();
-    if (!near) u.addScaledVector(n, -u.dot(n)); const r = near ? u.length() : r0, w = (near ? ship.vel.length() : Math.sqrt(gmOf(b) / r)) / r * 3600; u.normalize(); if (back) spin(u, n, -w * back);
-    return { k: d.n, ph: 'caida', here: near, jd: this.jd - back / 24, u: u.toArray(), n: n.toArray(), r, w, side: n.dot(ship.sunDir) < 0 ? -1 : 1, err: [0, 0, 0] };
+    if (!near) u.addScaledVector(n, -u.dot(n)); const r = near ? u.length() : r0, w = (near ? ship.vel.length() : Math.sqrt(gmOf(b) / r)) / r * 3600 / this.pace; u.normalize(); if (back) spin(u, n, -w * back);
+    return { k: d.n, z: this.pace, ph: 'caida', here: near, jd: this.jd - back / 24, u: u.toArray(), n: n.toArray(), r, w, side: n.dot(ship.sunDir) < 0 ? -1 : 1, err: [0, 0, 0] };
   }
   /** Prepara la etapa ph desde el punto rel (y la velocidad vel, km/h) */
   begin(p, ph, d, b, rel, vel, ship) {
@@ -343,8 +344,8 @@ export class DroneView {
       const go = n.clone().cross(dir); if (go.length() < 0.05) go.set(1, 0, 0).cross(dir); go.normalize();
       p.from = dir.clone().applyQuaternion(body).toArray(); p.ax = dir.clone().cross(go).applyQuaternion(body).normalize().toArray(); p.h0 = rel.length() - b.radius; p.th = v0 * T * 3600 / b.radius / 2.6; p.h1 = Math.min(d.air || giant ? Math.max(90, b.radius * 0.008) : 18, (p.r - b.radius) * 0.4);
     } else if (ph === 'cita') {
-      const G = this.goal(p, b, ship, V()), g = G.length(), u = G.clone().normalize(), N = this.gn, t = N.clone().cross(u), lon = Math.atan2(dir.dot(t), dir.dot(u)), w = p.w, half = Math.PI * Math.sqrt(((p.r + b.radius) / 2 / p.r) ** 3), near = rel.distanceTo(G);
-      let want = near < p.r * 0.35 ? 0 : Math.PI + 0.5 * w - w * (half / w + 0.5); want = -want; // ángulo de atraso natural de una transferencia
+      const G = this.goal(p, b, ship, V()), g = G.length(), u = G.clone().normalize(), N = this.gn, t = N.clone().cross(u), lon = Math.atan2(dir.dot(t), dir.dot(u)), w = p.w, near = rel.distanceTo(G);
+      let want = near < p.r * 0.35 ? 0 : Math.PI + 0.5 * w - w * T; want = -want; // ángulo de atraso natural de una transferencia
       p.d0 = lon + TAU * Math.round((want - lon) / TAU); p.b0 = Math.asin(clamp(dir.dot(N), -1, 1)); p.r1 = rel.length(); p.far = Math.min(1, near / 600);
       const h = 1e-4, q = rel.clone().addScaledVector(vel, h), g2 = spin(u.clone(), N, w * h); p.vr = clamp((q.length() - p.r1) / h, -900, 900); p.va = clamp((Math.atan2(q.dot(N.clone().cross(g2)), q.dot(g2)) - lon) / h, -9, 9); if (!vel.lengthSq()) p.vr = p.va = 0; p.vb = d.dir && vel.lengthSq() ? clamp((Math.asin(clamp(q.normalize().dot(N), -1, 1)) - p.b0) / h, -3, 3) : 0;
     }
@@ -406,7 +407,7 @@ export class DroneView {
 
   fly(s, d, b, ship) {
     let p = d.path; const hours = (this.jd - (s.jd ?? this.jd)) * 24; s.jd = this.jd; s.b2 = b;
-    if (!p || p.k !== d.n) { p = d.path = this.launch(d, b, ship, d.phase === 'caida' ? d.t : d.spent || 0); if (d.t < 0.02 && d.phase === 'caida') s.q.copy(this.shipQ); s.trail.length = 0; s.fresh = true; }
+    if (!p || p.k !== d.n || (p.z || 1) !== this.pace) { p = d.path = this.launch(d, b, ship, d.phase === 'caida' ? d.t : d.spent || 0); if (d.t < 0.02 && d.phase === 'caida') s.q.copy(this.shipQ); s.trail.length = 0; s.fresh = true; }
     const is = this.here(b, ship, p.r); let jump = false;
     if (is !== p.here) { p.here = is; jump = !is || ['cita', 'espera'].includes(p.ph); }
     if (s.map !== b.relief) { if (s.map !== undefined && b.relief) jump = true; s.map = b.relief || null; } // recién llegó el relieve de ese mundo
@@ -455,7 +456,8 @@ export class DroneView {
       s.speed = v0 * x ** 1.5; o.power = giant ? 0 : smooth(1, 0.93, x); if (giant) o.rear = 1; o.leg = giant ? 0 : 1 - smooth(0.12, 0.3, x); o.scoop = giant ? 1 - smooth(0, 0.2, x) : 0;
       if (giant) { y.copy(s.up); x1.copy(vB).cross(s.up); } else y.copy(nor).lerp(vB, 0.95 * smooth(0.02, 0.35, x)); o.dust = o.power * smooth(0.06 * Math.max(1, k.S / 3), 0.004, s.low);
     } else { // encuentro y espera
-      const left = T - d.t, h = d.phase === 'espera' ? 1 : left / homeGap(T); s.speed = d.phase === 'espera' ? p.w * p.r / 3600 : orbital; ship = 1 - smooth(0.3, 0.6, h); y.copy(vI).lerp(s.up, 0.02);
+      const left = T - d.t, h = d.phase === 'espera' ? 1 : left / homeGap(T); s.speed = d.phase === 'espera' ? p.w * p.r / 3600 : orbital; // en espera va a la par de la nave
+      ship = 1 - smooth(0.3, 0.6, h); y.copy(vI).lerp(s.up, 0.02);
       if (d.phase === 'cita') { o.power = 0.8 * Math.max(smooth(0, 0.01, x) * smooth(0.09, 0.07, x), smooth(0.66, 0.68, x) * smooth(0.78, 0.76, x)) + 0.22 * ship * Math.max(0, Math.sin(this.stamp * 5)) * smooth(0.06, 0.2, h); o.panel = smooth(0.1, 0.16, x) * smooth(0.5, 0.75, h); if (h < 0.3) s.text = 'Se acopla'; } else { o.panel = 1; ship = p.here ? 1 : 0; y.copy(s.up); }
     }
     if (y.lengthSq() < 1e-6) y.copy(s.up); y.normalize(); x1.addScaledVector(y, -x1.dot(y)); if (x1.lengthSq() < 1e-4) x1.set(1, 0, 0).addScaledVector(y, -y.x); x1.normalize();
@@ -465,7 +467,7 @@ export class DroneView {
     const f = _a.copy(s.low < 60 ? vB : vI), sp = s.low < 60 ? s.velB.length() : 1e4, flatv = f.addScaledVector(s.up, -f.dot(s.up)).length(); s.head.addScaledVector(s.up, -s.head.dot(s.up)).normalize();
     s.sep = this.ship.ref === b ? s.rel.distanceTo(this.ship.rel) : Infinity; const by = ship > 0 && s.sep < 30 ? _b.copy(this.ship.rel).sub(s.rel).addScaledVector(s.up, -s.up.dot(_b)) : null; // junto a la nave, la cámara la mira a ella
     if (by) { if (by.length() > 0.004) toward(s.head, by.normalize(), 1 - Math.exp(-this.dt * 1.6), s.head); } else if (flatv > 0.05 && sp > 60) s.fresh ? s.head.copy(f).normalize() : toward(s.head, f.normalize(), 1 - Math.exp(-this.dt * 1.5), s.head);
-    Object.assign(s, o);
+    s.speed *= this.pace; Object.assign(s, o); // sus motores también van multiplicados
   }
   /** Rastro para verla de lejos: puntos del recorrido, sin girar con el mundo */
   mark(s, rel, b) { const L = s.trail, l = L.at(-1); if (!l || l.distanceTo(rel) > b.radius * 0.006) { L.push(rel.clone()); if (L.length > TRAIL - 1) L.shift(); } }
@@ -507,8 +509,8 @@ export class DroneView {
   /** Luz del Sol en la sonda, con la sombra del mundo */
   lit(s, sun) { const b = s.body; if (!b || b.kind === 'star') return 1; const along = -s.rel.dot(sun); return along > 0 ? smooth(b.radius * 0.99, b.radius * 1.015, Math.sqrt(Math.max(0, s.rel.lengthSq() - along * along))) : 1; }
   /** on: si se ven. sunDir: hacia el Sol. system: el sistema que se está dibujando. Llamalo con todo lo demás ya puesto respecto de la cámara */
-  update({ ship, fleet, bodyOf, camera, time, on = true, sunDir = ship.sunDir, jd, system }) {
-    this.tick({ ship, fleet, bodyOf, time, jd }); const out = on && fleet.out.length > 0; if (this.far) this.far.dots.visible = this.far.lines.visible = out; if (this.puffs) this.puffs.visible = false;
+  update({ ship, fleet, bodyOf, camera, time, on = true, sunDir = ship.sunDir, jd, pace, system }) {
+    this.tick({ ship, fleet, bodyOf, time, jd, pace }); const out = on && fleet.out.length > 0; if (this.far) this.far.dots.visible = this.far.lines.visible = out; if (this.puffs) this.puffs.visible = false;
     for (const [id, v] of this.views) if (!on || !this.state.has(id)) v.g.visible = false; if (!on) return;
     let best = null, near = 3; const seen = [], tan = 2 * Math.tan(camera.fov * Math.PI / 360);
     for (const s of this.state.values()) {

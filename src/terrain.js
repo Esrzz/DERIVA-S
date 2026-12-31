@@ -10,7 +10,6 @@ import { clamp, smooth, rng } from './util.js';
 const DETAIL = [[0.0061, 0.4], [0.053, 1.7], [0.61, 0.9], [7.3, 2.6]].map(([L, a]) => ({ L, c: Math.cos(a), s: Math.sin(a) }));
 const KEEP = 520;
 
-export const hasRealRelief = (b) => !!REAL[b.id];
 
 const VERTEX = /* glsl */ `
   #include <common>

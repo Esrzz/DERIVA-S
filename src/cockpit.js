@@ -45,10 +45,8 @@ export class Cockpit {
       const a = [s * 0.86, -0.45, -1.12], b = [s * 0.56, 0.6, -0.92], c = [s * 0.66, 0.66, -0.05], d = [s * 1.12, -0.42, -0.1];
       k = new Kit(); rod(a, b, 0.028); rod(b, c, 0.03); rod(a, d, 0.04); rod(d, c, 0.028); // cada costado aparte: desde afuera se quita el que tapa
       k.bar('trim', [s * 0.845, -0.46, -1.09], [s * 1.09, -0.43, -0.12], 0.012, 8); this.sides[s < 0 ? 0 : 1].add(k.build(mats)); k = base;
-      // Consola lateral con teclas, bajo el antebrazo
+      // Consola lateral, bajo el antebrazo; sus teclas y las del pie de las pantallas las pone interior.js · pilotKeys
       box('dash', 0.4, 0.42, 1.0, 0.03, [s * 0.76, -0.75, -0.42]); box('panel', 0.34, 0.02, 0.86, 0.006, [s * 0.755, -0.535, -0.42]);
-      for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) box((i + j * 2) % 5 ? 'frame' : j ? 'cool' : 'lamp', 0.05, 0.016, 0.034, 0.004, [s * (0.67 + j * 0.075), -0.52, -0.1 - i * 0.075]);
-      box('frame', 0.05, 0.05, 0.16, 0.01, [s * 0.84, -0.51, -0.68]); k.bar('trim', [s * 0.84, -0.5, -0.68], [s * 0.84, -0.42, -0.7], 0.012, 8);
       // Palanca: base, fuelle y empuñadura que atraviesa el guante
       const [x, y, z] = HANDS[s < 0 ? 0 : 1];
       box('panel', 0.17, 0.09, 0.19, 0.014, [x + s * 0.06, -0.53, z]); box('panel', 0.13, 0.03, 0.13, 0.01, [x + s * 0.02, y - 0.165, z]);
@@ -60,7 +58,6 @@ export class Cockpit {
     k.add('dash', new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: false, curveSegments: 40 }), [0, -0.515, 0.02], [-Math.PI / 2, 0, 0]);
     k.add('trim', new THREE.TorusGeometry(1.26, 0.011, 8, 48, 1.48), [0, -0.468, 0.02], [-Math.PI / 2, 0, Math.PI / 2 - 0.74]);
     box('dash', 1.42, 0.3, 0.1, 0.02, [0, -0.415, -0.975], [TILT, 0, 0]); box('panel', 1.3, 0.05, 0.05, 0.01, [0, -0.515, -0.845], [TILT, 0, 0]);
-    for (let i = 0; i < 17; i++) box(i % 6 === 2 ? 'lamp' : i % 6 === 5 ? 'cool' : 'frame', 0.032, 0.016, 0.014, 0.004, [(i - 8) * 0.07, -0.506, -0.819], [TILT, 0, 0]);
     box('dash', 1.0, 0.5, 0.12, 0.03, [0, -0.78, -0.98]);
     k = new Kit(); rod([-0.56, 0.6, -0.92], [0.56, 0.6, -0.92], 0.03); box('panel', 2.1, 0.06, 2.3, 0.02, [0, -1.25, -0.12]); this.brow = k.build(mats); k = base; // parante alto y piso: solo sin la sala alrededor
     return k.build(mats);
@@ -96,7 +93,7 @@ export class Cockpit {
     const has = Number.isFinite, extra = has(s.fuel) || has(s.o2);
     let x = base(L, 'Velocidad'); if (has(s.accel)) corner(x, `${fmt(s.accel, 1)} g`); big(x, speed(s.speed || 0), extra ? 104 : 118);
     if (extra) { let y = 142; bar(x, 'Motor', s.power || 0, y); if (has(s.fuel)) bar(x, 'Tanque', s.fuel, y += 46, cold, s.fuelText); if (has(s.o2)) bar(x, 'Oxígeno', s.o2, y += 46, cold, s.o2Text); } else bar(x, 'Motor', s.power || 0, 172);
-    x = base(C, 'Rumbo'); if (s.warp > 1.05) corner(x, `Tiempo ×${fmt(s.warp, s.warp < 10 ? 1 : 0)}`);
+    x = base(C, 'Rumbo'); if (s.warp > 1.05) corner(x, `Motor ×${fmt(s.warp, s.warp < 10 ? 1 : 0)}`);
     x.strokeStyle = dim; x.lineWidth = 2;
     for (const r of [40, 80, 118]) { x.beginPath(); x.arc(256, 160, r, 0, 7); x.stroke(); }
     x.beginPath(); x.moveTo(120, 160); x.lineTo(392, 160); x.moveTo(256, 40); x.lineTo(256, 284); x.stroke();

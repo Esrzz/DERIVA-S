@@ -78,11 +78,11 @@ const WRIST = [0.026, -0.03, 0.098], PALM = [0.12, 0.27, -0.955];
  */
 function hand(pose) {
   return once(`mano:${pose}`, () => {
-    const fist = pose === 'mando', P = [], W = WRIST, R = 0.0345, ring = (a, y, r = R) => [Math.sin(a) * r, y, Math.cos(a) * r], put = (...a) => P.push(limb(...a));
+    const fist = pose !== 'pinza', point = pose === 'dedo', P = [], W = WRIST, R = 0.0345, ring = (a, y, r = R) => [Math.sin(a) * r, y, Math.cos(a) * r], put = (...a) => P.push(limb(...a));
     const size = [[0.95, 0.0128], [1.06, 0.0132], [1, 0.0127], [0.82, 0.0115]];
     size.forEach(([len, r], i) => { // índice a meñique
       const y = 0.0255 - i * 0.0232, base = fist ? ring(1.62 + i * 0.05, y, 0.0405) : [0.03 - Math.abs(i - 1) * 0.003, -0.021 - (i > 2 ? 0.003 : 0), -0.03 + i * 0.0235], J = [base];
-      if (fist) { let a = 1.62 + i * 0.05; for (const l of [0.046, 0.028, 0.02]) { a += 2 * Math.asin(l * len / 2 / R); J.push(ring(a, y - 0.0015 * J.length)); } } else { let x = base[0], h = base[1], t = 0.1; for (const l of [0.046, 0.028, 0.021]) { x -= Math.cos(t) * l * len; h += Math.sin(t) * l * len * 0.4; J.push([x, h, base[2] - 0.004 * J.length]); t += 0.28; } }
+      if (point && !i) { let z = base[2]; for (const l of [0.046, 0.028, 0.02]) { z -= l * len; J.push([base[0] - 0.0022 * J.length, y + 0.0015 * J.length, z]); } } else if (fist) { let a = 1.62 + i * 0.05; for (const l of [0.046, 0.028, 0.02]) { a += 2 * Math.asin(l * len / 2 / R); J.push(ring(a, y - 0.0015 * J.length)); } } else { let x = base[0], h = base[1], t = 0.1; for (const l of [0.046, 0.028, 0.021]) { x -= Math.cos(t) * l * len; h += Math.sin(t) * l * len * 0.4; J.push([x, h, base[2] - 0.004 * J.length]); t += 0.28; } }
       const back = fist ? [W[0] + 0.012, W[1] + 0.022 - i * 0.0135, W[2] - 0.022] : [W[0] - 0.004, W[1] + 0.006, W[2] - 0.026 - 0.004 * (3 - i)];
       put(back, base, 0.0175, r + 0.0042, { k: 0.02, c: 1 }); // metacarpo
       put(J[0], J[1], r + 0.0022, r + 0.0008, { k: 0.007, c: 2, folds: [[0.86, 0.2, 0.0009, 7]] }); put(J[1], J[2], r + 0.0008, r, { k: 0.005, c: 2, folds: [[0.1, 0.3, 0.0008, 5]] }); put(J[2], J[3], r, r - 0.0012, { k: 0.004, c: 3 });
@@ -93,13 +93,14 @@ function hand(pose) {
     if (fist) { P.push(blob([0.036, -0.012, 0.042], [0.016, 0.044, 0.044], { k: 0.022, c: 1 })); P.push(blob([0.012, -0.042, 0.062], [0.02, 0.02, 0.032], { k: 0.02, c: 1 })); } else P.push(blob([0.04, -0.012, 0.03], [0.03, 0.017, 0.042], { k: 0.022, c: 1 }));
     put(W, [W[0] + 0.004, W[1] + 0.012, W[2] - 0.03], 0.0335, 0.03, { k: 0.024, c: 1 });
     const C = [CLOTH, CLOTH, RUBBER, RUBBER, KNUCKLE];
-    return sculpt(P, fist ? [-0.066, -0.095, -0.066, 0.086, 0.085, 0.145] : [-0.12, -0.09, -0.08, 0.1, 0.06, 0.145], 0.0026, (x, y, z, n, p) => {
+    return sculpt(P, fist ? [-0.066, -0.095, point ? -0.118 : -0.066, 0.086, 0.085, 0.145] : [-0.12, -0.09, -0.08, 0.1, 0.06, 0.145], 0.0026, (x, y, z, n, p) => {
       if (p.c === 1) { const grip = fist ? Math.max(0.047 - Math.hypot(x, z), 0.004 - x - Math.max(0, z - 0.06) * 0.5) : Math.min(0.03 - x, y + 0.004 + x * 0.35, 0.062 - z), line = fist ? Math.abs(z - 0.07 - y * 0.12) : Math.abs(z - 0.074); return grip > -0.002 ? [PAD, RUBBER, (grip + 0.002) / 0.003] : [SEAM, PAD, (line - 0.001) / 0.002]; }
       return C[p.c];
     });
   });
 }
 
+const TIP = [0.034, 0.03, -0.1025], _t0 = new THREE.Vector3(), _t1 = new THREE.Vector3(), _t2 = new THREE.Quaternion(); // punta del índice en la mano 'dedo'
 const LONG = 46, ROUND = 20, STUB = 0.034; // anillos a lo largo, lados, y cuánto entra la manga en el guante
 /**
  * Brazo de una sola pieza del hombro a la palma: una malla que se dobla en codo y muñeca, con sus pliegues, el aro metálico y el arranque del guante.
@@ -215,10 +216,16 @@ export function buildPilot({ head = true, live = false } = {}) {
   if (live) {
     const body = g; g = new THREE.Group(); g.add(body, g.chair = seat.build(mats)); g.body = body;
     for (const a of arms) { a.skin = new THREE.Mesh(a.sleeve.geometry, mats.skin); a.skin.frustumCulled = false; a.hand = new THREE.Group(); a.hand.add(new THREE.Mesh(a.palm.clone().translate(...a.grab), mats.skin)); g.add(a.skin, a.hand); }
+    const R = arms[1]; R.finger = new THREE.Group(); R.finger.add(new THREE.Mesh(full(hand('dedo')), mats.skin)); g.add(R.finger); R.point = false; // la derecha también sabe tocar pantallas
     g.arms = arms; g.last = [9, 9, 9, 9]; g.pose = (h) => { // la mano sigue a la palanca; codo, muñeca y pliegues se acomodan solos
-      const { x = 0, y = 0, roll = 0, power = 0 } = h, l = g.last; if (Math.abs(x - l[0]) + Math.abs(y - l[1]) + Math.abs(roll - l[2]) + Math.abs(power - l[3]) < 4e-4) return; l[0] = x; l[1] = y; l[2] = roll; l[3] = power;
+      const { x = 0, y = 0, roll = 0, power = 0 } = h, l = g.last; g.h = h; if (Math.abs(x - l[0]) + Math.abs(y - l[1]) + Math.abs(roll - l[2]) + Math.abs(power - l[3]) < 4e-4) return; l[0] = x; l[1] = y; l[2] = roll; l[3] = power;
       for (let i = 0; i < 2; i++) { const a = arms[i]; grip(h, i, _k); a.hand.position.copy(_k.pos); a.hand.quaternion.copy(_k.quat); reach(a, _W.copy(a.wr).applyQuaternion(_k.quat).add(_k.pos), _H.copy(a.dir).applyQuaternion(_k.quat)); }
     };
+    /** Lleva el índice derecho de la palanca al punto T (null: vuelve a la palanca). e: cuánto del camino, 0..1 */
+    g.touch = (T, e) => {
+      R.point = !!T && e > 0.1; if (!T) { l9(); return; } grip(g.h || {}, 1, _k); const p0 = _t0.set(...R.grab).applyQuaternion(_k.quat).add(_k.pos), q = _t2.setFromUnitVectors(BACK, _t1.copy(T).sub(R.sh).normalize()), p1 = _t1.set(...TIP).applyQuaternion(q).negate().add(T);
+      p0.lerp(p1, e); p0.y += 0.05 * Math.sin(Math.PI * e); q.slerp(_k.quat, 1 - e); R.finger.position.copy(p0); R.finger.quaternion.copy(q); R.hand.quaternion.copy(q); R.hand.position.set(...R.grab).applyQuaternion(q).negate().add(p0); l9(); reach(R, _W.set(...WRIST).applyQuaternion(q).add(p0), _H.set(...PALM).normalize().applyQuaternion(q));
+    }; const l9 = () => { g.last[0] = 9; };
     g.pose({});
   }
   g.name = 'piloto';
@@ -226,6 +233,8 @@ export function buildPilot({ head = true, live = false } = {}) {
   return g;
 }
 
+/** Dónde va la pantalla viva del lector de mano: centro, inclinación, ancho y alto */
+export const SCAN = { pos: [0.27, -0.25 + 0.137 + 0.017 * Math.cos(0.35) + 0.0202 * Math.sin(0.35), -0.594 - 0.017 * Math.sin(0.35) + 0.0202 * Math.cos(0.35)], tilt: -0.35, w: 0.056, h: 0.048 };
 /** Materiales de las herramientas de mano, además de los del traje */
 const TOOL_MATS = () => ({ ...MATS(), amber: new THREE.MeshStandardMaterial({ color: 0xe89a2c, roughness: 0.5 }), sky: new THREE.MeshStandardMaterial({ color: 0x5fb4dc, roughness: 0.45 }), red: new THREE.MeshStandardMaterial({ color: 0xc23a26, roughness: 0.5 }), steel: new THREE.MeshStandardMaterial({ color: 0xa9adb3, roughness: 0.3, metalness: 0.8 }), light: new THREE.MeshBasicMaterial({ color: 0xffc479 }), cool: new THREE.MeshBasicMaterial({ color: 0x8fd3e8 }), hot: new THREE.MeshBasicMaterial({ color: 0xff5a30 }),
   body: new THREE.MeshStandardMaterial({ color: 0x4d5148, roughness: 0.62, metalness: 0.15 }), rubber: new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.9 }), screen: new THREE.MeshStandardMaterial({ color: 0x07100f, roughness: 0.18, metalness: 0.1 }), ink: new THREE.MeshBasicMaterial({ color: 0x24423f }), trace: new THREE.MeshBasicMaterial({ color: 0x7fc4b4 }), warn: new THREE.MeshBasicMaterial({ color: 0xd98a3a }) });
@@ -262,8 +271,7 @@ export function buildHands(tool = null) {
     const T = -0.35, ct = Math.cos(T), st = Math.sin(T), C = [0, 0.137, -0.034], at = (u, v, d) => [x + u, y + C[1] + v * ct - d * st, z + C[2] + v * st + d * ct], rot = [T, 0, 0], on = (m, w, h, u, v, d = 0.0192) => k.add(m, new THREE.PlaneGeometry(w, h), at(u, v, d), rot), slab = (hx, hy, hz, r, o) => ({ k: 0.02, c: 0, ...o, f(X, Y, Z) { Y -= C[1]; Z -= C[2]; const a = Math.abs(X) - hx + r, b = Math.abs(Y * ct + Z * st) - hy + r, c = Math.abs(Z * ct - Y * st) - hz + r; return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(c, 0)) + Math.min(Math.max(a, b, c), 0) - r; } });
     k.add('body', once('lector', () => sculpt([limb([0, -0.08, 0.002], [0, 0.05, -0.002], 0.0215, 0.0205), limb([0, 0.04, -0.002], [0, 0.1, -0.024], 0.021, 0.026, { k: 0.026 }), slab(0.0385, 0.057, 0.0175, 0.009, { k: 0.026 }), limb([0, 0.172, -0.066], [0, 0.18, -0.098], 0.0165, 0.0145, { k: 0.014 })], [-0.06, -0.115, -0.13, 0.06, 0.215, 0.04], 0.0026)).toNonIndexed(), R);
     for (const s of [-1, 1]) box('rubber', 0.006, 0.084, 0.024, 0.0028, at(s * 0.0385, 0.004, 0), rot); box('rubber', 0.066, 0.006, 0.026, 0.0028, at(0, 0.0565, 0), rot); // paragolpes de goma
-    box('rubber', 0.064, 0.058, 0.004, 0.0018, at(0, 0.017, 0.0168), rot); on('screen', 0.056, 0.048, 0, 0.017); // pantalla hundida, con una lectura fina
-    for (let i = 0; i < 4; i++) on('ink', 0.05, 0.0005, 0, 0.002 + i * 0.0075, 0.0194); for (let i = 0; i < 13; i++) on('trace', 0.0018, 0.004 + 0.016 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)), -0.022 + i * 0.0036, 0.002 + (0.004 + 0.016 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6))) / 2, 0.0196); on('trace', 0.019, 0.0022, -0.0145, 0.036, 0.0196); on('ink', 0.012, 0.0022, 0.018, 0.036, 0.0196); on('warn', 0.0024, 0.0024, 0.0255, 0.0295, 0.0196);
+    box('rubber', 0.064, 0.058, 0.004, 0.0018, at(0, 0.017, 0.0168), rot); on('screen', 0.056, 0.048, 0, 0.017); // pantalla hundida: la imagen la pone interior.js en SCAN
     for (let i = 0; i < 3; i++) box('rubber', 0.013, 0.0075, 0.005, 0.002, at((i - 1) * 0.0185, -0.026, 0.0175), rot); box('rubber', 0.03, 0.009, 0.004, 0.0018, at(0, -0.04, 0.0172), rot); on('warn', 0.0055, 0.0014, 0, -0.026, 0.0204);
     k.add('steel', new THREE.TorusGeometry(0.0128, 0.0022, 8, 28), [x, y + 0.1815, z - 0.1125], [0.24, 0, 0]).add('screen', new THREE.CircleGeometry(0.0118, 24), [x, y + 0.1815, z - 0.1135], [Math.PI + 0.24, 0, 0]); for (const u of [-1, 1]) for (const v of [-1, 1]) k.add('steel', new THREE.CylinderGeometry(0.0021, 0.0021, 0.0016, 8), at(u * 0.0325, v * 0.05, 0.0176), [T + Math.PI / 2, 0, 0]); // boca del sensor y tornillos
     box('rubber', 0.011, 0.026, 0.012, 0.004, [x, y + 0.062, z - 0.03], [0.25, 0, 0]); k.bar('steel', [x + 0.024, y + 0.182, z - 0.058], [x + 0.024, y + 0.206, z - 0.066], 0.0032, 10); // gatillo y antena

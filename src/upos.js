@@ -3,7 +3,6 @@
 // Con celdas la resta entre dos posiciones cercanas es exacta en cualquier lugar.
 export const LY = 9.4607304725808e12; // km
 export const AU = 149597870.7; // km
-export const PC = LY * 3.261563777;
 export const CELL = 2 ** 33; // km
 
 export class UPos {

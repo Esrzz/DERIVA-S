@@ -8,9 +8,16 @@ const EPS = 1e-9, STEP = 0.05; // horas
 export const UPGRADES = {
   baterias: { name: 'Baterías de azufre', text: 'Las sondas cargan el doble de rápido', cost: { azufre: 0.12, metal: 0.05 } },
   taladro: { name: 'Taladros de titanio', text: 'Todas las sondas extraen un 60 % más rápido', cost: { titanio: 0.08, metal: 0.1 } },
-  tanque: { name: 'Oxígeno presurizado', text: 'El doble de días de oxígeno', cost: { placas: 0.15, nitrogeno: 0.04 } },
+  tanque: { name: 'Oxígeno presurizado', text: 'El oxígeno dura el doble', cost: { placas: 0.15, nitrogeno: 0.04 } },
   casco: { name: 'Casco compuesto', text: 'La nave pesa un 20 % menos: rinde más el combustible', cost: { co2: 0.1, metano: 0.03 } },
   motor: { name: 'Inyector de helio-3', text: '+30 % de empuje', cost: { helio3: 0.02, bobinas: 0.1, titanio: 0.1 } },
+};
+/** El motor que abre las estrellas: cuatro etapas, armadas en órbita y en orden. La trampa de antimateria es una idea real; su costo es del juego (**) */
+export const STAGES = {
+  armazon: { name: 'Armazón', text: 'Una jaula de titanio alrededor de cada motor', cost: { placas: 2, titanio: 0.5 } },
+  bobinas: { name: 'Bobinas magnéticas', text: 'Guían un chorro que ningún metal aguanta', cost: { bobinas: 0.8, circuitos: 0.15, metal: 0.5 } },
+  capsulas: { name: 'Cápsulas de viaje', text: 'Aguantan el salto entre estrellas sin gastar oxígeno (**)', cost: { placas: 0.3, circuitos: 0.1, nitrogeno: 0.3 } },
+  trampa: { name: 'Trampa de antimateria', text: 'Helio-3 y deuterio para encenderla y mantenerla fría', cost: { titanio: 0.5, circuitos: 0.1, helio3: 0.1, deuterio: 0.5 } },
 };
 export const canPay = (craft, cost) => Object.entries(cost).every(([k, t]) => (craft.cargo[k] || 0) + EPS >= t);
 export function pay(craft, cost) { if (!canPay(craft, cost)) return false; for (const k in cost) { craft.cargo[k] -= cost[k]; if (craft.cargo[k] < 1e-6) delete craft.cargo[k]; } return true; }

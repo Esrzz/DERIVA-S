@@ -7,7 +7,7 @@ export const MACHINES = {
   extractor: { name: 'Extractor de hielo', use: 40, out: { hielo: 0.4 }, cost: 0.05, text: 'Suelo → hielo' },
   excavadora: { name: 'Excavadora', use: 30, out: { regolito: 0.3 }, cost: 0.05, text: 'Suelo → regolito' },
   fundidora: { name: 'Fundidora', use: 250, in: { regolito: 0.15 }, out: { metal: 0.03, oxigeno: 0.01 }, cost: 0.08, text: 'Regolito → metal + oxígeno' },
-  electrolizador: { name: 'Electrolizador', use: 200, in: { hielo: 0.04 }, out: { oxigeno: 0.0355 }, cost: 0.06, text: 'Hielo → oxígeno' },
+  electrolizador: { name: 'Planta de oxígeno', use: 200, in: { hielo: 0.04 }, out: { oxigeno: 0.0355 }, cost: 0.06, text: 'Hielo → oxígeno' },
   deposito: { name: 'Depósito', space: 2, cost: 0.04, text: '+2 t de cada recurso' },
 };
 export const KIT = { reactor: 1, extractor: 1, excavadora: 1, fundidora: 1, deposito: 1 }; // lo que trae la nave la primera vez

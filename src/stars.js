@@ -31,7 +31,7 @@ export function makePointField(pos, mag, temp) {
   for (let i = 0; i < n; i++) color.set(tempColor(temp[i]), i * 3);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('absmag', new THREE.BufferAttribute(mag, 1));
+  g.setAttribute('absmag', new THREE.BufferAttribute(new Float32Array(mag), 1));
   g.setAttribute('color', new THREE.BufferAttribute(color, 3));
   const mat = new THREE.ShaderMaterial({
     ...additive,

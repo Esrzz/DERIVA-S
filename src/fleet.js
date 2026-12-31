@@ -28,6 +28,7 @@ const BIT = 0.002; // toneladas de broca por cambio
 const ENTRY = { mars: 7, titan: 147, venus: 60, earth: 7 };
 export const PHASES = { caida: 'Bajando de la órbita', entrada: 'Entrada y descenso', trabajo: 'Extrayendo', subida: 'Subiendo', cita: 'Encuentro con tu nave', espera: 'Te espera en órbita' };
 const ORDER = ['caida', 'entrada', 'trabajo', 'subida', 'cita'];
+const EASY = { hielo: 2 }; // el hielo no se taladra: se derrite con calor y se bombea
 const HOLD = 1; // horas que espera tu respuesta
 export const sum = (bag) => Object.values(bag || {}).reduce((a, b) => a + b, 0);
 
@@ -48,7 +49,7 @@ export function schedule(b, d, site, res, t, up = {}) {
   const gm = gmOf(b), R = b.radius, r = orbitRadius(b), half = (a) => Math.PI * Math.sqrt(a ** 3 / gm) / 3600, v = Math.sqrt(gm / R), giant = !isSolid(b);
   return {
     caida: half((r + R) / 2), entrada: giant ? 0.25 : ENTRY[b.id] ? ENTRY[b.id] / 60 : Math.max(0.05, v / 0.003 / 3600),
-    trabajo: t * 1000 / (m.rate * Math.max(1e-6, yieldOf(site, res)) * (up.taladro ? 1.6 : 1)),
+    trabajo: t * 1000 / (m.rate * (EASY[res] || 1) * Math.max(1e-6, yieldOf(site, res)) * (up.taladro ? 1.6 : 1)),
     subida: Math.max(0.03, v / 0.008 / 3600), cita: half((r + R) / 2) + 0.5,
   };
 }
@@ -66,8 +67,8 @@ export function telemetry(b, x) {
 
 // Decisiones: aparecen a mitad del trabajo. Si no contestás, la sonda elige lo prudente
 export const CALLS = {
-  veta: { title: 'Encontró algo mejor', text: (d) => `El taladro tocó ${GOODS[d.res].name.toLowerCase()} mucho más puro. ¿Se queda una hora más?`, yes: 'Que siga una hora', no: 'Que vuelva como estaba previsto' },
-  polvo: { title: 'Se levanta polvo', text: () => 'Una tormenta de polvo llega en minutos. Puede esperar 2 horas cerrada o volver ya con lo que tiene.', yes: 'Esperar 2 horas', no: 'Volver ya' },
+  veta: { title: 'Encontró algo mejor', text: (d) => `El taladro tocó ${GOODS[d.res].name.toLowerCase()} mucho más puro. ¿Se queda un minuto más?`, yes: 'Que siga un minuto', no: 'Que vuelva como estaba previsto' },
+  polvo: { title: 'Se levanta polvo', text: () => 'Se viene una tormenta de polvo. Puede esperar 2 minutos cerrada o volver ya con lo que tiene.', yes: 'Esperar 2 minutos', no: 'Volver ya' },
   broca: { title: 'La broca se calienta', text: () => 'Dio con roca dura. A media marcha tarda más; si insiste, puede romperse y volver con la mitad.', yes: 'Insistir', no: 'Bajar el ritmo' },
 };
 
@@ -95,8 +96,21 @@ export class Fleet {
     if (d.bit >= 0.75 && craft?.cargo.brocas >= BIT) { craft.cargo.brocas -= BIT; if (craft.cargo.brocas < 1e-6) delete craft.cargo.brocas; d.bit = 0; }
     const t = Math.min(statsOf(d).cap * order.part, this.survey.left(b, order.site, order.res) - this.booked(b.id, order.site, order.res)); if (t < 1e-6) return false;
     d.plan = schedule(b, d, site, order.res, t, up);
-    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, dir: site.dir, res: order.res, want: t, spare: Math.max(0, this.survey.left(b, order.site, order.res) - this.booked(b.id, order.site, order.res) - t), got: 0, bag: {}, spent: 0, back: false, path: null, call: null, asked: false, air: !!ENTRY[b.id], n: ++this.count });
+    Object.assign(d, { phase: 'caida', t: 0, body: b.id, world: b.name, order: { ...order }, site: site.name, dir: site.dir, res: order.res, want: t, spare: Math.max(0, this.survey.left(b, order.site, order.res) - this.booked(b.id, order.site, order.res) - t), got: 0, bag: {}, spent: 0, back: false, path: null, call: null, asked: false, quiet: false, air: !!ENTRY[b.id], n: ++this.count });
     this.events.push(['sale', d]); return true;
+  }
+  /** Suma el viaje al final de la cola; repetir el último agrega una vuelta más */
+  enqueue(d, b, o) {
+    const s = sitesOf(b)[o.site]; if (!s || !goodsAt(d.model, s).includes(o.res)) return; const q = d.queue ||= [], l = q.at(-1); d.paused = false; d.repeat = d.repeat && q.length > 0;
+    if (l && l.body === b.id && l.site === o.site && l.res === o.res && l.part === o.part) { l.n++; l.of++; } else q.push({ body: b.id, world: b.name, name: s.name, site: o.site, res: o.res, part: o.part, n: 1, of: 1 });
+  }
+  /** Cambia cuántas veces va; en cero sale de la cola */
+  requeue(d, i, by) { const q = d.queue?.[i]; if (!q) return; q.n += by; q.of = q.n; if (q.n < 1) d.queue.splice(i, 1); }
+  /** Sale con lo primero de la cola. Con «repetir», lo que termina vuelve al final */
+  next(d, near, craft, up, bodyOf) {
+    const q = d.queue[0]; if (d.paused || q.body !== near || craft.spec.hold - craft.load <= statsOf(d).cap * q.part) return; const b = bodyOf(near);
+    if (this.launch(d, b, { site: q.site, res: q.res, part: q.part }, up, craft)) { d.quiet = true; if (--q.n < 1) { d.queue.shift(); if (d.repeat) d.queue.push({ ...q, n: q.of }); } }
+    else if (this.survey.left(b, q.site, q.res) < 1e-6) { d.queue.shift(); this.events.push(['agotada', { ...d, order: q, site: q.name }]); }
   }
   /** Lo que otras sondas en camino ya van a sacar de esa veta */
   booked(body, site, res, but = null) { return this.out.reduce((a, d) => a + (d !== but && d.body === body && d.order?.site === site && d.res === res && !d.back ? Math.max(0, d.want - d.got) : 0), 0); }
@@ -110,7 +124,8 @@ export class Fleet {
   /** Avanza h horas. near: id del mundo donde está la nave en órbita (o '') */
   run(h, near, craft, up = {}, bodyOf = null) {
     for (const d of this.list) { let left = h; for (let i = 0; i < 40 && left > 1e-9; i++) { const was = left; left = this.step(d, left, near, craft); if (left === was) break; } }
-    for (const d of this.list) if (d.repeat && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.spec.hold - craft.load > statsOf(d).cap * d.order.part && !this.launch(d, bodyOf(near), d.order, up, craft) && this.survey.left(bodyOf(near), d.order.site, d.order.res) < 1e-6) { d.repeat = false; this.events.push(['agotada', d]); }
+    if (bodyOf) for (const d of this.list) if (d.queue?.length && d.phase === 'nave' && !d.cargo && d.charge >= 1) this.next(d, near, craft, up, bodyOf);
+    for (const d of this.list) if (d.repeat && !d.queue?.length && d.phase === 'nave' && !d.cargo && d.charge >= 1 && d.order && d.body === near && bodyOf && craft.spec.hold - craft.load > statsOf(d).cap * d.order.part && !this.launch(d, bodyOf(near), d.order, up, craft) && this.survey.left(bodyOf(near), d.order.site, d.order.res) < 1e-6) { d.repeat = false; this.events.push(['agotada', d]); }
   }
   step(d, h, near, craft) {
     if (d.phase === 'nave') { this.unload(d, craft); return 0; }
@@ -127,7 +142,7 @@ export class Fleet {
   /** Lo que saca queda anotado: la veta se agota */
   mine(d, got) { if (got > d.got && d.order) this.survey.take(d.body, d.order.site, { [d.res]: got - d.got }); d.got = got; }
   /** El primer viaje siempre trae una decisión; después, dos de cada tres. En automático no molesta */
-  pick(d) { if (d.repeat) return null; if (d.n === 1) return 'veta'; const k = (d.n * 7 + d.id) % 3; return k === 0 ? null : k === 1 ? (d.air ? 'polvo' : 'broca') : d.n % 2 ? 'veta' : 'broca'; }
+  pick(d) { if (d.repeat || d.quiet) return null; if (d.n === 1) return 'veta'; const k = (d.n * 7 + d.id) % 3; return k === 0 ? null : k === 1 ? (d.air ? 'polvo' : 'broca') : d.n % 2 ? 'veta' : 'broca'; }
   dock(d, craft) {
     const bag = this.bag(d); d.phase = 'nave'; d.trips++; d.cargo = sum(bag) > 1e-6 ? { ...bag } : null; d.back = false; d.charge = Math.max(0, 0.7 - 0.6 * sum(bag) / statsOf(d).cap); if (sum(bag) > 0 && !GASES.has(d.res)) d.bit = Math.min(1, (d.bit || 0) + (statsOf(d).tough ? 0.1 : 0.2)); if (d.broke) d.bit = 1; d.got = 0; d.bag = {}; d.pause = 0; d.path = null;
     this.log.unshift({ name: d.name, world: d.world, site: d.site, bag, h: d.spent, broke: !!d.broke }); this.log.length = Math.min(this.log.length, 8); d.broke = false;
@@ -141,7 +156,7 @@ export class Fleet {
   /** Volver ya. Devuelve lo que va a pasar, o '' si no se puede */
   recall(d) {
     if (d.phase === 'nave' || d.phase === 'subida' || d.phase === 'cita' || d.phase === 'espera' || d.back) return '';
-    d.call = null; d.wait = 0; d.pause = 0; d.repeat = false;
+    d.call = null; d.wait = 0; d.pause = 0; if (d.queue?.length) d.paused = true; else d.repeat = false;
     if (d.phase === 'caida') { d.plan.cita = Math.max(0.4, d.t * 1.1 + 0.3); d.phase = 'cita'; d.t = 0; this.events.push(['aborta', d]); return 'Viaje cancelado: vuelve con las manos vacías'; }
     if (d.phase === 'entrada') { d.back = true; return 'No puede frenar en plena entrada: toca el suelo y vuelve a subir'; }
     d.plan.trabajo = Math.max(d.t, 1e-6); d.want = d.got; d.back = true; d.asked = true; return 'Guarda el taladro y vuelve con lo que tiene';

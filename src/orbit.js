@@ -5,15 +5,14 @@ import { rules, orbitRadius } from './rules.js';
 import { turnTo, warpAt } from './flight.js';
 import { clamp, smooth } from './util.js';
 
-export const ORBIT_WARP = 60; // en órbita, un minuto de juego es una hora
 export const orbitSpeed = (b, r) => Math.sqrt(gmOf(b) / r);
 
 export class Orbiter {
-  constructor() { this.body = null; this.n = new THREE.Vector3(0, 1, 0); this.settled = false; this.look = true; this.t = 0; this.pace = ORBIT_WARP; }
+  constructor() { this.body = null; this.n = new THREE.Vector3(0, 1, 0); this.settled = false; this.look = true; this.t = 0; this.push = 1; }
   get radius() { return orbitRadius(this.body); }
   /** Entra por donde viene la nave: el plano sale de su velocidad o, si cae derecho, de hacia dónde apunta */
   start(ship, body) {
-    this.body = body; this.settled = false; this.look = true; this.t = 0;
+    this.body = body; this.settled = false; this.look = true; this.t = 0; this.push = ship.warp;
     const up = ship.rel.clone().normalize(), fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(ship.quat);
     const flat = (v) => v.addScaledVector(up, -v.dot(up));
     let t = flat(ship.vel.clone());
@@ -27,17 +26,18 @@ export class Orbiter {
   update(dt, ship, floor) {
     const b = this.body, R = this.radius, r = ship.rel.length(), up = _u.copy(ship.rel).divideScalar(r), tan = _t.crossVectors(this.n, up).normalize();
     const v = orbitSpeed(b, r), room = Math.max(0, r - floor), low = r < R ? smooth(0.03, 0.5, room / Math.max(R - floor, 1e-6)) : 1; // desde el suelo: primero subir
-    ship.warp += ((this.settled ? this.pace : warpAt(rules.drive, room)) - ship.warp) * (1 - Math.exp(-dt * (this.settled ? 0.8 : 1.5)));
-    const most = Math.max(0.03, Math.min(room * 0.25, R * 0.25)) / ship.warp;
+    // De costado, la nave pasa enseguida a la velocidad de órbita real (1:1); el motor multiplicado solo la sube o la baja hasta su altura
+    ship.warp += (1 - ship.warp) * (1 - Math.exp(-dt * 1.5)); this.push += (warpAt(rules.drive, room) - this.push) * (1 - Math.exp(-dt * 1.5)); const push = this.push;
+    const most = Math.max(0.03, Math.min(room * 0.25, R * 0.25)) / push;
     this.t += dt; const soft = 0.15 + 0.85 * smooth(0, 4, this.t); // la maniobra entra de a poco
     let vr = ship.vel.dot(up), vt = ship.vel.dot(tan); const was0 = vr, was1 = vt;
-    vr += (clamp((R - r) * 0.5 / ship.warp, -most, most) - vr) * (1 - Math.exp(-dt * 3 * soft));
+    vr += (clamp((R - r) * 0.5 / push, -most, most) - vr) * (1 - Math.exp(-dt * 3 * soft));
     vt += (v * low - vt) * (1 - Math.exp(-dt * 1.1 * soft));
     if (rules.drive.real) ship.craft.burn(Math.hypot(vr - was0, vt - was1));
     ship.retro = false;
     const angle = vt * ship.warp * dt / r;
     _q.setFromAxisAngle(this.n, angle);
-    ship.rel.applyQuaternion(_q).setLength(Math.max(floor, r + vr * ship.warp * dt));
+    ship.rel.applyQuaternion(_q).setLength(Math.max(floor, r + vr * push * dt));
     ship.quat.premultiply(_q).normalize(); ship.body.premultiply(_q).normalize();
     up.copy(ship.rel).normalize(); tan.crossVectors(this.n, up).normalize();
     ship.vel.copy(tan).multiplyScalar(vt).addScaledVector(up, vr);

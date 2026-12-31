@@ -47,7 +47,7 @@ export class Surface {
 
   /** Datos para que la nave se mueva sabiendo dónde está el suelo */
   env() { return { alt: this.alt, up: this.up, g: this.g, assist: this.assist, near: canLand(this.body), radius: this.ship.ref?.radius || 0, floor: (b) => this.floor(b), hit: (v) => this.hit(v) }; }
-  hit(v) { if (v > 0.05) { this.events.push(['golpe', v]); this.ship.shake = Math.min(0.02, v * 0.05); } }
+  hit(v) { if (v > 0.05) { this.events.push(['golpe', v]); this.ship.jolt = Math.min(0.02, v * 0.05); } }
 
   touchDown(dir) {
     const s = this.ship, b = this.body, inv = b.quat.clone().invert(), d = (dir || s.rel.clone().applyQuaternion(inv)).clone().normalize(), rel = b.relief;
