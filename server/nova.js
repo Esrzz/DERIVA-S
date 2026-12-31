@@ -1,5 +1,5 @@
 // Servicio de Nova: guarda las claves y habla con la IA y con YouTube. Usa solo Request, Response y fetch, así que sirve igual en Vite (vite.config.js) y en un Worker de Cloudflare.
-// Antes de publicarlo hace falta un tope de mensajes por jugador.
+// El tope de pedidos por conexión está en worker.js.
 import { PERSONA, TOOLS } from '../src/chat.js';
 
 export const MODEL = '@cf/google/gemma-4-26b-a4b-it';

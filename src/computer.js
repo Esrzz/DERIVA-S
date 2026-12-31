@@ -41,7 +41,7 @@ export class Computer {
     for (const id of ['pc', 'box']) {
       $(id).onpointerdown = () => { this.held = true; }; $(id).onclick = (e) => this.click(e);
       $(id).onchange = (e) => { const i = e.target.closest('[data-name]'); if (!i) return; if (i.dataset.name === 'new') this.fresh = cleanName(i.value); else this.on.name({ id: i.dataset.name, v: i.value }); };
-      $(id).onsubmit = (e) => { e.preventDefault(); const i = e.target.querySelector('[data-chat]'), v = i?.value || ''; if (!v.trim() || this.w.chat.busy) return; i.value = ''; this.on.chat('enviar', v); this.draw(true); };
+      $(id).onsubmit = (e) => { e.preventDefault(); const i = e.target.querySelector('[data-chat]'), v = i?.value || ''; if (!v.trim() || !this.w.chat.open) return; i.value = ''; this.on.chat('enviar', v); this.draw(true); };
       $(id).onkeydown = (e) => { if (!e.target.matches('[data-name]')) return; e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.target.blur(); $(id).focus({ preventScroll: true }); } };
     }
     addEventListener('pointerup', () => setTimeout(() => { this.held = false; this.keys = {}; }, 0));
@@ -282,7 +282,8 @@ export class Computer {
   nova() {
     const C = this.w.chat; if (!C) return ''; const card = (t, x) => `<section class="card"><h3>${t}</h3>${x}</section>`, rows = C.log.map((m, i) => (m.who === 'juego' ? '' : `<div class="msg ${m.who}"><b>${m.who === 'vos' ? 'Vos' : 'Nova'}</b><p>${esc(m.text)}</p>${m.link ? `<div class="url"><span>${esc(m.link)}</span>${btn('chat', this.copied === i ? 'Copiado' : 'Copiar', { k: 'copiar', id: i })}</div>` : ''}</div>`)).reverse(), key = nameOf(keyOf('KeyY'));
     if (C.busy) rows.unshift('<div class="msg nova wait"><b>Nova</b><p>Pensando…</p></div>'); else if (C.offer) rows.unshift(`<div class="acts">${btn('chat', `Dale (${key})`, { k: 'si' }, 'on')}${btn('chat', 'No', { k: 'no' })}</div>`);
-    return `<div class="col wide talk"><div class="log" data-n="${C.count}|${C.busy}|${!!C.offer}">${rows.join('') || '<p class="none">Preguntale lo que quieras: a cuánto queda un lugar, cómo está la nave, qué tecla usar, o pedile música.</p>'}</div><form><input data-chat maxlength="400" autocomplete="off" spellcheck="false" aria-label="Mensaje para Nova" placeholder="${C.open ? 'Escribile a Nova…' : 'Nova está hablando. Ya te escucha…'}"${C.open ? '' : ' disabled'}><button class="on"${C.busy || !C.open ? ' disabled' : ''}>Enviar</button></form></div>
+    if (C.next) rows.unshift(`<div class="msg vos wait"><b>${C.offer ? 'Vos, después de esto' : 'Vos, en espera'}</b><p>${esc(C.next)}</p></div>`);
+    return `<div class="col wide talk"><div class="log" data-n="${C.count}|${C.next}|${C.busy}|${!!C.offer}">${rows.join('') || '<p class="none">Preguntale lo que quieras: a cuánto queda un lugar, cómo está la nave, qué tecla usar, o pedile música.</p>'}</div><form><input data-chat maxlength="400" autocomplete="off" spellcheck="false" aria-label="Mensaje para Nova" placeholder="${C.open ? 'Escribile a Nova…' : 'Nova está hablando. Ya te escucha…'}"${C.open ? '' : ' disabled'}><button class="on"${C.open ? '' : ' disabled'}>Enviar</button></form></div>
       <div class="col side">${card('Qué le podés pedir', '<p>Distancias, datos de un mundo, el estado de la nave y las teclas. También que viaje, aterrice, despegue o busque música: antes de hacerlo te pregunta.</p>')}${C.log.length ? card('Historial', `<p>Se guarda con la partida: los últimos 300 mensajes.</p>${btn('chat', this.ask === 'chat' ? '¿Seguro? Borrar todo' : 'Borrar la charla', { k: 'borrar', sure: 1 }, this.ask === 'chat' ? 'danger' : 'quiet')}`) : ''}</div>`;
   }
   /** Motor estelar: cuatro etapas, en orden y con la nave en órbita */

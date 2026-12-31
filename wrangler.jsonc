@@ -1,0 +1,8 @@
+{
+  // Publicación en Cloudflare: el juego (dist) y el servicio de Nova (server/worker.js)
+  "name": "deriva-s",
+  "main": "./server/worker.js",
+  "compatibility_date": "2026-12-17",
+  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "ratelimits": [{ "name": "TOPE", "namespace_id": "4101", "simple": { "limit": 24, "period": 60 } }]
+}

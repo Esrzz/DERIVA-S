@@ -28,17 +28,21 @@ export function placeOf(find, name) {
 /** Consultas de Nova. propose: Chat.propose */
 export function makeTools(g, propose) {
   const found = new Map(), at = (d) => { const t = placeOf(g.find, d.lugar); if (!t) throw Object.assign(new Error('lugar')); return t; };
-  const waiting = (what) => ({ propuesto: what, estado: 'Falta que el jugador acepte. Todavía no pasó nada.' });
+  const waiting = (what) => ({ propuesto: what, estado: 'Falta que la persona acepte. Todavía no pasó nada.' });
   const T = {
     distancia: (d) => { const t = at(d); return { lugar: t.name, ...(d.lugar && plain(d.lugar) !== plain(t.name) ? { pedido: d.lugar } : {}), ...g.distance(t) }; },
     mundo: (d) => { const t = at(d); return { nombre: t.name, ...g.info(t) }; },
     nave: () => g.ship(), sondas: () => g.probes(), controles: () => g.controls(), como_se_hace: (d) => (Object.hasOwn(HOWTO, d.tema) ? { pasos: keyText(HOWTO[d.tema]) } : { error: 'No hay instrucciones de ese tema' }), parar: () => ({ resultado: g.stop() }),
     viajar: (d) => { const t = at(d), no = g.cannot('viajar', t); if (no) return { error: no }; propose({ text: `Viajar ${con('a', t.name)}`, go: () => g.cannot('viajar', t) || g.go('viajar', t) }); return { ...waiting(`viajar ${con('a', t.name)}`), ...g.distance(t) }; },
     maniobra: (d) => { const a = d.accion === 'despegar' ? 'despegar' : 'aterrizar', no = g.cannot(a); if (no) return { error: no }; propose({ text: a[0].toUpperCase() + a.slice(1), go: () => g.cannot(a) || g.go(a) }); return waiting(a); },
-    buscar_musica: async (d) => { const list = await g.search(String(d.busqueda || '').slice(0, 100), d.tipo === 'tema' ? 'tema' : 'lista'); for (const r of list) found.set(r.id, r); return list.length ? { opciones: list } : { error: 'No apareció nada con esa búsqueda' }; },
+    buscar_musica: async (d) => { const list = await g.search(String(d.busqueda || '').slice(0, 100), d.tipo === 'tema' ? 'tema' : 'lista'); for (const r of list) found.set(r.id, r); const old = new Set(g.log().map((m) => m.link).filter(Boolean)); return list.length ? { opciones: list.map((r) => (old.has(linkOf(r)) ? { ...r, yaPropuesto: true } : r)) } : { error: 'No apareció nada con esa búsqueda' }; },
     proponer_musica: (d) => {
       const q = String(d.que || '').trim(), mine = g.saved().find((x) => plain(x.titulo) === plain(q)), r = found.get(q) || mine; if (!r) return { error: 'Ese id no salió de una búsqueda: usá buscar_musica primero' };
       const link = linkOf(r); propose({ text: `Poner «${r.titulo}»`, link, go: () => (g.play(link) ? `Ahí va «${r.titulo}».` : 'No pude ponerla. Probemos con otra.') }); return waiting(`poner «${r.titulo}»`);
+    },
+    gustos: () => {
+      const log = g.log(), pick = (re) => [...new Set(log.filter((m) => m.who === 'juego').map((m) => re.exec(m.text)?.[1]).filter(Boolean))].slice(-10), said = log.filter((m) => m.who === 'vos' && /me (re )?(gust|encant|cop)|favorit|fan de|\bodio\b|no me va|suelo escuchar|escucho/i.test(m.text)).map((m) => m.text).slice(-8);
+      const r = { guardadas: g.saved().map((x) => x.titulo), acepto: pick(/acept[oó]: Poner «(.+?)»/i), rechazo: pick(/no quiso: Poner «(.+?)»/i), dijo: said }; return Object.values(r).some((l) => l.length) ? r : { resultado: 'Todavía no hay nada anotado sobre sus gustos' };
     },
     reproductor: (d) => ({ resultado: g.player(d.accion) }),
     guardar_lista: (d) => { const n = String(d.nombre || '').replace(/[<>&"]/g, '').trim().slice(0, 30); return { resultado: n ? g.keep(n) : 'Falta el nombre' }; },

@@ -287,9 +287,10 @@ async function start() {
     let coast = ''; if (sun && t !== sun && t.kind === 'body') { const a = ship.pos.sub(sun.upos, tmp).length(), b = t.upos.sub(sun.upos, tmp).length(); if (Math.abs(a / b - 1) > 0.05) coast = days(coastDays(a, b, gmOf(sun))); }
     return mapC = { t, ...R, coast, eta: t ? tripTime(t) : '', chart: active ? chart(t) : null };
   }
+  const RIGHT = { x: 1, y: 0 }, LEFT = { x: -1, y: 0 }, UP = { x: 0, y: 1 }, DOWN = { x: 0, y: -1 };
   function mapModel(aim) {
     const t = mapGoal(), D = mapData(t), at = surface.landed ? surface.body : orbit.body, r = rocks.radar(_look.copy(ship.quat).invert()), tip_ = dodgeTip(), k = guest ? Math.min(1, guest.t / 0.35, (guest.end - guest.t) / 0.35) : 0;
-    return { target: t?.name || '', km: t ? Math.max(0, t.upos.sub(ship.pos, tmp).length() - (t.kind === 'body' ? t.radius : 0)) : 0, total: D.total, marks: D.marks, coast: D.coast, chart: D.chart, eta: auto.target ? etaText() : D.eta, auto: r.auto, size: r.size, rocks: r.list, hits: r.list.filter((x) => x.hit && x.t > 0).length, tip: tip_, way: r.auto ? 0 : /derecha/.test(tip_) ? 1 : /izquierda/.test(tip_) ? -1 : 0, aim,
+    return { target: t?.name || '', km: t ? Math.max(0, t.upos.sub(ship.pos, tmp).length() - (t.kind === 'body' ? t.radius : 0)) : 0, total: D.total, marks: D.marks, coast: D.coast, chart: D.chart, eta: auto.target ? etaText() : D.eta, auto: r.auto, size: r.size, rocks: r.list, hits: r.list.filter((x) => x.hit && x.t > 0).length, tip: tip_, dir: r.esc || (/derecha/.test(tip_) ? RIGHT : /izquierda/.test(tip_) ? LEFT : /arriba/.test(tip_) ? UP : /abajo/.test(tip_) ? DOWN : null), aim,
       arrived: at && at === t ? (surface.landed ? 'En tierra' : 'En órbita') : '', place: crashing ? '' : at ? `${surface.landed ? 'En' : 'Órbita de'} ${con('', at.name)}` : '', still: !!at || mode !== 'ship' || ship.speed < 1, preview: showing > 0 && !r.list.some((x) => x.hit && x.t > 0), nova: guest && { face: talkView.face.c, text: guest.text, k: Math.max(0, k) } };
   }
   /** El sistema visto desde arriba, en km desde la estrella */
@@ -930,7 +931,7 @@ async function start() {
   const order = (fn) => { told = ''; ordering = true; try { fn(); } finally { ordering = false; } return keyText(told); }, by = (r) => Object.fromEntries(Object.entries(r).filter(([, t]) => t > 1e-6).map(([g, t]) => [goodName(g), t < 1 ? `${fmt(t * 1000, 0)} kg` : `${fmt(t, 1)} t`]));
   Object.assign(chat, { ask: (b) => call('/api/nova', b), card: () => {
     const c = ship.craft, o = objective(), t = auto.target || (selected !== ship ? selected : null), at = surface.landed ? surface.body : orbit.body, i = tube.info;
-    return JSON.stringify({ partida: rules.explore ? 'modo libre, sin misiones' : 'historia', lugar: at ? `${surface.landed ? 'en la superficie' : 'en órbita'} ${con('de', at.name)}` : `en vuelo${ship.ref ? `, cerca ${con('de', ship.ref.name)}` : ''}`, haciendo: flightStatus() || 'volando a mano', velocidad: speed(surface.landed ? 0 : ship.fast), astronauta: walk.on ? 'caminando por la nave' : 'sentado en el puesto de pilotaje', destino: t?.name || 'ninguno', falta: auto.target ? etaText() : undefined,
+    return JSON.stringify({ viaje: rules.explore ? 'exploración libre, sin misión asignada' : 'en misión', lugar: at ? `${surface.landed ? 'en la superficie' : 'en órbita'} ${con('de', at.name)}` : `en vuelo${ship.ref ? `, cerca ${con('de', ship.ref.name)}` : ''}`, haciendo: flightStatus() || 'volando a mano', velocidad: speed(surface.landed ? 0 : ship.fast), astronauta: walk.on ? 'caminando por la nave' : 'sentado en el puesto de pilotaje', destino: t?.name || 'ninguno', falta: auto.target ? etaText() : undefined,
       mision: o ? { titulo: o.title, paso: keyText(o.steps.find(([, ok]) => !ok)?.[0] || o.note || '').replace(/<[^>]*>/g, '') } : undefined, ...(rules.explore ? {} : { combustible: `${fmt(c.fuel, 1)} de ${fmt(c.spec.fuel, 0)} t`, oxigeno: `para ${mins(c.air)}`, casco: `${fmt((1 - c.hurt) * 100, 0)} %`, averias: c.deck.faults.length }), musica: tube.playing ? i.title : sound.radio ? 'la radio' : 'nada', listasGuardadas: (prefs.tube.saved || []).map((x) => x.titulo) });
   } });
   chat.run = makeTools({
@@ -942,7 +943,7 @@ async function start() {
     controls: () => Object.fromEntries(ACTIONS.flatMap(([, l]) => l.map(([k, t]) => [t, nameOf(keyOf(k))]))),
     /** Por qué no se puede pedir eso ahora, o '' */
     cannot: (a, t) => {
-      if (!rules.explore && (tutorial || !done.launch)) return 'Todavía se hace a mano: primero hay que arreglar la nave y hacer el primer despegue'; if (walk.on) return 'El jugador está caminando: tiene que sentarse en el puesto de pilotaje'; if (!pilotOn()) return 'Todavía se vuela a mano: el piloto automático se desbloquea con la primera órbita a mano en Marte';
+      if (!rules.explore && (tutorial || !done.launch)) return 'Todavía se hace a mano: primero hay que arreglar la nave y hacer el primer despegue'; if (walk.on) return 'Quien pilotea está caminando: tiene que sentarse en el puesto de pilotaje'; if (!pilotOn()) return 'Todavía se vuela a mano: el piloto automático se desbloquea con la primera órbita a mano en Marte';
       if (a === 'despegar') return surface.landed ? '' : 'La nave ya está en vuelo'; if (a === 'aterrizar') return surface.landed ? 'La nave ya está en tierra' : surface.lander ? 'Ya está bajando' : !surface.body || !canLand(surface.body) ? 'No hay cerca un mundo donde se pueda aterrizar: solo la Luna y Marte' : '';
       return !t.upos || t === ship ? 'No es un destino' : (surface.landed ? surface.body : orbit.body) === t ? 'Ya están ahí' : auto.target === t ? 'Ya van para allá' : offMission(t) ? 'Hasta llegar a Marte, la misión fija el destino' : '';
     },
@@ -951,7 +952,7 @@ async function start() {
       const time = tripTime(t), r = order(() => { if (setTarget(t) && !auto.target) engage(); }); return auto.target && auto.target.name === selected?.name ? `Rumbo ${con('a', selected.name)}.${time ? ` Son ${time}.` : ''}` : r || 'No se pudo salir';
     },
     stop: () => { if (auto.target) return order(engage); if (surface.lander) return order(landing); return 'No había ningún piloto prendido'; },
-    search: async (q, tipo) => (await call('/api/musica', { q, tipo })).list, saved: () => prefs.tube.saved || [],
+    search: async (q, tipo) => (await call('/api/musica', { q, tipo })).list, saved: () => prefs.tube.saved || [], log: () => chat.log,
     play: (link) => { if (!tube.set(link)) return false; if (sound.radio) sound.tune(false); $('tubeLink').value = link; showTube(); return true; },
     keep: (n) => { const { list, video } = prefs.tube; if (!list && !video) return 'No hay música puesta para guardar'; prefs.tube.saved = [...(prefs.tube.saved || []).filter((x) => x.titulo.toLowerCase() !== n.toLowerCase()), { id: list || video, tipo: list ? 'lista' : 'tema', titulo: n }].slice(-20); savePrefs(); return `Guardada como ${n}`; },
     player: (a) => {
@@ -967,14 +968,16 @@ async function start() {
     if (kind === 'borrar') { chat.load(); return save(); }
     if (kind === 'copiar' && id !== undefined) { const m = chat.log[id]; if (m?.link) try { await navigator.clipboard.writeText(m.link); pc.copied = +id; setTimeout(() => { pc.copied = null; }, 2000); } catch { hint('El navegador no dejó copiar el enlace', 4000); } return; }
     if (kind === 'copiar') { const link = chat.link; if (!link) return; const b = talkView.form.querySelector('[data-do="copiar"]'); try { await navigator.clipboard.writeText(link); b.textContent = 'Copiado'; } catch { b.textContent = 'No se pudo'; } return; }
-    if (kind === 'si') { sound.play('tap'); chat.accept(); return save(); } if (kind === 'no') { chat.reject(); return; } if (chat.busy) return; if (!text.trim()) return novaTab() ? undefined : closeChat();
-    talkView.input.value = ''; const r = await chat.send(text); if (r === null) return; if (!chat.open && mode === 'ship') talk.remark(chat.offer ? `${r} Abrí el chat con [Ñ] para contestarme.` : r, 'chat'); save();
+    if (kind === 'si') { sound.play('tap'); chat.accept(); save(); return chatNext(); } if (kind === 'no') { chat.reject(); return chatNext(); } if (chat.busy) { chat.wait(text); return; } if (!text.trim()) return novaTab() ? undefined : closeChat();
+    talkView.input.value = ''; const r = await chat.send(text); if (r === null) return; if (!chat.open && mode === 'ship') talk.remark(chat.offer ? `${r} Abrí el chat con [Ñ] para contestarme.` : r, 'chat'); save(); chatNext();
   }
+  const chatNext = () => { const t = chat.take(); if (t) chatDo('enviar', t); };
   // Con el chat abierto, el teclado es suyo: el juego no recibe ninguna tecla
   addEventListener('keydown', (e) => {
     if (!chat.open || $('opts').open || $('help').open || $('binds').open || /^(F\d+|Media)/.test(e.code) || /^Media/.test(e.key)) return; const I = chatInput(); if (!I) return; const inside = document.activeElement === I, button = document.activeElement?.closest?.('#nova button, #pc button'); e.stopImmediatePropagation();
     if (e.code === 'Escape') { e.preventDefault(); const tab = chat.tab; closeChat(); if (tab) setPc(false); return; } if (e.ctrlKey && e.code === 'KeyC' && chat.link && !String(getSelection()) && I.selectionStart === I.selectionEnd) { e.preventDefault(); return chatDo('copiar'); }
     if (!e.ctrlKey && !e.altKey && !e.repeat && chat.offer && !I.value && translate(e.code) === 'KeyY') { e.preventDefault(); return chatDo('si'); }
+    if (inside && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) I.form.requestSubmit(); return; } // no depende de que el navegador envíe solo el formulario
     if (!inside && !(button && ['Enter', 'Space', 'Tab'].includes(e.code)) && !e.ctrlKey && (e.key.length === 1 || e.code === 'Enter')) I.focus({ preventScroll: true });
   }, true);
   /** Nova: siempre a la vista. Habla cuando no hay un peligro ni una pantalla abierta, y cuenta algo de cada lugar nuevo */

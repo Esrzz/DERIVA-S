@@ -1,12 +1,15 @@
 // SpaceMaps en la pantalla central de la cabina: vista general de la ruta y vista de viaje, con las rocas y los desvíos.
-import { bend, guide } from './spacemaps.js';
+import { bend, deep, guide, place, project, VIEW } from './spacemaps.js';
 import { SEE } from './rocks.js';
 import { con, dist } from './format.js';
 
 const FONT = '"Segoe UI", sans-serif', PI = Math.PI, W = 512, H = 288;
 const BACK = '#0e141a', GRID = '#18222b', ROUTE = '#38b8ea', EDGE = '#0c3d52', GRAY = '#66737f', TEXT = '#eef3f6', DIM = '#a3b0ba', BAD = '#ff7a5c', PIN = '#ffb454', CARD = 'rgb(20 28 36 / .92)';
-const CX = 354, SHIP = 218, TOP = 100; // centro del mapa de viaje, lugar de la nave y hasta dónde llega el tramo con rocas
-const up = (t) => SHIP - Math.max(0, t / SEE) ** 0.8 * (SHIP - TOP) + Math.max(0, -t) * 6, wide = (m) => Math.sign(m) * (Math.min(900, Math.abs(m)) / 900) ** 0.6 * 140;
+const TOP = 100, ROAD = 1.9, END = project(0, 0, 100).x, line = (y) => END - (TOP - y) * 0.47; // hasta dónde llega el tramo con rocas, medio ancho de la ruta y cómo sigue hacia el horizonte
+const TONE = Array.from({ length: 9 }, (_, i) => { const u = (i - 4) / 4, a = [56, 184, 234], b = u > 0 ? [196, 240, 255] : [16, 84, 116]; return `rgb(${a.map((v, k) => Math.round(v + (b[k] - v) * Math.abs(u) * 0.9)).join(' ')})`; }); // la ruta: clara donde sube, oscura donde baja
+const _p = {}, _q = {}, _w = [0, 0], _rocks = [], near = (a, b) => b.t - a.t;
+/** Nave de la vista 3D: vértices (derecha, arriba, adelante) y caras de atrás hacia adelante */
+const HULL = [[0, 0, 5.2], [-3.4, 0, -3.2], [3.4, 0, -3.2], [0, 1.7, -2.2]], FACES = [[0, 1, 2, '#8d9aa5'], [1, 2, 3, '#b9c4cc'], [0, 1, 3, '#ffffff'], [0, 2, 3, '#dfe6ea']], _h = HULL.map(() => ({}));
 
 export class SpaceMaps {
   /** canvas: de 1024×576; se dibuja en una grilla de 512×288 */
@@ -48,23 +51,42 @@ export class SpaceMaps {
     const h = 72 + (coast ? 30 : 0); this.card(8, 280 - h, 200, h); c.fillStyle = ROUTE; c.fillRect(18, 294 - h, 5, 46); this.text(m.eta || dist(m.km), 32, 308 - h, 24, TEXT, { bold: true, max: 168 }); this.text(`Más rápida, ${dist(m.km)}`, 32, 332 - h, 17, DIM, { max: 168 }); if (coast) { c.fillStyle = GRAY; c.fillRect(18, 252, 5, 18); this.text(`Sin motor: ${m.coast} (*)`, 32, 267, 17, DIM, { max: 168 }); }
     return true;
   }
-  /** Vista de viaje: la nave abajo, el destino arriba. Entre los dos, un minuto largo de camino en detalle y el resto comprimido */
+  /** Línea en perspectiva entre dos puntos de la escena */
+  edge(x, y, z, X, Y, Z) { const c = this.x; project(x, y, z, _p); project(X, Y, Z, _q); c.beginPath(); c.moveTo(_p.x, _p.y); c.lineTo(_q.x, _q.y); c.stroke(); }
+  /** La nave en 3D, vista de atrás. aim: hacia dónde queda la ruta desde la proa */
+  craft(aim) {
+    const c = this.x, l = aim ? Math.hypot(aim.x, aim.y) || 1 : 1, g = aim ? Math.min(1.1, aim.ang) : 0, yaw = aim ? -aim.x / l * g : 0, pitch = aim ? -aim.y / l * g : 0, a = Math.cos(yaw), b = Math.sin(yaw), e = Math.cos(pitch), f = Math.sin(pitch);
+    project(0, 0, 0, _p); c.fillStyle = 'rgb(56 184 234 / .25)'; c.beginPath(); c.ellipse(_p.x, _p.y, 34, 13, 0, 0, 7); c.fill();
+    HULL.forEach(([x, y, z], i) => { const Y = y * e + z * f, Z = z * e - y * f; project(x * a + Z * b, Y + 1.2, Z * a - x * b, _h[i]); }); c.strokeStyle = BACK; c.lineWidth = 1.2; c.lineJoin = 'round';
+    for (const [i, j, k, color] of FACES) { c.fillStyle = color; c.beginPath(); c.moveTo(_h[i].x, _h[i].y); c.lineTo(_h[j].x, _h[j].y); c.lineTo(_h[k].x, _h[k].y); c.closePath(); c.fill(); c.stroke(); }
+  }
+  /** Tramo de la ruta como una cinta, de lejos a cerca. flat: su sombra en el plano */
+  road(m, S, flat) {
+    const c = this.x; c.lineWidth = 1; let x = 0, y = 0, w = 0; for (let t = SEE; t >= 0; t -= 2) {
+      bend(m.rocks, S, t, m.dir, _w); place(_w[0], _w[1], t, flat, _p); const W_ = (flat ? ROAD + 0.7 : ROAD) * _p.k; if (t < SEE) { c.fillStyle = c.strokeStyle = flat ? EDGE : TONE[4 + Math.max(-4, Math.min(4, Math.round(_w[1] / 16)))]; c.beginPath(); c.moveTo(x - w, y); c.lineTo(x + w, y); c.lineTo(_p.x + W_, _p.y); c.lineTo(_p.x - W_, _p.y); c.closePath(); c.fill(); c.stroke(); } x = _p.x; y = _p.y; w = W_;
+    }
+  }
+  /** Vista de viaje en 3D: la nave abajo, el destino al fondo. Un minuto largo de camino en detalle y el resto comprimido hasta el horizonte.
+   *  Cada roca lleva un poste hasta el plano de la ruta: muestra si viene por arriba o por abajo */
   travel(m, alert) {
-    const c = this.x, G = guide(m); c.strokeStyle = GRID; c.lineWidth = 1.5; for (let i = -3; i <= 3; i++) { c.beginPath(); c.moveTo(CX + i * 16, 30); c.lineTo(CX + i * 62, H); c.stroke(); } for (const s of [15, 30, 60]) { const y = up(s); c.beginPath(); c.moveTo(196, y); c.lineTo(W, y); c.stroke(); this.text(`${s} s`, 506, y - 4, 14, '#5d6b76', { align: 'right' }); }
+    const c = this.x, G = guide(m), S = m.size || 14; c.strokeStyle = '#253440'; c.lineWidth = 1.5; for (let i = -5; i <= 5; i++) this.edge(i * 13, 0, -8, i * 13, 0, 100); for (const s of [0, 15, 30, 60, SEE]) { const z = deep(s); this.edge(-65, 0, z, 65, 0, z); if (s && s < SEE) { project(0, 0, z, _p); this.text(`${s} s`, 506, _p.y - 3, 13, '#5d6b76', { align: 'right' }); } }
     if (m.target) {
       const far = (km) => TOP - 8 - Math.sqrt(Math.min(1, km / m.total)) * 40; let last = 1e9, n = 0; const kinks = [];
-      for (const k of m.marks) { const y = far(k.km); if (k.kind === 'desvio') { if (kinks.length < 2) kinks.push([y, k.name]); continue; } if (n > 1 || last - y < 17) continue; last = y; n++; c.strokeStyle = '#46586a'; c.lineWidth = 2; c.setLineDash([5, 5]); c.beginPath(); c.arc(CX, y + 420, 420, -PI / 2 - 0.36, -PI / 2 + 0.36); c.stroke(); c.setLineDash([]); this.text(k.name, 506, y + 20, 14, DIM, { align: 'right', max: 110, halo: true }); }
-      const S = m.size || 14, line = [[CX, SHIP]], bent = m.rocks.some((r) => r.hit); for (let t = 1; t <= SEE; t += 2) line.push([CX + wide(bend(m.rocks, S, t, m.way)), up(t)]);
-      for (let y = TOP - 6; y > 42; y -= 3) { let w = 0; for (const [q] of kinks) w = Math.max(w, 18 * Math.exp(-(((y - q) / 8) ** 2))); line.push([CX - w, y]); }
-      if (bent || kinks.length) this.path([[CX, SHIP], [CX, 44]], GRAY, 4, [2, 8]); this.route(line);
-      for (const [y, name] of kinks) { c.fillStyle = PIN; c.beginPath(); c.arc(CX + 4, y, 7, 0, 7); c.fill(); this.text(`Desvío: ${name}`, CX + 18, y + 6, 15, TEXT, { halo: true, max: 130 }); }
-      this.pin(CX, 44); this.text(m.target, CX + 18, 30, 21, TEXT, { bold: true, halo: true, max: 130 });
+      for (const k of m.marks) { const y = far(k.km); if (k.kind === 'desvio') { if (kinks.length < 2) kinks.push([y, k.name]); continue; } if (n > 1 || last - y < 17) continue; last = y; n++; c.strokeStyle = '#46586a'; c.lineWidth = 2; c.setLineDash([5, 5]); c.beginPath(); c.arc(line(y), y + 420, 420, -PI / 2 - 0.36, -PI / 2 + 0.36); c.stroke(); c.setLineDash([]); this.text(k.name, 506, y + 20, 14, DIM, { align: 'right', max: 110, halo: true }); }
+      const bent = m.rocks.some((r) => r.hit), way = [[END, TOP + 1]]; for (let y = TOP - 2; y > 42; y -= 3) { let w = 0; for (const [q] of kinks) w = Math.max(w, 18 * Math.exp(-(((y - q) / 8) ** 2))); way.push([line(y) - w, y]); }
+      if (bent) { c.setLineDash([2, 7]); c.strokeStyle = GRAY; c.lineWidth = 3; c.lineCap = 'round'; this.edge(0, 0, 0, 0, 0, 100); c.setLineDash([]); } if (kinks.length) this.path([[END, TOP], [line(44), 44]], GRAY, 3, [2, 7]);
+      this.path(way, EDGE, 7); this.path(way, ROUTE, 4); this.road(m, S, true); this.road(m, S, false);
+      if (bent) { c.strokeStyle = 'rgb(56 184 234 / .5)'; c.lineWidth = 1.5; for (let t = 3; t < SEE; t += 3) { bend(m.rocks, S, t, m.dir, _w); if (Math.abs(_w[1]) < 12) continue; place(_w[0], _w[1], t, false, _p); place(_w[0], _w[1], t, true, _q); c.beginPath(); c.moveTo(_p.x, _p.y); c.lineTo(_q.x, _q.y); c.stroke(); } }
+      for (const [y, name] of kinks) { c.fillStyle = PIN; c.beginPath(); c.arc(line(y) + 4, y, 7, 0, 7); c.fill(); this.text(`Desvío: ${name}`, line(y) + 18, y + 6, 15, TEXT, { halo: true, max: 130 }); }
+      this.pin(line(44), 44); this.text(m.target, line(44) + 18, 30, 21, TEXT, { bold: true, halo: true, max: 130 });
     }
-    const used = []; for (const r of [...m.rocks].sort((a, b) => b.hit - a.hit || a.t - b.t)) {
-      const x = CX + wide((r.x < 0 ? -1 : 1) * Math.hypot(r.x, r.y)), y = up(r.t), q = Math.max(6, Math.min(15, 4 + r.r * 0.22)); if (x < 200 || x > W || y > H) continue; c.globalAlpha = r.hit && r.t > 0 ? Math.max(0.55, r.show) : r.show; this.rock(x, y, q, r.id, r.hit ? BAD : '#7d8a94');
-      if (r.t > 0 && r.hit && !used.some((u) => Math.abs(u - y) < 18)) { used.push(y); const left = x > CX; this.text(`Roca, ${Math.ceil(r.t)} s`, x + (left ? q + 6 : -q - 6), y + 6, 17, BAD, { bold: true, halo: true, align: left ? 'left' : 'right', max: 120 }); } c.globalAlpha = 1;
+    _rocks.length = 0; for (const r of m.rocks) _rocks.push(r); _rocks.sort(near); let shipped = false, used = 1e9; const ship = () => { shipped = true; this.craft(m.aim && m.target && !m.still ? m.aim : null); };
+    for (const r of _rocks) {
+      if (r.t < 0 && !shipped) ship(); place(r.x, r.y, r.t, true, _q); place(r.x, r.y, r.t, false, _p); const { x, y, k } = _p, q = Math.max(4, Math.min(26, (1.6 + r.r * 0.05) * k)), color = r.hit ? BAD : '#7d8a94'; if (x < 196 || x > W + 10 || y > H + 20) continue; c.globalAlpha = r.hit && r.t > 0 ? Math.max(0.55, r.show) : r.show;
+      c.strokeStyle = color; c.lineWidth = 1.6; c.beginPath(); c.moveTo(x, y); c.lineTo(_q.x, _q.y); c.stroke(); c.beginPath(); c.ellipse(_q.x, _q.y, q * 0.8, q * 0.3, 0, 0, 7); c.stroke(); this.rock(x, y, q, r.id, color);
+      if (r.t > 0 && r.hit && Math.abs(used - y) >= 18) { used = y; const left = r.x > -4; this.text(`Roca, ${Math.ceil(r.t)} s`, x + (left ? q + 8 : -q - 8), y + 6, 17, BAD, { bold: true, halo: true, align: left ? 'left' : 'right', max: 120 }); } c.globalAlpha = 1;
     }
-    this.ship(CX, SHIP, m.aim && m.target && !m.still ? Math.max(-1, Math.min(1, -m.aim.x / (Math.hypot(m.aim.x, m.aim.y) || 1) * Math.min(1, m.aim.ang))) : 0);
+    if (!shipped) ship();
     c.fillStyle = CARD; c.fillRect(0, 0, 194, H); this.text('SpaceMaps', 14, 26, 19, DIM, { bold: true }); if (m.nova) return; this.icon(G.icon, 34, 66); this.wrap(G.text, 62, 62, 21, TEXT, 126, 2); this.wrap(G.more, 14, 124, 18, DIM, 172, 3);
     if (!m.target || alert) return; this.text(m.eta || dist(m.km), 14, 224, 28, ROUTE, { bold: true, max: 172 }); this.text(m.eta ? dist(m.km) : '', 14, 250, 18, DIM, { max: 172 }); this.text(m.auto ? 'Piloto automático' : m.hits > 1 ? `${m.hits} rocas en la ruta` : 'Ruta más rápida', 14, 274, 16, DIM, { max: 172 });
   }

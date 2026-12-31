@@ -54,7 +54,7 @@ export class Rocks {
     }
   }
   /** Lo que ven el radar y SpaceMaps, en ejes de la nave (m): inv, giro del mundo a la nave */
-  radar(inv) { const t = this.threat; return { size: this.size, auto: !!this.esc, threat: t ? this.time(t) : 0, list: this.list.filter((r) => !r.out && this.time(r) > -4).map((r) => { const o = this.off(r).applyQuaternion(inv); return { x: o.x, y: o.y, r: r.r, t: this.time(r), id: r.id, hit: this.hits(r), show: r.show }; }) }; }
+  radar(inv) { const t = this.threat; return { size: this.size, auto: !!this.esc, esc: this.esc && (({ x, y }) => ({ x, y }))(_n.copy(this.esc).applyQuaternion(inv)), threat: t ? this.time(t) : 0, list: this.list.filter((r) => !r.out && this.time(r) > -4).map((r) => { const o = this.off(r).applyQuaternion(inv); return { x: o.x, y: o.y, r: r.r, t: this.time(r), id: r.id, hit: this.hits(r), show: r.show }; }) }; }
 }
 /** Un costado cualquiera de esa dirección */
 const sideOf = (a) => new Vector3(0, 1, 0).cross(a).lengthSq() > 0.01 ? new Vector3(0, 1, 0).cross(a).normalize() : new Vector3(1, 0, 0).cross(a).normalize();
