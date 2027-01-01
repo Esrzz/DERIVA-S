@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "publicar": "npm run build && npx wrangler deploy",
     "test": "node --test",
     "bench": "node tools/bench/abrir.mjs",
     "relief": "python tools/build_relief.py",

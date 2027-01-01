@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit } from './hulls.js';
 import { grime } from './grime.js';
+import { CRATE, Mine, crateGeo, reel } from './mineView.js';
 import { PHASES, telemetry } from './fleet.js';
 import { gmOf, surfaceGravity } from './gravity.js';
 import { orbitRadius } from './rules.js';
@@ -15,14 +16,14 @@ const M = 0.001, TAU = Math.PI * 2, ORDER = ['caida', 'entrada', 'trabajo', 'sub
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 // ------------------------------------------------------------ modelos
-// color, rugosidad, metal, dibujo (1 placas, 2 celdas solares, 3 losetas térmicas, 4 luz, 5 tela)
+// color, rugosidad, metal, dibujo (1 placas, 2 celdas solares, 3 losetas térmicas, 4 luz, 5 tela, 6 manta dorada, 7 metal cepillado, 8 vidrio)
 const PAINT = {
-  hull: ['#e9e6de', 0.5, 0.05, 1], dark: ['#26282d', 0.8, 0.1, 0], accent: ['#e0801f', 0.55, 0, 0], yellow: ['#e8b51c', 0.5, 0, 1], gold: ['#d09a35', 0.3, 0.75, 0], metal: ['#8b8f96', 0.42, 0.6, 0], brown: ['#5f4a39', 0.7, 0, 1], grey: ['#7d8288', 0.55, 0.2, 1],
-  panel: ['#1c3566', 0.25, 0.35, 2], tile: ['#3a2c25', 0.95, 0, 3], lamp: ['#fff2d0', 0.5, 0, 4], red: ['#ff4630', 0.5, 0, 4], glass: ['#0a1420', 0.08, 0.6, 0], white: ['#f3f0ea', 0.8, 0, 5], orange: ['#e2601c', 0.8, 0, 5],
+  hull: ['#e9e6de', 0.5, 0.05, 1], dark: ['#26282d', 0.8, 0.1, 0], accent: ['#e0801f', 0.55, 0, 0], yellow: ['#e8b51c', 0.5, 0, 1], gold: ['#d09a35', 0.28, 0.85, 6], metal: ['#8b8f96', 0.38, 0.75, 7], eye: ['#9fe6ff', 0.4, 0, 4], brown: ['#5f4a39', 0.7, 0, 1], grey: ['#7d8288', 0.55, 0.2, 1],
+  panel: ['#1c3566', 0.25, 0.35, 2], tile: ['#3a2c25', 0.95, 0, 3], lamp: ['#fff2d0', 0.5, 0, 4], red: ['#ff4630', 0.5, 0, 4], glass: ['#0a1420', 0.06, 0.6, 8], white: ['#f3f0ea', 0.8, 0, 5], orange: ['#e2601c', 0.8, 0, 5],
 };
-const LEG = 1, PANEL = 2, ARM = 3, DRILL = 4, SCOOP = 5; // articulaciones: el valor de uA mueve todas las del mismo tipo
+const LEG = 1, PANEL = 2, ARM = 3, SCOOP = 5; // articulaciones: el valor de uA mueve todas las del mismo tipo; la 4 gira con uSpin (ruedas, volantes)
 /** Junta todo en una sola malla: el color y la articulación van en cada vértice, así cada sonda es una llamada de dibujo */
-class Rig extends Kit {
+export class Rig extends Kit {
   constructor() { super(); this.joint(0); this.all = []; }
   joint(kind, amp = 0, pivot = [0, 0, 0], axis = [0, 1, 0]) { this.j = { kind, amp, pivot, axis }; return this; }
   add(mat, ...a) {
@@ -35,7 +36,11 @@ class Rig extends Kit {
     const c = Math.cos(a), s = Math.sin(a), at = (r, y, t = 0) => [c * r - s * t, y, s * r + c * t];
     this.joint(LEG, fold, at(r0, y0), [-s, 0, c]).bar('metal', at(r0, y0), at(r1, y1), w, 10).bar('dark', at(r0 + (r1 - r0) * 0.12, y0 + (y1 - y0) * 0.12), at(r0 + (r1 - r0) * 0.55, y0 + (y1 - y0) * 0.55), w * 1.55, 10);
     for (const t of [-1, 1]) this.bar('metal', at(r0, y0 - (y0 - y1) * 0.42, t * w * 5), at(r0 + (r1 - r0) * 0.72, y0 + (y1 - y0) * 0.72), w * 0.55, 6);
+    for (const t of [-1, 1]) this.bar('metal', at(r0, y0 - (y0 - y1) * 0.42, t * w * 5), at(r0 * 0.7, y0 + w, t * w * 2), w * 0.55, 6); // el tensor nace en el casco
     this.add('dark', new THREE.CylinderGeometry(w * 2.6, w * 3.4, w * 1.1, 18), at(r1, y1 + w * 0.5)).add('metal', new THREE.SphereGeometry(w * 1.5, 12, 8), at(r1, y1 + w * 1.3));
+    const m = (t, up = 0) => at(r0 + (r1 - r0) * t, y0 + (y1 - y0) * t + up);
+    for (const t of [0.12, 0.55, 0.88]) this.add('dark', new THREE.SphereGeometry(w * (t > 0.6 ? 1.35 : 1.75), 10, 8), m(t), [0, -a, 0], [1, 0.55, 1]);
+    this.pipe('dark', [m(0.04, w * 2), m(0.3, w * 3.4), m(0.58, w * 2), m(0.86, w * 1.6)], w * 0.26, 5);
     return this.joint(0);
   }
   /** Ala solar con bastidor: sale de x0 hacia el lado s y se pliega hacia arriba */
@@ -44,19 +49,76 @@ class Rig extends Kit {
     this.bar('metal', [s * x0, y, z], [s * (x0 + 0.2), y, z], r * 1.6, 8).box('panel', len, r * 0.9, wide, mid, y, z);
     for (const d of [-1, 1]) { this.box('metal', len + r * 2, r * 1.5, r * 1.5, mid, y, z + d * wide / 2); this.box('metal', r * 1.5, r * 1.5, wide, mid + d * len / 2, y, z); }
     this.box('metal', r, r * 1.3, wide, mid, y, z);
+    for (const d of [-0.25, 0.25]) this.box('metal', r * 0.6, r * 1.15, wide, mid + d * len, y, z);
+    for (const d of [-1, 1]) { this.bar('dark', [s * (x0 + 0.05), y, z], [mid - s * len * 0.3, y - r * 2, z + d * wide * 0.42], r * 0.35, 5); this.add('dark', new THREE.CylinderGeometry(r * 1.8, r * 1.8, r * 3, 10), [s * (x0 + 0.2), y, z + d * wide * 0.25], [Math.PI / 2, 0, 0]); }
     return this.joint(0);
   }
-  /** Mástil con taladro: la broca gira y se estira hasta clavarse; sin uso, se recoge entera al costado del mástil. y0 a y1: alto del mástil; foot: suelo */
-  drill(x, z, y0, y1, foot, w) {
-    const bit = foot + 0.35;
-    this.box('dark', w * 1.5, y1 - y0, w * 1.5, x, (y0 + y1) / 2, z - w * 1.9).box('accent', w * 2.6, w * 2.2, w * 2.6, x, y1 + w * 0.6, z - w * 0.8).bar('metal', [x, y0, z - w * 1.9], [x * 0.6, y0 + 0.1, z * 0.6], w * 0.5, 8);
-    this.joint(DRILL, (y1 - y0 - w * 0.6) / (y1 + w * 2.2 - bit), [x, y1 + w * 0.5, z], [0, 1, 0]).bar('metal', [x, bit, z], [x, y1 + w * 0.5, z], w * 0.42, 10).add('dark', new THREE.ConeGeometry(w * 0.7, w * 2.2, 10), [x, bit - w * 0.6, z], [Math.PI, 0, 0]);
-    for (let i = 0; i < 26; i++) { const a = i * 0.75; this.box('metal', w * 1.1, w * 0.13, w * 0.5, x + Math.cos(a) * w * 0.6, bit + i * w * 0.17, z + Math.sin(a) * w * 0.6, [0.25, -a, 0]); }
-    return this.joint(0);
+  nozzle(x, y, z, r) { (this.jets ||= []).push([x, y - r * 1.9, z, r, 0]); this.add('metal', new THREE.CylinderGeometry(r * 0.42, r, r * 1.9, 20, 1, true), [x, y - r * 0.95, z]).add('dark', new THREE.CylinderGeometry(r * 0.4, r * 0.93, r * 1.8, 20, 1, true), [x, y - r * 0.95, z]).add('dark', new THREE.CylinderGeometry(r * 0.6, r * 0.6, r * 0.7, 16), [x, y + r * 0.2, z]);
+    for (const [t, q] of [[0.3, 0.58], [0.65, 0.79], [0.98, 1.0]]) this.add('metal', new THREE.TorusGeometry(r * q, r * 0.045, 6, 28), [x, y - r * 1.9 * t, z], [Math.PI / 2, 0, 0]);
+    this.add('metal', new THREE.CylinderGeometry(r * 0.72, r * 0.72, r * 0.14, 20), [x, y - r * 0.02, z]);
+    for (const d of [-1, 1]) this.pipe('gold', [[x + d * r * 0.5, y + r * 0.4, z], [x + d * r * 0.85, y - r * 0.05, z], [x + d * r * 0.55, y - r * 0.6, z]], r * 0.09, 5);
+    return this; }
+  collar(y, r) { this.bolts(y + 0.01, r * 1.02, 16, r * 0.05); return this.add('metal', new THREE.CylinderGeometry(r, r * 1.12, 0.16, 28), [0, y - 0.08, 0]).add('dark', new THREE.TorusGeometry(r * 0.82, r * 0.12, 8, 28), [0, y, 0], [Math.PI / 2, 0, 0]); }
+  /** Caño o cable curvo que pasa por los puntos */
+  pipe(mat, pts, r, seg = 6) { return this.add(mat, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => V(...p))), pts.length * 8, r, seg, false)); }
+  /** Bloque de propulsores de maniobra: cuatro toberitas en cruz. n: hacia dónde sobresale (horizontal) */
+  thruster(x, y, z, s, n) {
+    const a = Math.atan2(n[0], n[2]), at = (u, v, w) => [x + Math.cos(a) * u + Math.sin(a) * w, y + v, z - Math.sin(a) * u + Math.cos(a) * w];
+    this.add('hull', new THREE.BoxGeometry(s, s, s * 0.6), at(0, 0, 0), [0, a, 0]);
+    for (const [u, v, rz, rx] of [[0, 1, 0, 0], [0, -1, Math.PI, 0], [1, 0, -Math.PI / 2, 0], [-1, 0, Math.PI / 2, 0]]) this.add('dark', new THREE.CylinderGeometry(s * 0.24, s * 0.1, s * 0.4, 10, 1, true), at(u * s * 0.68, v * s * 0.68, s * 0.05), [rx, a, rz], [1, 1, 1]);
+    return this;
   }
-  nozzle(x, y, z, r) { (this.jets ||= []).push([x, y - r * 1.9, z, r, 0]); return this.add('metal', new THREE.CylinderGeometry(r * 0.42, r, r * 1.9, 20, 1, true), [x, y - r * 0.95, z]).add('dark', new THREE.CylinderGeometry(r * 0.4, r * 0.93, r * 1.8, 20, 1, true), [x, y - r * 0.95, z]).add('dark', new THREE.CylinderGeometry(r * 0.6, r * 0.6, r * 0.7, 16), [x, y + r * 0.2, z]); }
-  collar(y, r) { return this.add('metal', new THREE.CylinderGeometry(r, r * 1.12, 0.16, 28), [0, y - 0.08, 0]).add('dark', new THREE.TorusGeometry(r * 0.82, r * 0.12, 8, 28), [0, y, 0], [Math.PI / 2, 0, 0]); }
-  merge() { return mergeGeometries(this.all); }
+  /** Bulones en ronda alrededor del eje vertical */
+  bolts(y, r, n, size) { for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * TAU; this.add('metal', new THREE.CylinderGeometry(size, size, size * 1.2, 6), [Math.cos(a) * r, y, Math.sin(a) * r]); } return this; }
+  /** Baranda de sujeción: de a hasta b, separada del casco según off */
+  rail(a, b, off, r = 0.018) { const o = (p) => p.map((v, i) => v + off[i]); this.bar('yellow', o(a), o(b), r, 8); for (const t of [0, 0.5, 1]) { const p = a.map((v, i) => v + (b[i] - v) * t); this.bar('metal', p, o(p), r * 0.8, 6); } return this; }
+  /** Antena de látigo con bobina */
+  whip(a, b, r) { return this.bar('metal', a, b, r, 5).add('dark', new THREE.CylinderGeometry(r * 3, r * 3.6, r * 10, 10), a).add('metal', new THREE.SphereGeometry(r * 2.2, 8, 6), b); }
+  /** Antena parabólica: de base a hub, mirando hacia dir, con su trípode y alimentador */
+  dish(base, hub, dir, r) {
+    const n = V(...dir).normalize(), q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), n), e = new THREE.Euler().setFromQuaternion(q), rot = [e.x, e.y, e.z];
+    const at = (x, y, z) => V(x, y, z).applyQuaternion(q).add(V(...hub)).toArray(), bowl = [0.001, 0.25, 0.5, 0.75, 1].map((t) => new THREE.Vector2(t * r, t * t * r * 0.32));
+    this.bar('metal', base, hub, r * 0.09, 8).add('dark', new THREE.SphereGeometry(r * 0.17, 12, 8), base).add('white', new THREE.LatheGeometry(bowl, 30), hub, rot).add('metal', new THREE.TorusGeometry(r, r * 0.035, 6, 32).rotateX(Math.PI / 2), at(0, r * 0.32, 0), rot);
+    for (let i = 0; i < 3; i++) { const a = i / 3 * TAU; this.bar('metal', at(Math.cos(a) * r * 0.93, r * 0.28, Math.sin(a) * r * 0.93), at(0, r * 0.75, 0), r * 0.022, 5); }
+    return this.add('gold', new THREE.CylinderGeometry(r * 0.09, r * 0.12, r * 0.18, 10), at(0, r * 0.75, 0), rot);
+  }
+  /** Cabezal de cámaras sobre su mástil: dos lentes con parasol, mirando hacia adelante (−Z) */
+  eyes(base, head, s) {
+    const [x, y, z] = head, side = [Math.PI / 2, 0, 0];
+    this.bar('metal', base, head, s * 0.16, 10).add('dark', new THREE.CylinderGeometry(s * 0.28, s * 0.34, s * 0.3, 12), base).add('white', new THREE.BoxGeometry(s * 1.9, s * 0.75, s * 0.7), head).box('gold', s * 1.94, s * 0.12, s * 0.74, x, y + s * 0.4, z);
+    for (const d of [-0.55, 0.55]) this.add('dark', new THREE.CylinderGeometry(s * 0.27, s * 0.27, s * 0.34, 16, 1, true), [x + d * s, y, z - s * 0.48], side).add('glass', new THREE.SphereGeometry(s * 0.2, 14, 8), [x + d * s, y, z - s * 0.37], [0, 0, 0], [1, 1, 0.5]).add('metal', new THREE.TorusGeometry(s * 0.27, s * 0.035, 6, 20), [x + d * s, y, z - s * 0.65]);
+    return this.add('red', new THREE.SphereGeometry(s * 0.07, 8, 6), [x, y + s * 0.16, z - s * 0.37]);
+  }
+  merge() { return occlude(mergeGeometries(this.all)); }
+}
+
+/**
+ * Sombra de contacto horneada por vértice (atributo occ): las partes fijas se marcan en una grilla y cada vértice mira cuánto tiene tapado
+ * alrededor de su normal. Se calcula una sola vez por modelo; las partes que se mueven no hacen sombra
+ */
+function occlude(g) {
+  g.computeBoundingBox(); const P = g.attributes.position.array, N = g.attributes.normal.array, J = g.attributes.hk.array, n = g.attributes.position.count, box = g.boundingBox, size = box.getSize(V());
+  const cell = Math.max(size.x, size.y, size.z) / 64, o = box.min, nx = Math.ceil(size.x / cell) + 1, ny = Math.ceil(size.y / cell) + 1, nz = Math.ceil(size.z / cell) + 1, grid = new Uint8Array(nx * ny * nz);
+  const filled = (x, y, z) => { const i = Math.floor((x - o.x) / cell), j = Math.floor((y - o.y) / cell), k = Math.floor((z - o.z) / cell); return i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 0 : grid[i + nx * (j + ny * k)]; };
+  for (let t = 0; t < n; t += 3) {
+    if (J[t * 2]) continue;
+    const a = t * 3, b = a + 3, c = a + 6, longest = Math.max(Math.hypot(P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]), Math.hypot(P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]), Math.hypot(P[c] - P[b], P[c + 1] - P[b + 1], P[c + 2] - P[b + 2])), m = Math.max(1, Math.ceil(longest / cell * 1.5));
+    for (let u = 0; u <= m; u++) for (let v = 0; u + v <= m; v++) { const p = u / m, q = v / m, x = P[a] + (P[b] - P[a]) * p + (P[c] - P[a]) * q, y = P[a + 1] + (P[b + 1] - P[a + 1]) * p + (P[c + 1] - P[a + 1]) * q, z = P[a + 2] + (P[b + 2] - P[a + 2]) * p + (P[c + 2] - P[a + 2]) * q;
+      grid[Math.floor((x - o.x) / cell) + nx * (Math.floor((y - o.y) / cell) + ny * Math.floor((z - o.z) / cell))] = 1; }
+  }
+  // direcciones parejas en la esfera; cada vértice usa las de su hemisferio, pesadas por el coseno
+  const D = Array.from({ length: 16 }, (_, i) => { const y = 1 - (i + 0.5) / 8, r = Math.sqrt(1 - y * y), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; }), occ = new Float32Array(n), seen = new Map();
+  for (let v = 0; v < n; v++) {
+    const i = v * 3, x = P[i], y = P[i + 1], z = P[i + 2], ax = N[i], ay = N[i + 1], az = N[i + 2], key = ((((Math.round(x * 500) + 8192) * 16384 + Math.round(y * 500) + 8192) * 16384 + Math.round(z * 500) + 8192) * 125) + (Math.round(ax * 2) + 2) * 25 + (Math.round(ay * 2) + 2) * 5 + Math.round(az * 2) + 2; // posición y normal en un número
+    let value = seen.get(key);
+    if (value === undefined) {
+      let hit = 0, all = 0; const sx = x + ax * cell * 1.8, sy = y + ay * cell * 1.8, sz = z + az * cell * 1.8;
+      for (const [dx, dy, dz] of D) { const w = dx * ax + dy * ay + dz * az; if (w <= 0.2) continue; all += w; for (let r = 1; r <= 6; r++) if (filled(sx + dx * cell * r * 1.4, sy + dy * cell * r * 1.4, sz + dz * cell * r * 1.4)) { hit += w * (1 - (r - 1) / 7); break; } }
+      seen.set(key, value = all ? hit / all : 0);
+    }
+    occ[v] = value;
+  }
+  g.setAttribute('occ', new THREE.BufferAttribute(occ, 1)); return g;
 }
 
 const BUILD = {
@@ -69,11 +131,23 @@ const BUILD = {
       k.add('gold', new THREE.SphereGeometry(0.39, 26, 18), [c * 0.92, 0.12, s * 0.92]).add('metal', new THREE.TorusGeometry(0.395, 0.022, 6, 30), [c * 0.92, 0.12, s * 0.92], [Math.PI / 2, 0, 0]).bar('metal', [c * 0.5, 0.52, s * 0.5], [c * 0.92, 0.5, s * 0.92], 0.035, 8);
       k.leg(a, 0.86, -0.36, 1.75, -1.72, 0.05, 2.15); }
     for (const s of [-1, 1]) k.wing(s, 0.84, -0.42, 0, 1.45, 1.05);
-    k.nozzle(0, -0.45, 0, 0.3).drill(0, 0.98, -0.75, 0.55, -1.72, 0.13);
-    k.bar('metal', [0.15, 0.6, -0.3], [0.5, 1.0, -0.62], 0.028, 8).add('hull', new THREE.SphereGeometry(0.34, 24, 8, 0, TAU, 0, 0.95), [0.5, 0.86, -0.78], [-2.2, 0, 0]).bar('dark', [0.5, 1.0, -0.62], [0.5, 1.1, -0.86], 0.02, 6);
-    k.box('dark', 0.26, 0.16, 0.2, -0.38, 0.72, -0.4).add('glass', new THREE.CylinderGeometry(0.06, 0.06, 0.06, 16), [-0.38, 0.72, -0.52], [Math.PI / 2, 0, 0]);
-    k.bar('metal', [-0.45, 0.6, 0.3], [-0.45, 1.12, 0.3], 0.012, 5).add('red', new THREE.SphereGeometry(0.045, 10, 8), [-0.45, 1.12, 0.3]).box('lamp', 0.16, 0.1, 0.06, 0.3, -0.3, -0.86).box('lamp', 0.16, 0.1, 0.06, -0.3, -0.3, -0.86);
-    return { k, S: 2, top: 1.15, foot: 1.72, bore: [0, 0.98], shield: 1.55, shieldY: -0.95 };
+    k.nozzle(0, -0.45, 0, 0.3);
+    k.dish([0.28, 0.6, -0.34], [0.52, 0.82, -0.7], [0.35, 0.65, -0.68], 0.34).eyes([-0.34, 0.62, -0.36], [-0.34, 0.98, -0.42], 0.14);
+    // manta dorada en la etapa de abajo, radiador en la espalda y visor de estrellas
+    k.add('gold', new THREE.CylinderGeometry(0.762, 0.795, 0.25, 6, 1, true), [0, -0.225, 0]);
+    k.box('white', 0.44, 0.34, 0.03, -0.01, 0.2, 0.68); for (let i = 0; i < 6; i++) k.box('metal', 0.022, 0.34, 0.035, -0.185 + i * 0.07, 0.2, 0.695);
+    k.add('dark', new THREE.CylinderGeometry(0.085, 0.055, 0.2, 14, 1, true), [0.36, 0.74, 0.04], [0, 0, -0.6]).add('glass', new THREE.SphereGeometry(0.045, 10, 8), [0.33, 0.7, 0.04]).box('grey', 0.13, 0.09, 0.13, 0.31, 0.65, 0.04);
+    k.bar('metal', [-0.45, 0.6, 0.3], [-0.45, 1.12, 0.3], 0.012, 5).add('red', new THREE.SphereGeometry(0.045, 10, 8), [-0.45, 1.12, 0.3]).box('dark', 0.2, 0.14, 0.08, 0.3, -0.3, -0.84).box('dark', 0.2, 0.14, 0.08, -0.3, -0.3, -0.84).box('lamp', 0.13, 0.07, 0.03, 0.3, -0.3, -0.89).box('lamp', 0.13, 0.07, 0.03, -0.3, -0.3, -0.89);
+    // detalle: tapas, cañerías entre tanques, propulsores de maniobra, cajas de equipo
+    k.bolts(0.57, 0.6, 12, 0.022).bolts(-0.34, 0.86, 18, 0.024);
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a), b = a + Math.PI / 2;
+      k.pipe(i % 2 ? 'metal' : 'gold', [[c * 0.92, -0.25, s * 0.92], [Math.cos(a + 0.35) * 0.86, -0.34, Math.sin(a + 0.35) * 0.86], [Math.cos(b - 0.35) * 0.86, -0.34, Math.sin(b - 0.35) * 0.86], [Math.cos(b) * 0.92, -0.25, Math.sin(b) * 0.92]], 0.022);
+      k.add('dark', new THREE.CylinderGeometry(0.07, 0.07, 0.06, 12), [c * 0.92, 0.52, s * 0.92]).add('metal', new THREE.TorusGeometry(0.395, 0.012, 5, 30), [c * 0.92, 0.12, s * 0.92], [0, -a, 0]); }
+    for (const s of [-1, 1]) { k.thruster(s * 0.62, 0.34, -0.42, 0.13, [s * 0.83, 0, -0.55]).thruster(s * 0.62, 0.34, 0.42, 0.13, [s * 0.83, 0, 0.55]); }
+    k.box('grey', 0.34, 0.3, 0.09, 0.2, 0.12, -0.66).box('dark', 0.26, 0.03, 0.02, 0.2, 0.18, -0.715).box('dark', 0.26, 0.03, 0.02, 0.2, 0.1, -0.715).box('dark', 0.26, 0.03, 0.02, 0.2, 0.02, -0.715);
+    k.pipe('dark', [[-0.38, 0.68, -0.34], [-0.2, 0.6, -0.5], [0.05, 0.5, -0.66], [0.2, 0.26, -0.7]], 0.016, 5).pipe('accent', [[-0.45, 0.62, 0.3], [-0.2, 0.75, 0.25], [0, 0.9, 0.18]], 0.014, 5);
+    k.whip([0.35, 0.62, 0.35], [0.72, 1.35, 0.72], 0.008);
+    return { k, S: 2, top: 1.15, foot: 1.72, shield: 1.55, shieldY: -0.95 };
   },
   // Robusta: cápsula cónica de panza ancha, pecho amarillo, cuatro motores y brazo con balde
   benteveo() {
@@ -81,25 +155,53 @@ const BUILD = {
     ring('dark', 1.75, 1.95, -0.95, -0.7); ring('yellow', 1.95, 1.72, -0.7, 0.05); ring('dark', 1.74, 1.7, 0.05, 0.14); ring('hull', 1.7, 0.95, 0.14, 1.25); ring('brown', 0.95, 0.8, 1.25, 1.5); k.collar(1.72, 0.55); ring('metal', 0.6, 0.5, 1.5, 1.62);
     for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, c = Math.cos(a), s = Math.sin(a); k.bar('grey', [c * 1.73, 0.14, s * 1.73], [c * 0.98, 1.25, s * 0.98], 0.035, 5); }
     for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
-      k.leg(a, 1.86, -0.45, 2.75, -2.2, 0.1, 2.35).nozzle(c * 1.05, -0.9, s * 1.05, 0.32); k.add('dark', new THREE.CapsuleGeometry(0.2, 0.5, 6, 14), [c * 1.7, 0.42, s * 1.7], [0, -a, 0]); }
+      k.leg(a, 1.86, -0.45, 2.75, -2.2, 0.1, 2.35).nozzle(c * 1.05, -0.9, s * 1.05, 0.32); k.add('white', new THREE.CapsuleGeometry(0.2, 0.5, 6, 14), [c * 1.7, 0.42, s * 1.7], [0, -a, 0]); for (const d of [-0.2, 0.2]) k.add('metal', new THREE.TorusGeometry(0.205, 0.018, 5, 22), [c * 1.7, 0.42 + d, s * 1.7], [Math.PI / 2, 0, 0]); }
     for (const s of [-1, 1]) { k.wing(s, 1.95, -0.55, 0, 1.75, 1.7, 0.045); k.add('glass', new THREE.CylinderGeometry(0.17, 0.17, 0.08, 20), [s * 0.45, 0.72, -1.3], [Math.PI / 2 - 0.6, 0, 0]).add('metal', new THREE.TorusGeometry(0.18, 0.035, 8, 22), [s * 0.45, 0.74, -1.33], [-0.6, 0, 0]); }
-    k.drill(0, 1.72 + 0.35, -0.9, 1.0, -2.2, 0.2);
     // Brazo con balde: el antebrazo barre el suelo y, en vuelo, queda cruzado contra el frente
     k.add('metal', new THREE.CylinderGeometry(0.2, 0.24, 0.3, 18), [1.0, -0.4, -1.8]).bar('yellow', [1.0, -0.35, -1.82], [1.05, 0.72, -2.0], 0.1, 12).add('metal', new THREE.SphereGeometry(0.16, 16, 12), [1.05, 0.72, -2.0]);
-    k.joint(ARM, 1, [1.05, 0.72, -2.0], [0, 0.58, -0.81]).bar('yellow', [1.05, 0.72, -2.0], [1.05, -1.3, -3.4], 0.08, 12).bar('metal', [1.05, 0.5, -2.32], [1.05, -0.9, -3.28], 0.04, 8).box('dark', 0.62, 0.42, 0.5, 1.05, -1.6, -3.5, [0.35, 0, 0]);
-    for (let i = 0; i < 4; i++) k.box('metal', 0.07, 0.24, 0.07, 0.83 + i * 0.15, -1.88, -3.67, [0.35, 0, 0]);
+    k.joint(ARM, 1, [1.05, 0.72, -2.0], [0, 0.58, -0.81]).bar('yellow', [1.05, 0.72, -2.0], [1.05, -1.3, -3.4], 0.08, 12).bar('metal', [1.05, 0.5, -2.32], [1.05, -0.9, -3.28], 0.04, 8);
+    k.pipe('dark', [[1.18, 0.7, -2.0], [1.22, 0.1, -2.55], [1.18, -0.75, -2.98], [1.14, -1.3, -3.4]], 0.022, 5).add('dark', new THREE.CylinderGeometry(0.11, 0.11, 0.3, 14), [1.05, -1.32, -3.4], [0, 0, Math.PI / 2]);
+    { // balde: media caña abierta, tapas, filo y dientes
+      const at = [1.05, -1.6, -3.52], turn = [0, 0, Math.PI / 2];
+      k.add('grey', new THREE.CylinderGeometry(0.3, 0.3, 0.62, 22, 1, true, Math.PI, Math.PI), at, turn).add('dark', new THREE.CylinderGeometry(0.28, 0.28, 0.6, 22, 1, true, Math.PI, Math.PI), at, turn);
+      for (const d of [-0.31, 0.31]) k.add('grey', new THREE.CircleGeometry(0.3, 16, Math.PI, Math.PI), [at[0] + d, at[1], at[2]], [0, Math.PI / 2, 0]);
+      k.box('metal', 0.66, 0.05, 0.09, 1.05, -1.6, -3.82);
+      for (let i = 0; i < 5; i++) k.add('metal', new THREE.ConeGeometry(0.035, 0.18, 6), [0.81 + i * 0.12, -1.6, -3.95], [-Math.PI / 2, 0, 0]); }
     k.joint(0).bar('metal', [-0.6, 1.1, 0.5], [-0.75, 1.62, 0.6], 0.02, 6).add('red', new THREE.SphereGeometry(0.07, 10, 8), [-0.75, 1.62, 0.6]);
-    for (const s of [-1, 1]) k.box('lamp', 0.3, 0.16, 0.08, s * 0.7, -0.2, -1.72, [0, s * 0.35, 0]);
-    return { k, S: 3.4, top: 1.72, foot: 2.2, bore: [0, 2.07], shield: 2.5, shieldY: -1.62 };
+    for (const s of [-1, 1]) k.box('dark', 0.36, 0.22, 0.1, s * 0.7, -0.2, -1.71, [0, s * 0.35, 0]).box('lamp', 0.26, 0.12, 0.04, s * 0.72, -0.2, -1.765, [0, s * 0.35, 0]);
+    // detalle: bulones, escotilla, barandas, maniobra, cañerías y sensores
+    k.bolts(0.16, 1.72, 48, 0.026).bolts(-0.69, 1.93, 40, 0.03).bolts(1.27, 0.94, 24, 0.022);
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+      if (i !== 3) k.thruster(c * 1.42, 0.72, s * 1.42, 0.2, [c, 0, s]);
+      k.pipe('gold', [[Math.cos(a + 0.3) * 1.8, -0.9, Math.sin(a + 0.3) * 1.8], [Math.cos(a + 0.7) * 1.98, -0.82, Math.sin(a + 0.7) * 1.98], [Math.cos(a + 1.25) * 1.82, -0.9, Math.sin(a + 1.25) * 1.82]], 0.04);
+      k.add('gold', new THREE.SphereGeometry(0.34, 24, 16), [c * 1.38, -0.95, s * 1.38]).add('metal', new THREE.TorusGeometry(0.345, 0.018, 6, 30), [c * 1.38, -0.95, s * 1.38], [Math.PI / 2, 0, 0]); }
+    for (const s of [-1, 1]) { k.rail([s * 0.95, 0.24, -1.44], [s * 0.6, 1.08, -0.95], [s * 0.04, 0.07, -0.1], 0.022); }
+    { // escotilla apoyada en la pared inclinada del costado izquierdo
+      const n = V(-1.11, 0.75, 0).normalize(), at = (d) => V(-1.325, 0.695, 0.1).addScaledVector(n, d).toArray(), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), n)), q = [e.x, e.y, e.z];
+      const ring = new THREE.TorusGeometry(0.28, 0.028, 8, 34).rotateX(Math.PI / 2);
+      k.add('grey', new THREE.CylinderGeometry(0.27, 0.27, 0.07, 30), at(0.02), q).add('metal', ring, at(0.06), q).bar('dark', V(...at(0.08)).add(V(0, 0, -0.1)).toArray(), V(...at(0.08)).add(V(0, 0, 0.1)).toArray(), 0.02, 8); }
+    k.pipe('dark', [[-0.75, 1.15, 0.55], [-1.05, 0.95, 0.75], [-1.3, 0.62, 0.72], [-1.5, 0.3, 0.75]], 0.028, 5).whip([0.5, 1.4, 0.45], [0.95, 2.35, 0.85], 0.012);
+    k.add('dark', new THREE.CylinderGeometry(0.14, 0.18, 0.22, 16), [0.55, 1.34, -0.62], [-0.7, 0, -0.3]).add('glass', new THREE.SphereGeometry(0.1, 16, 10), [0.59, 1.43, -0.69]);
+    k.dish([-0.5, 1.18, -0.72], [-0.88, 1.42, -1.12], [-0.45, 0.6, -0.66], 0.42).eyes([0.02, 1.25, -0.9], [0.02, 1.58, -1.06], 0.17);
+    // radiadores de aletas sobre el faldón, manta dorada bajo la franja y caja de muestras con su tolva
+    for (const a of [0.16, Math.PI - 0.16, Math.PI + 0.42]) { const c = Math.cos(a), s = Math.sin(a), at = (r, t) => [c * r - s * t, -0.32, s * r + c * t];
+      k.add('dark', new THREE.BoxGeometry(0.06, 0.52, 0.62), at(1.86, 0), [0, -a, 0]); for (let i = 0; i < 7; i++) k.add('metal', new THREE.BoxGeometry(0.13, 0.5, 0.022), at(1.93, -0.27 + i * 0.09), [0, -a, 0]); }
+    k.add('gold', new THREE.CylinderGeometry(1.765, 1.94, 0.2, 40, 1, true), [0, -0.84, 0]);
+    k.box('grey', 0.46, 0.34, 0.34, 0.55, 0.42, -1.55).add('metal', new THREE.CylinderGeometry(0.17, 0.08, 0.17, 18, 1, true), [0.55, 0.68, -1.55]).add('dark', new THREE.TorusGeometry(0.17, 0.018, 6, 22), [0.55, 0.765, -1.55], [Math.PI / 2, 0, 0]);
+    return { k, S: 3.4, top: 1.72, foot: 2.2, shield: 2.5, shieldY: -1.62 };
   },
   // Grande: cuerpo sustentador con alas, panza de losetas y dos bocas que tragan atmósfera
   carancho() {
     const k = new Rig(), plan = (pts, t) => new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: t, bevelEnabled: true, bevelSize: t * 0.5, bevelThickness: t * 0.4, bevelSegments: 2 }).rotateX(-Math.PI / 2);
-    const body = (f) => { // casco: secciones a lo largo de z, más chato abajo
-      const Z = [[-5.4, 0.12, 0.1], [-5, 0.55, 0.42], [-4, 1.05, 0.8], [-2.4, 1.45, 1.1], [0, 1.65, 1.25], [2.6, 1.6, 1.2], [4.2, 1.35, 1.0]], n = 28, pos = [];
-      const at = ([z, w, h], a) => { const s = Math.sin(a); return [Math.cos(a) * w, s > 0 ? s * h : -((-s) ** 0.55) * h * 0.55, z]; };
-      for (let i = 1; i < Z.length; i++) for (let j = 0; j < n; j++) { const a = j / n * TAU, b = (j + 1) / n * TAU; if ((a < Math.PI) !== f) continue; const p = at(Z[i - 1], a), q = at(Z[i - 1], b), r = at(Z[i], b), s = at(Z[i], a); pos.push(...p, ...r, ...q, ...p, ...s, ...r); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g; };
+    const Z = [[-5.4, 0.12, 0.1], [-5, 0.55, 0.42], [-4, 1.05, 0.8], [-2.4, 1.45, 1.1], [0, 1.65, 1.25], [2.6, 1.6, 1.2], [4.2, 1.35, 1.0]];
+    const section = (z) => { let i = 1; while (i < Z.length - 1 && z > Z[i][0]) i++; const a = Z[i - 1], b = Z[i], t = clamp((z - a[0]) / (b[0] - a[0]), 0, 1), p = Z[Math.max(0, i - 2)], q = Z[Math.min(Z.length - 1, i + 1)];
+      const f = (j) => { const h = b[0] - a[0], m0 = (b[j] - p[j]) / (b[0] - p[0]) * h, m1 = (q[j] - a[j]) / (q[0] - a[0]) * h, t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * a[j] + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * b[j] + (t3 - t2) * m1; };
+      return [f(1), f(2)]; };
+    const skin = (z, a, out = 0) => { const [w, h] = section(z), n = Math.sin(a); return [Math.cos(a) * (w + out), n > 0 ? n * (h + out) : -((-n) ** 0.55) * (h + out) * 0.55, z]; };
+    const shell = (a0, a1, z0, z1, na, nz, out = 0) => { const pos = [], idx = []; for (let i = 0; i <= nz; i++) for (let j = 0; j <= na; j++) pos.push(...skin(z0 + (z1 - z0) * i / nz, a0 + (a1 - a0) * j / na, out));
+      for (let i = 0; i < nz; i++) for (let j = 0; j < na; j++) { const p = i * (na + 1) + j, q = p + na + 1; idx.push(p, q + 1, p + 1, p, q, q + 1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g; };
+    const body = (top) => shell(top ? 0 : Math.PI, top ? Math.PI : TAU, -5.4, 4.2, 28, 40);
     k.add('hull', body(true)).add('tile', body(false)).add('dark', new THREE.CylinderGeometry(1.0, 1.0, 0.1, 28), [0, 0.12, 4.22], [Math.PI / 2, 0, 0], [1.3, 1, 0.8]);
     for (const s of [-1, 1]) { const f = (p) => (s > 0 ? p : p.map(([x, z]) => [-x, z]).reverse());
       k.add('brown', plan(f([[1.2, -2.2], [5.6, 2.9], [5.6, 4.1], [1.2, 3.9]]), 0.16), [0, -0.22, 0]).add('tile', plan(f([[1.2, -2.15], [5.55, 2.95], [5.55, 4.05], [1.2, 3.85]]), 0.06), [0, -0.34, 0]).add('accent', plan(f([[4.7, 1.86], [5.62, 2.9], [5.62, 4.12], [4.7, 4.06]]), 0.17), [0, -0.2, 0]);
@@ -107,26 +209,51 @@ const BUILD = {
       // Bocas de recolección: se abren hacia los costados
       k.joint(SCOOP, -s * 0.9, [s * 1.3, -0.5, 0], [0, 0, 1]); const X = s * 2.75, Y = -0.95;
       k.add('grey', new THREE.CylinderGeometry(0.62, 0.95, 3.4, 30, 1, true), [X, Y, 0.3], [Math.PI / 2, 0, 0]).add('dark', new THREE.CylinderGeometry(0.6, 0.9, 3.36, 30, 1, true), [X, Y, 0.3], [Math.PI / 2, 0, 0]).add('accent', new THREE.TorusGeometry(0.95, 0.09, 10, 36), [X, Y, -1.4]).add('metal', new THREE.TorusGeometry(0.62, 0.06, 8, 30), [X, Y, 2.0]).add('dark', new THREE.SphereGeometry(0.62, 22, 12), [X, Y, 2.0], [0, 0, 0], [1, 1, 0.6]);
-      for (let i = 0; i < 6; i++) { const a = i / 6 * TAU; k.box('metal', 0.05, 0.86, 0.1, X + Math.cos(a) * 0.42, Y + Math.sin(a) * 0.42, -0.9, [0, 0, a + Math.PI / 2]); }
-      k.add('metal', new THREE.SphereGeometry(0.2, 14, 10), [X, Y, -1.0], [0, 0, 0], [1, 1, 1.8]).bar('metal', [s * 1.3, -0.5, -0.4], [s * 1.95, -0.85, -0.4], 0.14, 10).bar('metal', [s * 1.3, -0.5, 1.2], [s * 1.95, -0.85, 1.2], 0.14, 10).joint(0);
+      for (let i = 0; i < 18; i++) { const a = i / 18 * TAU, blade = new THREE.BoxGeometry(0.57, 0.17, 0.025).rotateX(0.7).translate(0.5, 0, 0).rotateZ(a); k.add('metal', blade, [X, Y, -0.95]); }
+      for (let i = 0; i < 3; i++) { const a = i / 3 * TAU + 0.5; k.box('dark', 0.045, 0.85, 0.07, X + Math.cos(a) * 0.43, Y + Math.sin(a) * 0.43, -1.22, [0, 0, a + Math.PI / 2]); }
+      k.add('grey', new THREE.ConeGeometry(0.23, 0.55, 20), [X, Y, -1.22], [-Math.PI / 2, 0, 0]).add('metal', new THREE.SphereGeometry(0.22, 14, 10), [X, Y, -0.95], [0, 0, 0], [1, 1, 1.2]).bar('metal', [s * 1.3, -0.5, -0.4], [s * 1.95, -0.85, -0.4], 0.14, 10).bar('metal', [s * 1.3, -0.5, 1.2], [s * 1.95, -0.85, 1.2], 0.14, 10).joint(0);
       for (const z of [-2.2, 2.9]) k.nozzle(s * 0.75, -0.42, z, 0.36);
       k.add('metal', new THREE.CylinderGeometry(0.52, 0.3, 0.9, 24, 1, true), [s * 0.62, 0.15, 4.65], [Math.PI / 2, 0, 0]); k.jets.push([s * 0.62, 0.15, 5.1, 0.5, 1]);
       k.box('lamp', 0.3, 0.12, 0.1, s * 0.42, 0.05, -4.85); k.add('red', new THREE.SphereGeometry(0.09, 10, 8), [s * 5.6, -0.1, 3.5]);
       k.leg(s > 0 ? 0.55 : Math.PI - 0.55, 1.1, -0.5, 2.5, -2.7, 0.13, -2.3).leg(s > 0 ? -0.75 : Math.PI + 0.75, 1.1, -0.5, 2.5, -2.7, 0.13, -2.3);
     }
-    k.pane('glass', [[-0.5, 0.86, -3.7], [0.5, 0.86, -3.7], [0.34, 0.5, -4.6], [-0.34, 0.5, -4.6]], [0, 0, -3]).collar(1.62, 0.7).add('metal', new THREE.CylinderGeometry(0.72, 0.9, 0.4, 28), [0, 1.3, 0]);
-    k.box('dark', 0.5, 0.12, 2.2, 0, 1.22, 2.0).drill(0, 3.3, -0.9, 0.95, -2.7, 0.2);
-    return { k, S: 6, top: 1.62, foot: 2.7, bore: [0, 3.3], shield: 3.6, shieldY: -1.7 };
+    // parabrisas: tres paños que siguen la curva del morro, con su marco
+    const H = Math.PI / 2, Wz = [-4.35, -3.45], cuts = [H - 0.78, H - 0.27, H + 0.27, H + 0.78];
+    k.add('glass', shell(cuts[0], cuts[3], Wz[0], Wz[1], 18, 8, 0.028));
+    for (const a of cuts) k.pipe('dark', [0, 0.25, 0.5, 0.75, 1].map((t) => skin(Wz[0] + (Wz[1] - Wz[0]) * t, a, 0.035)), 0.035, 6);
+    for (const z of Wz) k.pipe('dark', Array.from({ length: 9 }, (_, i) => skin(z, cuts[0] + (cuts[3] - cuts[0]) * i / 8, 0.035)), 0.04, 6);
+    // tapa negra del morro, franja de servicio y bordes de ataque
+    k.add('tile', shell(0, TAU, -5.42, -4.82, 40, 6, 0.018)).add('tile', shell(0, TAU, 3.95, 4.2, 40, 2, 0.012));
+    for (const [a0, a1] of [[0.2, 0.3], [Math.PI - 0.3, Math.PI - 0.2]]) { k.add('accent', shell(a0, a1, -3.2, 3.7, 3, 30, 0.014)); k.add('dark', shell(a0 - 0.05, a0 - 0.02, -3.2, 3.7, 2, 30, 0.014)); }
+    for (const s of [-1, 1]) { k.bar('dark', [s * 1.25, -0.14, -2.22], [s * 5.62, -0.14, 2.9], 0.09, 10).bar('dark', [s * 5.62, -0.14, 2.9], [s * 5.62, -0.14, 4.1], 0.07, 8);
+      // elevones: la ranura y las bisagras
+      k.bar('dark', [s * 1.75, -0.015, 3.25], [s * 5.45, -0.015, 3.45], 0.022, 6); for (const x of [1.75, 3.55, 5.45]) k.bar('dark', [s * x, -0.015, 3.25 + (x - 1.75) * 0.054], [s * x, -0.015, 3.95 + (x - 1.75) * 0.05], 0.02, 5);
+      for (const x of [2.5, 4.4]) k.box('metal', 0.12, 0.07, 0.28, s * x, 0.0, 3.25 + (x - 1.75) * 0.054);
+      // bocas de maniobra en el morro
+      for (const [z, a] of [[-4.6, 0.75], [-4.4, 0.75], [-4.2, 0.75], [-4.5, 0.4]]) { const p = skin(z, Math.PI / 2 - s * (Math.PI / 2 - a), 0.022); k.add('dark', new THREE.SphereGeometry(0.075, 10, 6), p, [0, 0, 0], [0.5, 1, 1]); } }
+    // juntas entre losetas y pintura, escotillas, barandas, maniobra, antenas
+    for (const a of [0, Math.PI]) k.pipe('dark', [-5.3, -4.6, -3.6, -2.4, -1, 0.5, 2, 3.2, 4.15].map((z) => skin(z, a, 0.012)), 0.035, 6);
+    for (const z of [-2.9, -0.7, 1.4, 3.4]) k.pipe('grey', Array.from({ length: 13 }, (_, i) => skin(z, 0.06 + (Math.PI - 0.12) * i / 12, 0.004)), 0.016, 5);
+    for (const s of [-1, 1]) { const a = H - s * 0.62;
+      k.rail(skin(-2.7, a), skin(-1.2, a), [s * 0.09, 0.11, 0], 0.024).rail(skin(-0.3, a), skin(1.2, a), [s * 0.09, 0.11, 0], 0.024);
+      k.thruster(...skin(-3.9, H - s * 1.28, 0.05), 0.24, [s, 0, -0.35]).thruster(...skin(3.7, H - s * 1.15, 0.08), 0.28, [s, 0, 0.2]);
+      k.pipe('metal', [skin(0.4, H - s * 1.3, 0.06), skin(1.6, H - s * 1.24, 0.1), skin(2.8, H - s * 1.34, 0.08), skin(3.9, H - s * 1.28, 0.05)], 0.04);
+      for (let i = 0; i < 4; i++) k.box('dark', 0.5, 0.035, 0.08, s * 0.62, skin(2.2, H)[1] - 0.12, 1.75 + i * 0.17); }
+    k.add('grey', new THREE.CylinderGeometry(0.4, 0.4, 0.08, 30), [0, skin(-1.9, H)[1], -1.9], [-0.13, 0, 0]).add('metal', new THREE.TorusGeometry(0.41, 0.035, 8, 34), [0, skin(-1.9, H)[1] + 0.04, -1.9], [H - 0.13, 0, 0]);
+    k.whip([0.25, 1.15, 2.9], [0.25, 2.2, 3.35], 0.016).box('grey', 0.07, 0.34, 0.6, -0.3, 1.32, 3.1);
+    k.collar(1.62, 0.7).add('metal', new THREE.CylinderGeometry(0.72, 0.9, 0.4, 28), [0, 1.3, 0]);
+    k.dish([-0.55, 1.05, 0.9], [-0.62, 1.38, 0.9], [-0.2, 1, -0.35], 0.34).box('dark', 0.5, 0.12, 2.2, 0, 1.22, 2.0);
+    return { k, S: 6, top: 1.62, foot: 2.7, shield: 3.6, shieldY: -1.7 };
   },
 };
 /** Módulos comprados (d.mods): dónde va cada uno en cada modelo */
 const SPOT = {
-  chingolo: { drill: [[-0.36, 0.98], [0.36, 0.98]], dy: [-0.75, 0.62, -1.72, 0.12], tank: [[0, 0.16, -1.02, 0.24, 0.72, 'x']], rim: [0.98, 1.13, -0.3, -0.52], arm: [[0.4, 0.6, 0.38], [0.86, 1.02, 0.62], [1.12, 0.36, 1.2], 0.05] },
-  benteveo: { drill: [[-0.56, 2.07], [0.56, 2.07]], dy: [-0.9, 1.05, -2.2, 0.18], tank: [[-1.5, 0.78, 0, 0.27, 0.95, 'z'], [1.5, 0.78, 0, 0.27, 0.95, 'z']], rim: [1.96, 2.13, -0.72, -1.02], arm: [[-1.0, -0.3, -1.86], [-1.2, 0.8, -2.15], [-1.1, -0.55, -3.1], 0.085] },
-  carancho: { drill: [[-0.6, 3.3], [0.6, 3.3]], dy: [-0.9, 1.0, -2.7, 0.19], tank: [[-1.12, 1.12, -1.9, 0.3, 1.3, 'z'], [1.12, 1.12, -1.9, 0.3, 1.3, 'z']], arm: [[0.1, 0.95, -2.7], [0.95, 1.42, -3.3], [1.7, 0.2, -4.6], 0.09] },
+  chingolo: { tank: [[0, 0.16, -1.02, 0.24, 0.72, 'x']], rim: [0.98, 1.13, -0.3, -0.52], arm: [[0.4, 0.6, 0.38], [0.86, 1.02, 0.62], [1.12, 0.36, 1.2], 0.05] },
+  benteveo: { tank: [[-1.5, 0.78, 0, 0.27, 0.95, 'z'], [1.5, 0.78, 0, 0.27, 0.95, 'z']], rim: [1.96, 2.13, -0.72, -1.02], arm: [[-1.0, -0.3, -1.86], [-1.2, 0.8, -2.15], [-1.1, -0.55, -3.1], 0.085] },
+  carancho: { tank: [[-1.12, 1.12, -1.9, 0.3, 1.3, 'z'], [1.12, 1.12, -1.9, 0.3, 1.3, 'z']], arm: [[0.1, 0.95, -2.7], [0.95, 1.42, -3.3], [1.7, 0.2, -4.6], 0.09] },
 };
 const MODS = {
-  taladro(k, p) { const [y0, y1, foot, w] = p.dy; for (const [x, z] of p.drill) k.drill(x, z, y0, y1, foot, w); const [a, b] = p.drill, y = y1 + w * 0.6; k.box('yellow', b[0] - a[0] + w * 3.4, w * 0.7, w * 1.3, 0, y + w * 1.45, a[1] - w * 0.8).add('red', new THREE.SphereGeometry(w * 0.34, 10, 8), [0, y + w * 2.1, a[1] - w * 0.8]); }, // dos brocas más, unidas por un puente
+  taladro() {}, // se ve en la perforadora: caja más grande y reforzada, y bomba en el carretel (mineView.js)
   tanque(k, p) { for (const [x, y, z, r, L, ax] of p.tank) { const q = ax === 'x' ? [0, 0, Math.PI / 2] : [Math.PI / 2, 0, 0], at = (d) => (ax === 'x' ? [x + d, y, z] : [x, y, z + d]), side = ax === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]; k.add('white', new THREE.CapsuleGeometry(r, L, 8, 24), [x, y, z], q); for (const d of [-0.32, 0.32]) k.add('metal', new THREE.TorusGeometry(r * 1.02, r * 0.09, 6, 26), at(d * L), side); k.add('orange', new THREE.CylinderGeometry(r * 1.015, r * 1.015, L * 0.2, 24, 1, true), [x, y, z], q).add('dark', new THREE.CylinderGeometry(r * 0.26, r * 0.32, r * 0.4, 12), at(L / 2 + r), q); const c = [x * 0.55, y - r * 0.6, z * 0.6]; for (const d of [-0.32, 0.32]) { const e = at(d * L); k.bar('metal', e, [c[0] + (ax === 'x' ? d * L : 0), c[1], c[2] + (ax === 'z' ? d * L : 0)], r * 0.16, 6); } } },
   escudo(k, p) { // loseta negra a la vista con su aro dorado
     if (p.rim) { const [r0, r1, y0, y1] = p.rim, n = 16; k.add('tile', new THREE.LatheGeometry([[r0, y0], [r1, (y0 + y1) / 2], [r1 * 0.985, y1], [r0 * 0.96, y1]].map((v) => new THREE.Vector2(...v)).reverse(), 48)).add('gold', new THREE.TorusGeometry(r1, r1 * 0.018, 8, 56), [0, (y0 + y1) / 2, 0], [Math.PI / 2, 0, 0]); for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * TAU; k.box('metal', r1 * 0.05, (y0 - y1) * 0.5, r1 * 0.03, Math.cos(a) * (r0 + r1) / 2, y0 - (y0 - y1) * 0.12, Math.sin(a) * (r0 + r1) / 2, [0, -a, 0]); } }
@@ -158,40 +285,72 @@ function flameGeo(jets) { // un cono por tobera; el largo lo pone el shader
 }
 
 /** Metal, pintura y losetas. El Sol va por uniforme: la sonda puede estar de noche con la nave al sol */
-function skinMaterial() {
-  const u = { uA: { value: [0, 0, 0, 0, 0, 0] }, uSpin: { value: 0 }, uSun: { value: new THREE.Color(3, 3, 3) }, uAmb: { value: new THREE.Color(0, 0, 0) }, uHeat: { value: 0 }, uGlow: { value: 1 }, uBlink: { value: 0 }, uGrime: { value: grime() } };
+export function skinMaterial() {
+  const u = { uA: { value: [0, 0, 0, 0, 0, 0] }, uSpin: { value: 0 }, uSun: { value: new THREE.Color(3, 3, 3) }, uAmb: { value: new THREE.Color(0, 0, 0) }, uHeat: { value: 0 }, uGlow: { value: 1 }, uBlink: { value: 0 }, uGrime: { value: grime() },
+    uDust: { value: new THREE.Vector3(0.23, 0.17, 0.12) }, uFloor: { value: 0 }, uSettle: { value: 0 } }; // color del polvo, altura del suelo del modelo y cuánto se asienta arriba
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }); m.userData.u = u;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec3 pbr, hp, hx; attribute vec2 hk; uniform float uA[6], uSpin; varying vec3 vPbr, vRest, vRestN;
+      attribute vec3 pbr, hp, hx; attribute vec2 hk; attribute float occ; uniform float uA[6], uSpin; varying vec3 vPbr, vRest, vRestN; varying float vOcc;
       vec3 spin(vec3 v, vec3 a, float t) { float c = cos(t), s = sin(t); return v * c + cross(a, v) * s + a * dot(a, v) * (1.0 - c); }
       float turn() { return hk.x > 3.5 && hk.x < 4.5 ? uSpin : hk.x > 0.5 ? uA[int(hk.x + 0.5)] * hk.y : 0.0; }`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = spin(normal, hx, turn());')
       .replace('#include <begin_vertex>', `vec3 transformed = hk.x > 0.5 ? spin(position - hp, hx, turn()) + hp : position;
-        if (hk.x > 3.5 && hk.x < 4.5) transformed.y = hp.y - (hp.y - transformed.y) * mix(hk.y, 1.0, uA[4]); vPbr = pbr; vRest = position; vRestN = normal;`);
+        vPbr = pbr; vOcc = occ; vRest = position; vRestN = normal;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      uniform vec3 uSun, uAmb; uniform float uHeat, uGlow, uBlink; uniform sampler2D uGrime; float wRough, wMetal, wH;
+      uniform vec3 uSun, uAmb, uDust; uniform float uHeat, uGlow, uBlink, uFloor, uSettle; uniform sampler2D uGrime; float wRough = 0.0, wMetal = 0.0, wH = 0.0;
       vec4 tri(vec3 q, vec3 w) { vec3 a = dFdx(q), b = dFdy(q); // las caras planas, que son casi todas, leen una sola vez
     if (w.x > 0.96) return textureGrad(uGrime, q.zy, a.zy, b.zy); if (w.y > 0.96) return textureGrad(uGrime, q.xz, a.xz, b.xz); if (w.z > 0.96) return textureGrad(uGrime, q.xy, a.xy, b.xy);
     return textureGrad(uGrime, q.zy, a.zy, b.zy) * w.x + textureGrad(uGrime, q.xz, a.xz, b.xz) * w.y + textureGrad(uGrime, q.xy, a.xy, b.xy) * w.z; }
-      varying vec3 vPbr, vRest, vRestN;
+      varying vec3 vPbr, vRest, vRestN; varying float vOcc;
       float hh(vec2 p) { return fract(sin(dot(p, vec2(12.99, 78.23))) * 43758.55); }
       float seam(vec2 p, float w0) { vec2 f = fract(p), w = fwidth(p) + w0, e = smoothstep(vec2(0.0), w, f) * smoothstep(vec2(0.0), w, 1.0 - f); return mix(1.0, e.x * e.y, smoothstep(0.7, 0.15, max(fwidth(p.x), fwidth(p.y)))); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float kind = floor(vPbr.z + 0.5); vec3 an = abs(vRestN); vec2 fp = an.y > an.x && an.y > an.z ? vRest.xz : vec2(an.x > an.z ? vRest.z : vRest.x, vRest.y);
-        if (kind == 1.0) { vec2 p = fp / vec2(0.62, 0.38); p.x += 0.5 * mod(floor(p.y), 2.0); diffuseColor.rgb *= (0.92 + 0.08 * hh(floor(p))) * mix(0.62, 1.0, seam(p, 0.015)); }
-        else if (kind == 2.0) { vec2 p = vRest.xz / 0.17; diffuseColor.rgb = mix(vec3(0.42, 0.45, 0.5), diffuseColor.rgb * (0.85 + 0.3 * hh(floor(p))), seam(p, 0.05)); }
-        else if (kind == 3.0) { vec2 p = fp / 0.24; diffuseColor.rgb *= (0.75 + 0.5 * hh(floor(p))) * mix(0.35, 1.0, seam(p, 0.05)); }
-        if (kind != 4.0) { vec3 w3 = an * an; w3 *= w3; w3 /= max(w3.x + w3.y + w3.z, 1e-4); vec4 A = tri(vRest * 0.31, w3), B = tri(vRest * 1.6 + 0.37, w3), F = tri(vRest * 7.0 + 0.71, w3); float near = smoothstep(0.02, 0.003, length(fwidth(vRest))), g = A.r * 0.45 + B.r * 0.55, solid = step(kind, 1.5);
-          float dust = smoothstep(0.4, -1.6, vRest.y) * smoothstep(0.32, 0.7, g + 0.2 * F.r) * (kind == 5.0 ? 0.0 : 1.0), scr = B.b * smoothstep(0.35, 0.6, A.g + 0.4 * (A.r - 0.3)) * near * solid, chip = near * solid * smoothstep(0.62, 0.8, B.a * 0.5 + F.r * 0.45) * step(vPbr.y, 0.3);
-          diffuseColor.rgb *= 0.78 + 0.4 * g + 0.1 * (F.g - 0.5) * near; diffuseColor.rgb *= 1.0 - 0.15 * smoothstep(0.5, 0.8, B.a) * solid; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.17, 0.12), 0.5 * dust); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.33, 0.35), clamp(chip * 0.6 + scr * 0.35, 0.0, 0.75));
-          wRough = (g - 0.5) * 0.4 + 0.2 * dust - 0.12 * scr; wMetal = 0.5 * chip; wH = (B.r * 0.003 + F.g * 0.0005) * near; }`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vPbr.x + wRough, 0.08, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = min(1.0, vPbr.y + wMetal);')
+        float near = smoothstep(0.02, 0.003, length(fwidth(vRest))), mid = smoothstep(0.07, 0.015, length(fwidth(vRest)));
+        if (kind == 1.0) { // placas: cada una con su tono y brillo, juntas hundidas, remaches y alguna reemplazada
+          vec2 p = fp / vec2(0.62, 0.38); p.x += 0.5 * mod(floor(p.y), 2.0); vec2 id = floor(p), f = fract(p), e = min(f, 1.0 - f) * vec2(0.62, 0.38); float tone = hh(id), sm = seam(p, 0.015);
+          diffuseColor.rgb *= (0.88 + 0.14 * tone) * mix(0.5, 1.0, sm); if (hh(id + 7.3) > 0.9 && diffuseColor.g > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.44, 0.46), 0.35);
+          vec2 q = vec2(e.x < e.y ? e.x - 0.028 : mod(f.x * 0.62, 0.085) - 0.0425, e.x < e.y ? mod(f.y * 0.38, 0.085) - 0.0425 : e.y - 0.028); float riv = (1.0 - smoothstep(0.006, 0.011, length(q))) * near;
+          diffuseColor.rgb *= 1.0 - 0.28 * riv; wH += 0.0035 * riv + 0.004 * smoothstep(0.0, 0.018, min(e.x, e.y)) * mid; wRough += (hh(id + 3.1) - 0.5) * 0.22; }
+        else if (kind == 2.0) { vec2 p = vRest.xz / 0.17, id = floor(p); float sm = seam(p, 0.05);
+          diffuseColor.rgb = mix(vec3(0.5, 0.52, 0.57), diffuseColor.rgb * (0.7 + 0.6 * hh(id)), sm); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.65, 0.7), (1.0 - smoothstep(0.0, 0.05, abs(fract(p.y * 3.0) - 0.5))) * sm * near * 0.35);
+          wH += 0.002 * sm * mid; wRough += (hh(id + 1.7) - 0.5) * 0.16; }
+        else if (kind == 3.0) { vec2 p = fp / 0.24, id = floor(p); float sm = seam(p, 0.05), t = hh(id);
+          diffuseColor.rgb *= (0.6 + 0.75 * t) * mix(0.3, 1.0, sm); if (hh(id + 5.1) > 0.94) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.34, 0.27), 0.6);
+          wH += (0.006 + 0.003 * hh(id + 9.0)) * sm * mid; wRough += (t - 0.5) * 0.18; }
+        if (kind != 4.0) { vec3 w3 = an * an; w3 *= w3; w3 /= max(w3.x + w3.y + w3.z, 1e-4); vec4 A = tri(vRest * 0.31, w3), B = tri(vRest * 1.6 + 0.37, w3), F = tri(vRest * 7.0 + 0.71, w3); float g = A.r * 0.45 + B.r * 0.55, solid = max(step(kind, 1.5), step(abs(kind - 7.0), 0.5)), worn = kind == 8.0 ? 0.25 : 1.0;
+          float dust = smoothstep(0.4, -1.6, vRest.y - uFloor) * smoothstep(0.32, 0.7, g + 0.2 * F.r) * (kind == 5.0 ? 0.0 : 1.0), scr = B.b * smoothstep(0.35, 0.6, A.g + 0.4 * (A.r - 0.3)) * near * solid, chip = near * solid * smoothstep(0.62, 0.8, B.a * 0.5 + F.r * 0.45) * step(vPbr.y, 0.3);
+          diffuseColor.rgb *= 1.0 + worn * (-0.22 + 0.4 * g + 0.14 * (F.g - 0.5) * near); diffuseColor.rgb *= 1.0 - 0.18 * smoothstep(0.5, 0.8, B.a) * solid;
+          // chorreaduras: el mismo ruido muy estirado a lo alto, sólo en las paredes
+          float wall = (1.0 - smoothstep(0.35, 0.7, an.y)) * (kind == 2.0 || kind == 8.0 ? 0.0 : 1.0), drip = texture2D(uGrime, vec2((vRest.x + vRest.z) * 0.9, vRest.y * 0.09)).r, run = smoothstep(0.52, 0.82, drip) * smoothstep(0.3, 0.65, A.r + 0.25 * B.g) * wall;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.47, 0.4), 0.6 * run);
+          // hollín de los motores: panza y parte baja
+          float soot = smoothstep(0.1, -0.9, vRest.y) * smoothstep(0.38, 0.72, A.g * 0.5 + B.r * 0.5) * (0.5 + 0.5 * step(vRestN.y, -0.2)) * (kind == 8.0 ? 0.0 : 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.03, 0.028), 0.55 * soot);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uDust, 0.5 * dust * worn);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uDust * (0.8 + 0.5 * B.g), uSettle * smoothstep(0.55, 0.95, vRestN.y) * smoothstep(0.3, 0.75, A.r * 0.6 + B.r * 0.4) * worn); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.33, 0.35), clamp(chip * 0.6 + scr * 0.35, 0.0, 0.75));
+          // picaduras de micrometeoritos
+          float pit = smoothstep(0.83, 0.93, F.r * 0.6 + B.g * 0.4) * near * solid; diffuseColor.rgb *= 1.0 - 0.5 * pit;
+          wRough += worn * ((g - 0.5) * 0.4 + 0.2 * dust + 0.25 * soot + 0.12 * run - 0.12 * scr); wMetal = 0.5 * chip; wH += (B.r * 0.003 + F.g * 0.0007) * near * worn - 0.004 * pit;
+          if (kind == 6.0) { // manta térmica arrugada: pliegues grandes y chicos, y costuras de cinta
+            vec4 C = tri(vRest * 0.9 + 0.13, w3), D = tri(vRest * 2.7 + 0.53, w3); float fold = abs(C.r - 0.5) * 2.0, fine = abs(D.r - 0.5) * 2.0;
+            wH += (fold * 0.011 + fine * 0.0025) * mid; diffuseColor.rgb *= 0.8 + 0.28 * C.g + 0.2 * fold + 0.1 * fine; wRough += (D.g - 0.5) * 0.25;
+            float tape = 1.0 - smoothstep(0.012, 0.02, abs(fract(vRest.y / 0.34 + 0.31) - 0.5) * 0.34); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.56, 0.58), 0.55 * tape * mid); wH += 0.002 * tape * mid; }
+          if (kind == 7.0) { float br = texture2D(uGrime, vec2(fp.x * 0.35, fp.y * 9.0)).g; diffuseColor.rgb *= 0.86 + 0.3 * br; wRough += (br - 0.5) * 0.3 * mid; }
+          if (kind == 5.0) wH += abs(B.r - 0.5) * 0.014 * mid; }
+        float open = kind == 4.0 ? 1.0 : 1.0 - 0.72 * smoothstep(0.08, 0.85, vOcc); diffuseColor.rgb *= open;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vPbr.x + wRough, 0.05, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = min(1.0, vPbr.y + wMetal);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { vec3 a = dFdx(-vViewPosition), b = dFdy(-vViewPosition); float k = length(a) / max(length(dFdx(vRest)), 1e-9); a /= k; b /= k; vec3 r1 = cross(b, normal), r2 = cross(normal, a); float det = dot(a, r1); normal = normalize(abs(det) * normal - sign(det) * (dFdx(wH) * r1 + dFdy(wH) * r2)); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += diffuseColor.rgb * uAmb * (0.65 + 0.35 * normal.y);
+        { // reflejo fingido de cielo y suelo (no hay mapa de entorno): sin esto, los metales se ven negros
+          vec3 V0 = normalize(vViewPosition), R = reflect(-V0, normal); float gloss = 1.0 - roughnessFactor, fr = pow(1.0 - clamp(dot(normal, V0), 0.0, 1.0), 5.0);
+          float band = smoothstep(-0.25, 0.65, R.y), glint = pow(max(0.0, sin(R.x * 3.1 + R.z * 2.3) * sin(R.y * 2.7 - R.x * 1.9)), 3.0);
+          vec3 env = uAmb * (0.5 + 2.2 * band) + uSun * (0.018 + 0.14 * glint + 0.04 * band);
+          totalEmissiveRadiance += env * open * gloss * mix(vec3(0.04 + 0.5 * fr), diffuseColor.rgb * 1.6, metalnessFactor); }
         if (kind == 3.0) totalEmissiveRadiance += vec3(1.0, 0.32, 0.07) * uHeat * uHeat * 2.4 * (0.6 + 0.5 * hh(floor(fp / 0.24)));
         if (kind == 4.0) totalEmissiveRadiance += diffuseColor.rgb * (diffuseColor.g < 0.3 ? uBlink * 3.0 : uGlow * 1.6);
         if (kind == 5.0) totalEmissiveRadiance += diffuseColor.rgb * uSun * 0.09;`)
@@ -451,7 +610,7 @@ export class DroneView {
       o.dust = o.power * smooth(0.05 * Math.max(1, k.S / 3), 0.004, s.low);
     } else if (d.phase === 'trabajo') {
       s.speed = giant ? 0.7 : 0; y.copy(giant ? s.up : nor); if (giant) { x1.copy(vB).cross(s.up); o.scoop = 1; o.rear = 0.7; y.addScaledVector(x1, 0.09 * Math.sin(this.stamp * 0.5)); s.text = 'Vuelo rasante: junta gas entre las nubes'; } else {
-        const stop = d.call || d.pause > 0; o.leg = 1; o.panel = smooth(20, 200, sec) * smooth(T * 3600, T * 3600 - 90, sec) * (d.pause > 0 ? 0.2 : 1); o.drill = smooth(60, 260, sec) * smooth(T * 3600, T * 3600 - 90, sec); o.dig = stop ? 0 : o.drill; s.text = d.call ? 'Espera tu respuesta' : d.pause > 0 ? 'Cerrada, espera que pase el polvo' : PHASES.trabajo; }
+        o.leg = 1; o.panel = smooth(20, 200, sec) * smooth(T * 3600, T * 3600 - 90, sec); o.drill = smooth(60, 260, sec) * smooth(T * 3600, T * 3600 - 90, sec); o.dig = o.drill; s.text = PHASES.trabajo; }
     } else if (d.phase === 'subida') {
       s.speed = v0 * x ** 1.5; o.power = giant ? 0 : smooth(1, 0.93, x); if (giant) o.rear = 1; o.leg = giant ? 0 : 1 - smooth(0.12, 0.3, x); o.scoop = giant ? 1 - smooth(0, 0.2, x) : 0;
       if (giant) { y.copy(s.up); x1.copy(vB).cross(s.up); } else y.copy(nor).lerp(vB, 0.95 * smooth(0.02, 0.35, x)); o.dust = o.power * smooth(0.06 * Math.max(1, k.S / 3), 0.004, s.low);
@@ -478,7 +637,7 @@ export class DroneView {
   cameraFrom(cam, camera, d, yaw = 0, pitch = -0.25, dist = 1) {
     const s = d && this.state.get(d.id), b = s?.body; if (!b) return false;
     const L = this.ship.length, sep = s.phase === 'nave' ? 0 : s.sep ?? Infinity, by = ['nave', 'caida', 'cita', 'espera'].includes(s.phase) ? smooth(2, 0.15, sep) : 0, tight = by * smooth(0.09, 0.015, sep), rise = by && sep > 1e-6 ? Math.asin(clamp(_c.copy(this.ship.rel).sub(s.rel).dot(s.up) / sep, -1, 1)) : 0;
-    const dip = 0.5 * Math.acos(clamp(b.radius / s.rel.length(), 0, 1)) * (1 - 0.7 * by) - by * (1 - tight) * clamp(rise, -0.6, 0.8) * 0.8, q = camera.quaternion.setFromRotationMatrix(_m.lookAt(_a.set(0, 0, 0), s.head, s.up)).multiply(_q.setFromEuler(_e.set(clamp(pitch - dip, -1.55, 1.55), yaw, 0, 'YXZ'))), open = s.chute * smooth(120, 10, s.cut * 6), base = s.spec.S * (3.1 + 8.5 * open) * M, far = (base + Math.max(0, L * 1.3 + sep * 0.8 - base) * tight) * dist, look = _c.copy(s.rel).addScaledVector(s.up, s.spec.S * 3.9 * open * M).clone().lerp(this.ship.rel, 0.45 * tight), p = V(0, 0, far).applyQuaternion(q).add(look); // con el paracaídas abierto, entra entero
+    const dip = 0.5 * Math.acos(clamp(b.radius / s.rel.length(), 0, 1)) * (1 - 0.7 * by) - by * (1 - tight) * clamp(rise, -0.6, 0.8) * 0.8, q = camera.quaternion.setFromRotationMatrix(_m.lookAt(_a.set(0, 0, 0), s.head, s.up)).multiply(_q.setFromEuler(_e.set(clamp(pitch - dip, -1.55, 1.55), yaw, 0, 'YXZ'))), open = s.chute * smooth(120, 10, s.cut * 6), base = s.spec.S * (3.1 + 8.5 * open + 0.7 * s.drill) * M, far = (base + Math.max(0, L * 1.3 + sep * 0.8 - base) * tight) * dist, look = _c.copy(s.rel).addScaledVector(s.up, (s.spec.S * 3.9 * open - s.spec.foot * 0.75 * s.drill) * M).clone().lerp(this.ship.rel, 0.45 * tight), p = V(0, 0, far).applyQuaternion(q).add(look); // con el paracaídas abierto, entra entero
     if (by) { const away = _a.copy(p).sub(this.ship.rel), m = away.length(); if (m < L * 0.85) p.copy(this.ship.rel).addScaledVector(away, L * 0.85 / Math.max(m, 1e-6)); } // ni metida en la nave
     if (isSolid(b) && b.relief) { // nunca bajo el suelo, ni con una loma en el medio
       const local = p.clone().applyQuaternion(inv(b)), r = local.length(), min = b.radius + groundAt(b, local.normalize()) + 0.0022;
@@ -497,14 +656,14 @@ export class DroneView {
   // ---------------------------------------- dibujo
   kind(id, mods = '') {
     const key = mods ? `${id}+${mods}` : id; if (this.kinds[key]) return this.kinds[key];
-    const { k, ...o } = BUILD[id](); if (mods) for (const m of mods.split(',')) MODS[m](k, SPOT[id]); return (this.kinds[key] = { ...o, id, geo: null, make: () => { const s = this.kinds[key]; s.geo ||= k.merge(); s.hot ||= shieldGeo(o.shield); s.fire ||= flameGeo(k.jets); return s; } });
+    const { k, ...o } = BUILD[id](), heavy = mods.split(',').includes('taladro'), crate = CRATE[id]; reel(k, crate, heavy); if (mods) for (const m of mods.split(',')) MODS[m](k, SPOT[id]); o.heavy = heavy; o.bore = [0, crate.land]; return (this.kinds[key] = { ...o, id, geo: null, make: () => { const s = this.kinds[key]; s.geo ||= k.merge(); s.hot ||= shieldGeo(o.shield); s.fire ||= flameGeo(k.jets); s.box ||= crateGeo(new Rig(), crate.size * (heavy ? 1.25 : 1), heavy); return s; } });
   }
   view(d, k) {
-    let v = this.views.get(d.id); if (v && v.model === d.model && v.from === d.mods && v.count === (d.mods?.length || 0)) return v; const mods = modsOf(d); if (v) { this.group.remove(v.g); for (const o of [v.mat, v.flame.material, v.plasma.material]) o.dispose(); } if (mods) k = this.kind(d.model, mods);
+    let v = this.views.get(d.id); if (v && v.model === d.model && v.from === d.mods && v.count === (d.mods?.length || 0)) return v; const mods = modsOf(d); if (v) { this.group.remove(v.g); for (const o of [v.mat, v.flame.material, v.plasma.material, v.mine]) o.dispose(); } if (mods) k = this.kind(d.model, mods);
     k.make(); this.cloth ||= chuteGeo(); const mat = skinMaterial(), mesh = (g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; return o; };
     v = { model: d.model, from: d.mods, count: d.mods?.length || 0, g: new THREE.Group(), mat, body: mesh(k.geo, mat), shield: mesh(k.hot, mat), flame: mesh(k.fire, flameMaterial()), plasma: null, chute: mesh(this.cloth, mat) };
     this.shell ||= new THREE.LatheGeometry([[0.02, -0.5], [0.45, -0.44], [0.85, -0.24], [1.08, 0.05], [1.12, 0.5], [1.0, 1.6], [0.82, 3.4], [0.6, 6], [0.38, 9], [0.1, 13]].map(([x, y]) => new THREE.Vector2(x, y)), 44);
-    v.plasma = mesh(this.shell, plasmaMaterial()); v.plasma.renderOrder = 3; v.flame.renderOrder = 2; v.g.add(v.body, v.shield, v.flame, v.plasma, v.chute); v.g.scale.setScalar(M); this.group.add(v.g); this.views.set(d.id, v); return v;
+    v.plasma = mesh(this.shell, plasmaMaterial()); v.plasma.renderOrder = 3; v.flame.renderOrder = 2; v.mine = new Mine(d.model, k.heavy, k.box, skinMaterial()); v.g.add(v.body, v.shield, v.flame, v.plasma, v.chute, v.mine.group); v.g.scale.setScalar(M); this.group.add(v.g); this.views.set(d.id, v); return v;
   }
   /** Luz del Sol en la sonda, con la sombra del mundo */
   lit(s, sun) { const b = s.body; if (!b || b.kind === 'star') return 1; const along = -s.rel.dot(sun); return along > 0 ? smooth(b.radius * 0.99, b.radius * 1.015, Math.sqrt(Math.max(0, s.rel.lengthSq() - along * along))) : 1; }
@@ -526,8 +685,9 @@ export class DroneView {
   }
   draw(v, s, pos, sun, time) {
     const u = v.mat.userData.u, k = s.spec, S = k.S, l = s.phase === 'nave' ? this.ship.light : this.lit(s, sun), dark = 1 - l; v.g.visible = true; v.g.position.copy(pos); v.g.quaternion.copy(s.q);
-    u.uA.value[LEG] = 1 - s.leg; u.uA.value[PANEL] = 1 - s.panel; u.uA.value[DRILL] = s.drill; u.uA.value[SCOOP] = 1 - s.scoop; u.uA.value[ARM] = (1 - s.drill) * 1.57 + (s.dig ? 0.4 * Math.sin(time * 0.7) * s.drill : 0); u.uSpin.value = s.dig ? time * 9 : 0;
+    u.uA.value[LEG] = 1 - s.leg; u.uA.value[PANEL] = 1 - s.panel; u.uA.value[SCOOP] = 1 - s.scoop; u.uA.value[ARM] = (1 - s.drill) * 1.57 + (s.dig ? 0.4 * Math.sin(time * 0.7) * s.drill : 0); u.uSpin.value = 0;
     u.uSun.value.setRGB(1, 1, 1).multiplyScalar(2.8 * l); const a = 0.1 + (s.low < 1.5 ? 0.24 : 0.06) * dark + s.power * 0.05 + s.heat * 0.12; u.uAmb.value.setRGB(a, a * 0.96, a * 0.88); u.uHeat.value = s.heat; u.uGlow.value = 0.25 + dark; u.uBlink.value = time * 0.8 % 1 < 0.12 ? 1 : 0.06;
+    v.mine.update(s.drill, s.dig > 0, k.foot, s.d.res, time, u.uSun.value, u.uAmb.value); // en un gigante drill queda en 0: la caja no sale
     // Escudo: se abre antes de entrar y cae cuando ya no hace falta
     const fall = s.gone > 0 ? 0.9 * s.gone ** 2 + 2 * s.gone : 0; v.shield.visible = s.shield > 0.01 && fall < 900; v.shield.scale.setScalar(Math.max(s.shield, 0.01)); v.shield.position.set(fall * 0.12, k.shieldY - fall, 0); v.shield.rotation.set(s.gone * 0.35, 0, s.gone * 0.2);
     // Paracaídas: se infla y, con los motores prendidos, se suelta

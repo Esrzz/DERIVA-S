@@ -33,7 +33,7 @@ export class TalkView {
   /** Por cuadro: confirma el estado, anima el recuadro y mueve la cara */
   update(dt) {
     dt = Math.min(dt, 0.1); const el = this.el, W = this.want, s = this.seen, text = this.text.set(this.asked || '', dt, this.asked ? 0 : 0.35), base = this.base.set(this.mood, dt, this.mood === 'alerta' ? 0 : this.mood === 'musica' ? 0.4 : 0.9);
-    W.text = text; W.now = base === 'alerta' ? base : this.busy ? 'piensa' : text ? 'habla' : base; if (this.chatC) W.note = 'Enter: enviar · Esc: cerrar'; else if (this.asked || !text) W.note = text && this.hint ? (this.more ? 'Enter: seguir' : 'Enter: listo') : '';
+    W.text = text; W.now = base === 'alerta' ? base : this.busy && (this.chatC || !text) ? 'piensa' : text ? 'habla' : base; if (this.chatC) W.note = 'Enter: enviar · Esc: cerrar'; else if (this.asked || !text) W.note = text && this.hint ? (this.more ? 'Enter: seguir' : 'Enter: listo') : '';
     if (!this.on) { if (el.hidden) return; this.gone += dt; el.classList.add('off'); if (this.gone < LEAVE && !this.still) return this.face.draw(dt, REST); el.hidden = true; if (this.fold) this.unfold(); return; }
     this.gone = 0; const scene = document.body.dataset.pc === 'on' ? 'pc' : document.body.dataset.screen, fresh = el.hidden || scene !== this.scene; this.scene = scene;
     if (fresh) { el.hidden = false; this.put(); this.fade = 0; this.say.style.opacity = ''; this.inH = this.box.offsetHeight; if (this.fold) this.unfold(); this.w = this.h = 0; } el.classList.remove('off');

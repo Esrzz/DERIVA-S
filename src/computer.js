@@ -2,7 +2,7 @@
 import { G0, balance } from './craft.js';
 import { MACH, ROOMS, LINES, RADIATOR, LEVEL, levelOf, floorName } from './deck.js';
 import { plano, VISTAS, GAS, LINE, icon, cargoOf, useful } from './plano.js';
-import { HAUL, rates, flows, bottleneck, machines, UPGRADES, STAGES, canPay } from './works.js';
+import { HAUL, rates, flows, bottleneck, machines, UPGRADES, STAGES, canPay, creative } from './works.js';
 import { makersOf, worldsOf, usesOf, buildOf } from './sources.js';
 import { DRONES, MODS, PHASES, goodsAt, schedule, statsOf, total, blocked, sum, cleanName } from './fleet.js';
 import { GOODS, KINDS, RICH, goodName, yieldOf, sitesOf } from './resources.js';
@@ -18,7 +18,7 @@ const bar = (v, low) => `<div class="gauge${low ? ' low' : ''}"><i style="width:
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const line = (a, b, cls = '') => `<div class="line"><span>${a}</span><b class="${cls}">${b}</b></div>`;
 /** ask: lo que falta se puede tocar para saber de dónde sale */
-export const price = (c, cost, free, ask = true) => (free ? 'Sin costo' : Object.entries(cost || {}).map(([r, t]) => { const has = c.cargo[r] || 0; const ok = has + 1e-9 >= t, text = `${GOODS[r].name} ${kg(t)}${ok ? '' : ` (tenés ${kg(has)})`}`; return ask && !ok ? `<button class="ask warn" data-do="src" data-id="${r}" title="De dónde sale">${text}</button>` : `<span class="${ok ? 'good' : 'warn'}">${text}</span>`; }).join(' · '));
+export const price = (c, cost, free, ask = true) => (free || creative.on ? 'Sin costo' : Object.entries(cost || {}).map(([r, t]) => { const has = c.cargo[r] || 0; const ok = has + 1e-9 >= t, text = `${GOODS[r].name} ${kg(t)}${ok ? '' : ` (tenés ${kg(has)})`}`; return ask && !ok ? `<button class="ask warn" data-do="src" data-id="${r}" title="De dónde sale">${text}</button>` : `<span class="${ok ? 'good' : 'warn'}">${text}</span>`; }).join(' · '));
 const data = (o) => Object.entries(o).map(([k, v]) => `data-${k}="${v}"`).join(' ');
 const btn = (act, text, o = {}, cls = '', off = false) => `<button data-do="${act}" ${data(o)}${cls ? ` class="${cls}"` : ''}${off ? ' disabled' : ''}>${text}</button>`;
 const chip = (act, on, text, o, title = '') => `<button data-do="${act}" ${data(o)} class="${on ? 'on' : ''}" aria-pressed="${on}"${title ? ` title="${title}"` : ''}>${text}</button>`;
@@ -240,7 +240,7 @@ export class Computer {
     }
     const [cls, t, d, tip] = this.status(m), flow = (b) => Object.entries(b).map(([g, x]) => `<span><b>${kg(x)}</b>${GOODS[g].name.toLowerCase()}</span>`).join(''), lost = links.some((l) => !l.ok && !l.opt), modes = [['off', 'Apagada', 'No gasta ni produce'], ['on', 'Prendida', 'Trabaja siempre que tenga material'], ['auto', 'Automática', M.rule(m.level)]];
     return `<section class="card shop"><div class="line"><h3>${icon(m.kind)}${order ? `${order}. ` : ''}${M.name}</h3><small>usa ${M.use} kW</small></div><p>${M.text}</p>${state(cls, t, d, tip)}
-      ${links.some((l) => !l.ok) && (this.w.wired || this.w.free) ? btn('wire', 'Conectar sola', { id: m.id }, lost ? 'on' : '', false) : ''}
+      ${links.some((l) => !l.ok) && (this.w.wired || this.w.free || creative.on) ? btn('wire', 'Conectar sola', { id: m.id }, lost ? 'on' : '', false) : ''}
       ${M.recipes ? `<h4>${m.kind === 'horno' ? 'Qué refina' : 'Qué fabrica'}</h4><div class="chips">${chip('recipe', !m.recipe, 'Lo que haga falta', { id: m.id, v: '' })}${Object.entries(M.recipes).map(([k, x]) => chip('recipe', m.recipe === k, GOODS[k].name, { id: m.id, v: k }, `${bagIn(x.in)} → ${bagIn(x.out)}`)).join('')}</div>` : ''}
       ${R && m.kind !== 'cargador' ? `<h4>Por minuto, a pleno</h4><div class="turns"><div>${flow(R.in)}</div><i>→</i><div>${flow(R.out)}</div></div>` : ''}
       <h4>Qué necesita</h4><ul class="links">${this.needs(m, links, R)}</ul>
@@ -309,12 +309,12 @@ export class Computer {
   }
   planeta() {
     if (this.place.dish) return this.dish();
-    const { craft: c, fleet } = this.w, slots = c.spec.slots, full = fleet.list.length >= slots;
+    const { craft: c, fleet } = this.w, slots = creative.on ? 8 : c.spec.slots, full = fleet.list.length >= slots;
     if (!fleet.get(this.trip.drone)) this.trip.drone = (fleet.list.find((d) => d.phase === 'nave') || fleet.list[0])?.id;
     const d = fleet.get(this.trip.drone);
     return `<div class="col">${this.place.second ? `<section class="card"><h3>Tu segunda sonda</h3><p>Las piezas del cohete del Ñandú alcanzan para otra Chingolo. No gastás materiales.</p>${this.naming('new', this.fresh || '', 'Ponele nombre')}${btn('second', 'Armar la sonda', {}, 'on')}</section>` : ''}<section class="card"><h3>Sondas: ${fleet.list.length} de ${slots}</h3>${fleet.list.map((x) => `<button data-do="trip" data-k="drone" data-v="${x.id}" class="row${x === d ? ' on' : ''}"><b>${x.name}</b><small>${this.where(x)}</small></button>`).join('')}</section>
-      <section class="card"><h3>Construir sondas</h3>${full ? '<p>No hay lugar para otra sonda.</p>' : ''}${Object.entries(DRONES).map(([id, m]) => { const big = m.hold && c.spec.hold < m.hold, ok = !full && !big && (this.w.free || canPay(c, m.cost)); return `<div class="machine"><div><strong>${m.name}</strong><small>${m.text}. Carga ${kg(m.cap)}, ${m.slots} módulo${m.slots > 1 ? 's' : ''}</small><small>${price(c, m.cost, this.w.free)}</small></div><div class="acts">${btn('drone', full ? 'Sin lugar' : big ? `Pide depósitos por ${m.hold} t` : 'Construir', { id }, ok ? 'on' : '', !ok)}${this.pinBtn('drone', id)}</div></div>`; }).join('')}</section>
-      ${fleet.log.length ? `<section class="card"><h3>Bitácora</h3>${fleet.log.map((l) => `<p>${l.name}, ${l.site} (${l.world}): ${bag(l.bag)} en ${hours(l.h)}${l.broke ? '. Volvió con la broca rota' : ''}</p>`).join('')}</section>` : ''}</div>
+      <section class="card"><h3>Construir sondas</h3>${full ? '<p>No hay lugar para otra sonda.</p>' : ''}${Object.entries(DRONES).map(([id, m]) => { const big = !creative.on && m.hold && c.spec.hold < m.hold, ok = !full && !big && (this.w.free || canPay(c, m.cost)); return `<div class="machine"><div><strong>${m.name}</strong><small>${m.text}. Carga ${kg(m.cap)}, ${m.slots} módulo${m.slots > 1 ? 's' : ''}</small><small>${price(c, m.cost, this.w.free)}</small></div><div class="acts">${btn('drone', full ? 'Sin lugar' : big ? `Pide depósitos por ${m.hold} t` : 'Construir', { id }, ok ? 'on' : '', !ok)}${this.pinBtn('drone', id)}</div></div>`; }).join('')}</section>
+      ${fleet.log.length ? `<section class="card"><h3>Bitácora</h3>${fleet.log.map((l) => `<p>${l.name}, ${l.site} (${l.world}): ${bag(l.bag)} en ${hours(l.h)}</p>`).join('')}</section>` : ''}</div>
       <div class="col wide">${this.world()}</div><div class="col side">${d ? this.drone(d) : ''}</div>`;
   }
   /** Renglón para escribir el nombre de una sonda */

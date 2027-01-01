@@ -67,7 +67,6 @@
   <div id="mission" hidden></div>
   <div id="nova" hidden></div>
   <div id="guide" hidden></div>
-  <div id="call" role="dialog" aria-label="Mensaje de una sonda" hidden></div>
   <div id="alert" role="alert" hidden></div>
   <div id="rock" hidden><i></i></div>
   <div id="tube" hidden></div>
@@ -90,32 +89,46 @@
   </footer>
 
   <div id="hint"></div>
+  <div id="update" role="status" hidden><span>Hay una versión nueva del juego</span> <button>Recargar</button></div>
   <section id="settings" hidden aria-label="Ajustes">
-    <label>Calidad gráfica <select id="quality">
+    <details name="ajustes" open><summary>Gráficos</summary><div>
+      <label>Calidad gráfica <select id="quality">
       <option value="auto">Automática</option><option value="baja">Baja</option><option value="media">Media</option><option value="alta">Alta</option>
-    </select></label>
-    <div id="perf"></div>
-    <label><input type="checkbox" id="full" /> Pantalla completa al empezar (F11 la abre o la cierra)</label>
-    <label class="row">Sensibilidad del mouse <input type="range" id="mouse" min="0.3" max="2.5" step="0.1" /></label>
-    <label><input type="checkbox" id="invert" /> Invertir eje vertical</label>
-    <label>Girar la nave con el mouse <select id="steer">
+      </select></label>
+      <div id="perf"></div>
+      <label><input type="checkbox" id="full" /> Pantalla completa al empezar (F11 la abre o la cierra)</label>
+    </div></details>
+    <details name="ajustes"><summary>Controles</summary><div>
+      <label class="row">Sensibilidad del mouse <input type="range" id="mouse" min="0.3" max="2.5" step="0.1" /></label>
+      <label><input type="checkbox" id="invert" /> Invertir eje vertical</label>
+      <label>Girar la nave con el mouse <select id="steer">
       <option value="0">Clic izquierdo apretado</option><option value="2">Clic derecho apretado</option>
-    </select></label>
-    <label>Monitor izquierdo de la cabina <select id="izq"></select></label>
-    <label>Monitor derecho de la cabina <select id="der"></select></label>
-    <label class="row">Volumen general <input type="range" id="general" min="0" max="1" step="0.05" /></label>
-    <label class="row">Volumen de efectos <input type="range" id="fx" min="0" max="1" step="0.05" /></label>
-    <label class="row">Volumen de música y radio <input type="range" id="music" min="0" max="1" step="0.05" /></label>
-    <div class="tubeRow"><label for="tubeLink">Lista de YouTube o YouTube Music</label><div><input id="tubeLink" type="text" inputmode="url" placeholder="Pegá el enlace de la lista" autocomplete="off" spellcheck="false" /><button id="tubeSet">Poner</button></div><small id="tubeNote" role="status">Tiene que ser pública o no listada. Se ve en un monitor de la cabina, en la computadora y, si no los estás mirando, junto a Nova</small></div>
-    <label class="row">Tamaño del video que muestra Nova <input type="range" id="reelSize" min="110" max="480" step="1" /></label>
-    <label><input type="checkbox" id="facts" /> Nova cuenta datos curiosos de cada lugar</label>
-    <label><input type="checkbox" id="chat" /> Nova comenta la música y lo que elegís</label>
-    <button id="keysBtn">Cambiar controles…</button>
-    <label><input type="checkbox" id="first" /> Pilotar en primera persona (<span data-k="KeyV">V</span>)</label>
-    <label><input type="checkbox" data-show="orbits" /> Órbitas (<span data-k="KeyO">O</span>)</label>
-    <label><input type="checkbox" data-show="labels" /> Nombres (<span data-k="KeyL">L</span>)</label>
-    <label><input type="checkbox" data-show="small" /> Asteroides y cometas (<span data-k="KeyJ">J</span>)</label>
-    <label><input type="checkbox" data-show="deep" /> Nebulosas y cúmulos (<span data-k="KeyN">N</span>)</label>
+      </select></label>
+      <button id="keysBtn">Cambiar controles…</button>
+    </div></details>
+    <details name="ajustes"><summary>Cabina y vista</summary><div>
+      <label>Monitor izquierdo de la cabina <select id="izq"></select></label>
+      <label>Monitor derecho de la cabina <select id="der"></select></label>
+      <label><input type="checkbox" id="first" /> Pilotar en primera persona (<span data-k="KeyV">V</span>)</label>
+      <label><input type="checkbox" data-show="orbits" /> Órbitas (<span data-k="KeyO">O</span>)</label>
+      <label><input type="checkbox" data-show="labels" /> Nombres (<span data-k="KeyL">L</span>)</label>
+      <label><input type="checkbox" data-show="small" /> Asteroides y cometas (<span data-k="KeyJ">J</span>)</label>
+      <label><input type="checkbox" data-show="deep" /> Nebulosas y cúmulos (<span data-k="KeyN">N</span>)</label>
+    </div></details>
+    <details name="ajustes"><summary>Sonido</summary><div>
+      <label class="row">Volumen general <input type="range" id="general" min="0" max="1" step="0.05" /></label>
+      <label class="row">Volumen de efectos <input type="range" id="fx" min="0" max="1" step="0.05" /></label>
+      <label class="row">Volumen de música y radio <input type="range" id="music" min="0" max="1" step="0.05" /></label>
+    </div></details>
+    <details name="ajustes"><summary>YouTube</summary><div>
+      <div class="tubeRow"><label for="tubeLink">Lista de YouTube o YouTube Music</label><div><input id="tubeLink" type="text" inputmode="url" placeholder="Pegá el enlace de la lista" autocomplete="off" spellcheck="false" /><button id="tubeSet">Poner</button></div><div><input id="favName" type="text" maxlength="60" placeholder="Nombre (opcional)" aria-label="Nombre de la favorita" autocomplete="off" /><button id="favAdd">Guardar en favoritas</button></div><small id="tubeNote" role="status">Tiene que ser pública o no listada. Se ve en un monitor de la cabina, en la computadora y, si no los estás mirando, junto a Nova</small></div>
+      <ul id="favs" aria-label="Listas favoritas"></ul>
+      <label class="row">Tamaño del video que muestra Nova <input type="range" id="reelSize" min="110" max="480" step="1" /></label>
+    </div></details>
+    <details name="ajustes"><summary>Nova</summary><div>
+      <label><input type="checkbox" id="facts" /> Nova cuenta datos curiosos de cada lugar</label>
+      <label><input type="checkbox" id="chat" /> Nova comenta la música y lo que elegís</label>
+    </div></details>
   </section>
   <button id="helpBtn" aria-label="Ayuda">?</button>
   <dialog id="help"></dialog>

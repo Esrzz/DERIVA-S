@@ -38,9 +38,10 @@ import { translate, keyText, nameOf, keyOf, ACTIONS, bind, resetKeys } from './k
 import { PAGES, VIDEO, turnPage, radioKey, tubeKey } from './monitor.js';
 import { Rocks } from './rocks.js';
 import { RockView } from './rockView.js';
-import { Tube } from './tube.js';
-import { Fleet, DRONES, PHASES, CALLS, telemetry, sum } from './fleet.js';
-import { UPGRADES, pay, rates, run, unload, STAGES } from './works.js';
+import { Tube, addFav, favLink, readLink } from './tube.js';
+import { watchVersion } from './update.js';
+import { Fleet, DRONES, PHASES, telemetry, sum } from './fleet.js';
+import { UPGRADES, pay, rates, run, unload, STAGES, creative } from './works.js';
 import { GOODS, goodName, sitesOf } from './resources.js';
 import { FAULTS, wear, place as placeOf, what, broken, strike, LEAK, patchCost } from './faults.js';
 import { setSeen, describe } from './facts.js';
@@ -67,7 +68,7 @@ import { toSlider, fromSlider, stepRate, rateName, WORK } from './timescale.js';
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 const NEAR_SYSTEM = 1; // años luz
-const dev = new URLSearchParams(location.search).has('dev'); // modo de prueba: agrega el control de tiempo
+const dev = new URLSearchParams(location.search).has('dev'); // modo de prueba: control de tiempo, guardado aparte y, con F12, construcción libre
 
 async function start() {
   const cat = await loadCatalog();
@@ -238,7 +239,7 @@ async function start() {
   }
   for (const a of ['play', 'pause']) navigator.mediaSession?.setActionHandler(a, () => media(a));
   addEventListener('keydown', (e) => { if (['MediaPlayPause', 'MediaPlay', 'MediaPause'].includes(e.code) || /^Media(PlayPause|Play|Pause)$/.test(e.key)) { e.preventDefault(); if (!e.repeat) media(); } }, true);
-  function askTube() { openOptions(); $('tubeLink').focus(); $('tubeLink').select(); }
+  function askTube() { openOptions(); $('tubeLink').closest('details').open = true; $('tubeLink').focus(); $('tubeLink').select(); }
   function tuneRadio(on, step) {
     if (onTube() && !(on && step)) { showTube(); tube.toggle(); return; }
     if (on && step && sound.radio && tube.has && prefs.sound.station === sound.dial - 1) { sound.tune(false); showTube(); tube.play(); return hint('Radio: tu lista de YouTube', 4000); } // después de la última emisora
@@ -314,7 +315,7 @@ async function start() {
   let freeing = false; function letGo() { if (document.pointerLockElement && !document.fullscreenElement) { freeing = true; document.exitPointerLock(); } }
   /** Lo vuelve a anclar al cerrar lo que estaba abierto. Si el navegador no quiere, lo hace el próximo clic */
   const flying = () => mode === 'ship' && !chat.open && !menus() && !watch && !$('help').open && !$('binds').open && !$('opts').open;
-  function grab(again = true) { if (flying() && $('call').hidden && !document.pointerLockElement && matchMedia('(pointer: fine)').matches) lock(canvas).catch(() => { if (again) setTimeout(() => grab(false), 1400); }); } // recién soltado con Esc, el navegador hace esperar un segundo
+  function grab(again = true) { if (flying() && !document.pointerLockElement && matchMedia('(pointer: fine)').matches) lock(canvas).catch(() => { if (again) setTimeout(() => grab(false), 1400); }); } // recién soltado con Esc, el navegador hace esperar un segundo
   /** Panel chico frente a una máquina o una pared */
   function showBox(box) { if (box) letGo(); pc.show(box); if (!box) grab(); }
   const menus = () => pc.open || !!pc.box;
@@ -529,7 +530,6 @@ async function start() {
     if (dev && e.key === ',') setRate(stepRate(rate, -1));
     if (dev && e.key === '.') setRate(stepRate(rate, 1));
     if (dev && code === 'KeyP') togglePause();
-    if (!tour && fleet.call && !$('call').hidden && !(walk.on && walk.tool) && ['Digit1', 'Digit2'].includes(code)) { fleet.answer(code === 'Digit1'); drawCall(); grab(); return save(); }
     if (e.key === '?') openHelp();
     if (code === 'KeyY' && mode === 'ship' && !watch) { if (missionGo) { sound.play('tap'); missionGo(); } else hint('Ahora la misión no pide nada más: seguí los pasos del panel', 3000); return; }
     if (mode === 'ship' && walk.on && !watch) {
@@ -575,7 +575,18 @@ async function start() {
   $('mouse').addEventListener('pointerup', (e) => e.target.blur());
   for (const v of ['general', 'fx', 'music']) { $(v).value = prefs.sound[v]; $(v).oninput = (e) => { sound.set(v, +e.target.value); }; $(v).onchange = (e) => { if (v !== 'music') sound.play('step'); e.target.blur(); }; }
   for (const id of ['izq', 'der']) { $(id).innerHTML = Object.entries(PAGES).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''); $(id).value = prefs.boards[id]; $(id).onchange = (e) => { prefs.boards[id] = e.target.value; e.target.blur(); savePrefs(); }; }
-  $('tubeLink').value = prefs.tube.list ? `https://music.youtube.com/playlist?list=${prefs.tube.list}` : prefs.tube.video ? `https://youtu.be/${prefs.tube.video}` : ''; const putTube = () => { const ok = tube.set($('tubeLink').value); $('tubeNote').textContent = ok ? 'Lista puesta. Se ve en la cabina, en la computadora (Video) o junto a Nova' : 'Ese enlace no es de una lista o un video de YouTube'; if (ok) showTube(); }; $('tubeSet').onclick = (e) => { e.preventDefault(); putTube(); }; $('tubeLink').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); putTube(); } if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } };
+  $('tubeLink').value = prefs.tube.list ? `https://music.youtube.com/playlist?list=${prefs.tube.list}` : prefs.tube.video ? `https://youtu.be/${prefs.tube.video}` : ''; function putTube() { const ok = tube.set($('tubeLink').value); $('tubeNote').textContent = ok ? 'Lista puesta. Se ve en la cabina, en la computadora (Video) o junto a Nova' : 'Ese enlace no es de una lista o un video de YouTube'; if (ok) showTube(); } $('tubeSet').onclick = (e) => { e.preventDefault(); putTube(); }; $('tubeLink').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); putTube(); } if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } };
+  /** Favoritas en Ajustes: tocar el nombre la pone, la cruz la borra */
+  function drawFavs() {
+    const btn = (text, title, onclick) => Object.assign(document.createElement('button'), { textContent: text, title, onclick });
+    $('favs').replaceChildren(...(prefs.tube.saved || []).map((f) => { const li = document.createElement('li'); li.append(btn(f.titulo, 'Poner', () => { $('tubeLink').value = favLink(f); putTube(); }), btn('✕', `Borrar ${f.titulo}`, () => { prefs.tube.saved = prefs.tube.saved.filter((x) => x !== f); savePrefs(); drawFavs(); })); return li; }));
+  }
+  $('favAdd').onclick = () => { // guarda el enlace escrito o, si no hay, lo que está puesto
+    const l = readLink($('tubeLink').value) || prefs.tube; if (!l.list && !l.video) { $('tubeNote').textContent = 'Primero pegá el enlace de una lista o un video'; return; }
+    const playing = l.list === prefs.tube.list && l.video === prefs.tube.video ? tube.info.title : ''; prefs.tube.saved = addFav(prefs.tube.saved, l, $('favName').value || playing); savePrefs(); drawFavs(); $('favName').value = ''; $('tubeNote').textContent = `Guardada en favoritas: ${prefs.tube.saved.at(-1).titulo}`;
+  };
+  $('favName').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); $('favAdd').click(); } if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); } };
+  drawFavs();
   $('reelSize').value = prefs.reel || 213; $('reelSize').oninput = (e) => { prefs.reel = +e.target.value; sizing = 1.6; savePrefs(); };
   $('chat').checked = prefs.chat !== false; $('chat').onchange = (e) => { prefs.chat = e.target.checked; e.target.blur(); savePrefs(); }; $('facts').checked = prefs.facts !== false; $('facts').onchange = (e) => { prefs.facts = e.target.checked; e.target.blur(); savePrefs(); };
   $('steer').value = String(prefs.steer); $('steer').onchange = (e) => { prefs.steer = +e.target.value; e.target.blur(); savePrefs(); };
@@ -695,7 +706,9 @@ async function start() {
       pos: [ship.pos.cx, ship.pos.cy, ship.pos.cz, ship.pos.x, ship.pos.y, ship.pos.z], target: ((t) => (t?.kind === 'body' || t?.kind === 'star' ? [t.system?.idx ?? t.starIdx, t.id] : null))(auto.target || selected) });
   };
   setInterval(() => { if (mode === 'ship' || mode === 'free') save(); }, 5000);
-  addEventListener('pagehide', save);
+  addEventListener('pagehide', save); // también guarda al recargar
+  if (import.meta.env.PROD) watchVersion(new URL(import.meta.url).pathname, () => { $('update').hidden = false; });
+  $('update').querySelector('button').onclick = () => location.reload();
   addEventListener('visibilitychange', () => { if (document.hidden) save(); });
   const findBody = (ref) => (ref && ref[0] < cat.n ? getSystem(ref[0]).bodies.find((b) => b.id === ref[1]) : null);
 
@@ -773,11 +786,11 @@ async function start() {
   /** Historia nueva: la sonda perdida queda en un rumbo al azar */
   function newStory() { Object.assign(done, { story: 1, aim: hideProbe(), dish: 0 }); }
   /** ¿La nave está lista para salir de la Luna? */
-  const canLeave = () => astro.step >= STEPS.length && !!done.rule && !!done.found;
+  const canLeave = () => creative.on || astro.step >= STEPS.length && !!done.rule && !!done.found;
   const astro = new Astro(walk, {
     sit, computer: (tab) => setPc(true, tab), panel: showBox, hint: (t, ms) => hint(t, ms), refit: () => ship.refit(), save: () => save(), grown: () => { done.grown = true; unpin('room', 'sala'); },
     built: (m) => { if (m) unpin('mach', m.kind); if (m) hint(`${MACH[m.kind].name}: ${MACH[m.kind].use && ship.craft.deck.links(m).some((l) => l.line !== 'cable') ? 'ya tiene energía. Faltan sus tubos y caños' : m.kind === 'silo' ? 'unilo a la red de tubos' : 'conectado a la red'}`, 4500); wired(); },
-  }, { get craft() { return ship.craft; }, get tutorial() { return tutorial; }, get free() { return rules.explore; } });
+  }, { get craft() { return ship.craft; }, get tutorial() { return tutorial; }, get free() { return rules.explore || creative.on; } });
   /** Se fija si una conexión nueva cumple un objetivo */
   const unpin = (t, id) => { if (done.pin?.t === t && done.pin.id === id) done.pin = null; };
   function wired() { const D = ship.craft.deck; if (!done.wired && wiredElectro(D)) { done.wired = true; hint('Electrolizador conectado. Usalo ([F]) y ponelo en Automática', 7000); }
@@ -795,7 +808,7 @@ async function start() {
     toss: ({ id }) => { const d = drone(id), r = id.slice(id.indexOf('-') + 1), t = fleet.drop(d, r, d.body ? bodyOf(d.body) : null, ship.craft.up); if (t) hint(`${d.name} soltó ${fmt(t * 1000, 0)} kg de ${GOODS[r].name.toLowerCase()}`, 4000); save(); },
     dig: ({ id, v }) => { const d = drone(id); if (fleet.dig(d, v, bodyOf(d.body), ship.craft.up)) hint(`${d.name} ahora junta ${GOODS[v].name.toLowerCase()}`, 4000); save(); },
     mode: ({ id, v }) => { const m = ship.craft.deck.get(id); m.mode = v; m.run = false; quip('modo', '', true); wired(); }, level: ({ id, v }) => { ship.craft.deck.get(id).level = +v; save(); }, first: ({ id }) => { ship.craft.deck.first(+id); save(); },
-    wire: ({ id }) => { const D = ship.craft.deck, m = D.get(id), left = D.wire(m, D.links(m).every((l) => l.ok || l.opt), rules.explore ? { cargo: { metal: 1 } } : ship.craft); if (left.length) hint(`No pude unir: ${left.map((l) => (m.kind === 'boca' ? 'el depósito' : goodName(l.res).toLowerCase())).join(', ')}. Despejá el piso o hacelo a mano`, 6000); wired(); },
+    wire: ({ id }) => { const D = ship.craft.deck, m = D.get(id), left = D.wire(m, D.links(m).every((l) => l.ok || l.opt), rules.explore || creative.on ? { cargo: { metal: 1 } } : ship.craft); if (left.length) hint(`No pude unir: ${left.map((l) => (m.kind === 'boca' ? 'el depósito' : goodName(l.res).toLowerCase())).join(', ')}. Despejá el piso o hacelo a mano`, 6000); wired(); },
     take: ({ id }) => { astro.take(ship.craft.deck.get(id)); if (pc.box) showBox(null); pc.pick = null; save(); },
     room: ({ type, i, j }) => { const c = ship.craft, D = c.deck; if (D.canRoom(type, +i, +j) || (!rules.explore && !pay(c, ROOMS[type].cost))) return; D.addRoom(type, +i, +j); ship.refit(); done.grown = true; unpin('room', type); pc.pick = null; if (pc.box) showBox(null); hint(`${ROOMS[type].name}, lista: ${ROOMS[type].text}`, 5000); quip('sala'); save(); },
     dropRoom: ({ i, j }) => {
@@ -803,7 +816,7 @@ async function start() {
       const stairs = D.items.filter((m) => MACH[m.kind].stair && D.roomAt(m.x, m.z) === r).length; D.dropRoom(r); let lost = 0; if (!rules.explore) for (const [k, t] of Object.entries(MACH.escalera.cost)) c.store(k, t * stairs); if (!rules.explore) for (const [k, t] of Object.entries(RADIATOR.cost)) lost += t * (r.rad || 0) - c.store(k, t * (r.rad || 0)); if (!rules.explore && !r.base) for (const [k, t] of Object.entries(ROOMS[r.type].cost)) lost += t - c.store(k, t); if (lost > 1e-6) hint(`El depósito está lleno: se perdieron ${fmt(lost * 1000, 0)} kg de materiales`, 6000); c.fuel = Math.min(c.fuel, c.spec.fuel); c.o2 = Math.min(c.o2, c.spec.o2); ship.refit(); pc.pick = null; save();
     },
     upgrade: ({ id }) => { const c = ship.craft; if (c.up[id] || (!rules.explore && !pay(c, UPGRADES[id].cost))) return; c.up[id] = true; done.upgrade = true; unpin('up', id); ship.refit(); hint(`${UPGRADES[id].name}: ${UPGRADES[id].text}`, 5000); quip('mejora'); save(); },
-    drone: ({ id }) => { const c = ship.craft; if (fleet.list.length >= c.spec.slots || (!rules.explore && !pay(c, DRONES[id].cost))) return; fleet.add(id); unpin('drone', id); hint(`${fleet.list.at(-1).name} lista`, 4000); quip('nueva', fleet.list.at(-1).name); save(); },
+    drone: ({ id }) => { const c = ship.craft; if (fleet.list.length >= (creative.on ? 8 : c.spec.slots) || (!rules.explore && !pay(c, DRONES[id].cost))) return; fleet.add(id); unpin('drone', id); hint(`${fleet.list.at(-1).name} lista`, 4000); quip('nueva', fleet.list.at(-1).name); save(); },
     recipe: ({ id, v }) => { ship.craft.deck.get(id).recipe = v; quip('modo', '', true); save(); },
     valve: ({ line, x, z, h }) => { ship.craft.deck.valve(line, +x, +z, +h || 0); save(); },
     move: ({ id }) => { const m = ship.craft.deck.get(id); if (!m) return; if (pc.box) showBox(null); setPc(false); if (!walk.on) standUp(); astro.hold(m); hint('Apuntá al lugar nuevo y hacé clic · [R] gira · clic derecho para soltar', 7000); },
@@ -954,7 +967,7 @@ async function start() {
     stop: () => { if (auto.target) return order(engage); if (surface.lander) return order(landing); return 'No había ningún piloto prendido'; },
     search: async (q, tipo) => (await call('/api/musica', { q, tipo })).list, saved: () => prefs.tube.saved || [], log: () => chat.log,
     play: (link) => { if (!tube.set(link)) return false; if (sound.radio) sound.tune(false); $('tubeLink').value = link; showTube(); return true; },
-    keep: (n) => { const { list, video } = prefs.tube; if (!list && !video) return 'No hay música puesta para guardar'; prefs.tube.saved = [...(prefs.tube.saved || []).filter((x) => x.titulo.toLowerCase() !== n.toLowerCase()), { id: list || video, tipo: list ? 'lista' : 'tema', titulo: n }].slice(-20); savePrefs(); return `Guardada como ${n}`; },
+    keep: (n) => { const { list, video } = prefs.tube; if (!list && !video) return 'No hay música puesta para guardar'; prefs.tube.saved = addFav(prefs.tube.saved, prefs.tube, n); savePrefs(); drawFavs(); return `Guardada como ${n}`; },
     player: (a) => {
       if (!tube.has) return 'No hay ninguna lista puesta'; const go = { pausa: () => { if (tube.playing) tube.pause(); else if (sound.radio) tuneRadio(false); }, seguir: () => { if (!tube.playing) tube.play(); }, siguiente: () => tube.next(), anterior: () => tube.back(), subir: () => tube.turn(20), bajar: () => tube.turn(-20) }[a];
       if (!go) return 'No existe esa acción'; go(); return /subir|bajar/.test(a) ? `Volumen al ${prefs.tube.vol} %` : 'Hecho';
@@ -962,15 +975,16 @@ async function start() {
   }, (o) => chat.propose(o));
   const novaTab = () => pc.open && pc.tab === 'nova', chatInput = () => (novaTab() ? $('pc').querySelector('[data-chat]') : talkView.input); // en la pestaña Nova se escribe ahí, no en su recuadro
   /** Abre el chat. No responde mientras Nova habla, ni en escenas o con otra ventana */
-  function openChat() { if (chat.open || mode !== 'ship' || crashing || tour || halted() || watch || pc.box || talk.on || !talkView.on) return; chat.open = true; chat.tab = novaTab(); for (const k in keys) keys[k] = false; letGo(); if (chat.tab) pc.draw(true); else talkView.chat(chat, nameOf(keyOf('KeyY'))); chatInput()?.focus({ preventScroll: true }); }
+  function openChat() { if (chat.open || mode !== 'ship' || crashing || tour || halted() || watch || pc.box || talk.on || !talkView.on) return; chat.open = true; late = ''; chat.tab = novaTab(); for (const k in keys) keys[k] = false; letGo(); if (chat.tab) pc.draw(true); else talkView.chat(chat, nameOf(keyOf('KeyY'))); chatInput()?.focus({ preventScroll: true }); }
   function closeChat() { if (!chat.open) return; chat.open = false; talkView.chat(null); talkView.input.blur(); if (pc.open) $('pc').focus({ preventScroll: true }); grab(); }
   async function chatDo(kind, text = '', id) {
     if (kind === 'borrar') { chat.load(); return save(); }
     if (kind === 'copiar' && id !== undefined) { const m = chat.log[id]; if (m?.link) try { await navigator.clipboard.writeText(m.link); pc.copied = +id; setTimeout(() => { pc.copied = null; }, 2000); } catch { hint('El navegador no dejó copiar el enlace', 4000); } return; }
     if (kind === 'copiar') { const link = chat.link; if (!link) return; const b = talkView.form.querySelector('[data-do="copiar"]'); try { await navigator.clipboard.writeText(link); b.textContent = 'Copiado'; } catch { b.textContent = 'No se pudo'; } return; }
     if (kind === 'si') { sound.play('tap'); chat.accept(); save(); return chatNext(); } if (kind === 'no') { chat.reject(); return chatNext(); } if (chat.busy) { chat.wait(text); return; } if (!text.trim()) return novaTab() ? undefined : closeChat();
-    talkView.input.value = ''; const r = await chat.send(text); if (r === null) return; if (!chat.open && mode === 'ship') talk.remark(chat.offer ? `${r} Abrí el chat con [Ñ] para contestarme.` : r, 'chat'); save(); chatNext();
+    talkView.input.value = ''; const sent = chat.send(text); if (!chat.tab) closeChat(); const r = await sent; if (r === null) return; if (!chat.open) late = chat.offer ? `${r} Abrí el chat con [Ñ] para contestarme.` : r; save(); chatNext(); // en el recuadro flotante, enviar lo cierra y volvés a jugar; en la pestaña Nova se queda
   }
+  let late = ''; // respuesta que llegó con el chat cerrado y todavía no dijo
   const chatNext = () => { const t = chat.take(); if (t) chatDo('enviar', t); };
   // Con el chat abierto, el teclado es suyo: el juego no recibe ninguna tecla
   addEventListener('keydown', (e) => {
@@ -983,12 +997,13 @@ async function start() {
   /** Nova: siempre a la vista. Habla cuando no hay un peligro ni una pantalla abierta, y cuenta algo de cada lugar nuevo */
   function speak(dt) {
     if (crashing) { const t = prepared === true && crash.LINES.find(([a, b]) => introT > a && introT < b)?.[2] || ''; talkView.show(!!t, t, false, false); return talkView.update(dt); }
-    if (chat.open && (mode !== 'ship' || crashing || chat.tab !== novaTab())) closeChat(); if (!chat.open && novaTab()) openChat(); voice.update(dt); const on = (mode === 'ship' || mode === 'free') && !tour && !(pc.open && pc.tab === 'video' && tube.active && tube.ready), inTab = novaTab(), danger = !$('alert').hidden, mood = danger ? 'alerta' : tube.playing || tube.changing || sound.radio ? 'musica' : ''; talkView.chat(chat.open && !inTab ? chat : null, nameOf(keyOf('KeyY'))); if (inTab) talkView.busy = chat.busy;
+    if (chat.open && (mode !== 'ship' || crashing || chat.tab !== novaTab())) closeChat(); if (!chat.open && novaTab()) openChat(); voice.update(dt); const on = (mode === 'ship' || mode === 'free') && !tour && !(pc.open && pc.tab === 'video' && tube.active && tube.ready), inTab = novaTab(), danger = !$('alert').hidden, mood = danger ? 'alerta' : tube.playing || tube.changing || sound.radio ? 'musica' : ''; talkView.chat(chat.open && !inTab ? chat : null, nameOf(keyOf('KeyY'))); talkView.busy = chat.busy; // sigue pensando aunque cierres el chat
     if (chat.open) { calm = 0; if (!on) closeChat(); talkView.show(on, inTab ? '' : chat.text, false, false, mood); return talkView.update(dt); } // la historia espera a que cierres el chat
+    if (late && mode === 'ship' && talk.remark(late, 'chat')) late = ''; // si está en medio de una guía, espera
     if (mode !== 'ship' || (rules.explore && !talk.now)) { talkView.show(on, '', false, false, mood); return talkView.update(dt); }
-    if (mood === 'musica') { const s = tube.playing ? tube.info.title || 'video' : sound.radio && !tube.changing ? sound.dialNow.track || 'radio' : critic.song, line_ = critic.update(dt, s, !talk.on && !halted() && !pc.box && prefs.chat !== false); if (line_) talk.remark(line_); } else if (!danger) critic.update(dt, '');
+    if (mood === 'musica') { const s = tube.playing ? tube.info.title || 'video' : sound.radio && !tube.changing ? sound.dialNow.track || 'radio' : critic.song, line_ = critic.update(dt, s, !chat.busy && !talk.on && !halted() && !pc.box && prefs.chat !== false); if (line_) talk.remark(line_); } else if (!danger) critic.update(dt, '');
     const hush = halted() || !!pc.box || !!watch || danger || $('help').open || $('binds').open; talk.update(dt, hush); talkView.show(on, hush ? '' : talk.now?.text || '', talk.queue.length > 0, !pc.open, mood); talkView.update(dt);
-    calm = hush || pc.open || talk.on || tutorial || (done.bot > 0 && !done.robot) ? 0 : calm + dt; if (calm < 5 || prefs.facts === false) return; calm = 0;
+    calm = hush || chat.busy || pc.open || talk.on || tutorial || (done.bot > 0 && !done.robot) ? 0 : calm + dt; if (calm < 5 || prefs.facts === false) return; calm = 0;
     const b = surface.landed ? surface.body : orbit.body && orbit.settled ? orbit.body : null; if (!b) return;
     if (b.system === sol) talk.say(`dato-${b.id}`, 'dato', FACTS[b.id]); else talk.say(`luz-${b.system.idx}`, 'dato', `La luz del Sol que ves desde acá salió hace ${fmt(b.system.origin.toLy(tmp).length(), 0)} años.`);
   }
@@ -1133,8 +1148,7 @@ async function start() {
   let drag = null, chase = 1; // chase: distancia de la cámara que sigue a una sonda
   let noLock = false; // el navegador no deja capturar el mouse: se mira arrastrando y el clic coloca igual
   const locked = () => document.pointerLockElement === canvas;
-  let asking = false; // un aviso de una sonda pide el cursor hasta que se contesta o se vuelve a jugar con un clic
-  const cursor = new Cursor(() => locked() && (!flying() || (asking && !$('call').hidden)));
+  const cursor = new Cursor(() => locked() && (!flying()));
   // Sentado, el mouse mueve la cabeza; con el botón apretado (se elige en Ajustes) gira la nave y la vista vuelve al frente
   // Un clic corto es solo un clic: para girar hay que sostenerlo, y en tierra o con el descenso automático no gira
   const steady = new Steady(), HOLD_MS = 240; let steering = false, touched = false, pressed = 0; const letHelm = () => { steering = false; pressed = 0; };
@@ -1151,6 +1165,14 @@ async function start() {
   document.addEventListener('fullscreenchange', () => { wideT = performance.now(); if (!wide() && !flying()) letGo(); grab(); }); // al cambiar de tamaño el navegador puede soltar el mouse
   function fullscreen(on) { if (on === wide()) return; wideT = performance.now(); if (!on) return document.exitFullscreen().catch(() => {}); document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.then(() => navigator.keyboard?.lock?.(['Escape'])).catch(() => {}); }
   addEventListener('click', () => { if (!wideAsked) { wideAsked = true; fullscreen(true); } }, true);
+  if (dev) { // F12 (o el cartel) prende y apaga la construcción libre
+    const tag = document.body.appendChild(document.createElement('button'));
+    tag.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99;padding:4px 10px;font:600 12px monospace;border:1px solid currentColor;border-radius:4px;background:#000a;cursor:pointer';
+    const show = () => { tag.textContent = `DEV · F12 construcción libre: ${creative.on ? 'SÍ' : 'no'}`; tag.style.color = creative.on ? '#7dffa0' : '#aab'; };
+    const toggle = () => { creative.on = !creative.on; show(); hint(creative.on ? 'Construcción libre: todo sin costo' : 'Construcción normal', 2500); if (menus()) pc.draw(true); };
+    tag.onclick = () => { toggle(); tag.blur(); }; show();
+    addEventListener('keydown', (e) => { if (e.code !== 'F12') return; e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) toggle(); }, true);
+  }
   addEventListener('keydown', (e) => { if (e.code !== 'F11') return; e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) { wideAsked = true; fullscreen(!wide()); } }, true);
   $('full').checked = prefs.full; $('full').onchange = (e) => { prefs.full = e.target.checked; wideAsked = true; e.target.blur(); savePrefs(); fullscreen(prefs.full); };
   const helming = () => mode === 'ship' && steering && !walk.on && !menus() && !watch && !pc.outside && !auto.target;
@@ -1163,7 +1185,7 @@ async function start() {
     else free.rotate(dx * 0.005, dy * 0.005);
   };
   canvas.addEventListener('pointerdown', (e) => {
-    asking = false; if (chat.open) closeChat(); document.activeElement?.blur();
+    if (chat.open) closeChat(); document.activeElement?.blur();
     touched = false; if (e.button === 0 && mode === 'ship' && !menus() && !watch && !pc.outside && indoors() && !(walk.on && walk.tool)) { // una pantalla de la cabina: la que está en la mira, o donde va el cursor
       const t = Math.tan(camera.fov * Math.PI / 360), free = locked() ? [0, 0] : [(e.clientX / innerWidth * 2 - 1) * t * camera.aspect, (1 - e.clientY / innerHeight * 2) * t], h = interior.hit(_eye.fromArray(walk.on ? walk.eye(ship.calm) : interior.seat.toArray()), new THREE.Vector3(...free, -1).normalize().applyQuaternion(_gaze)); if (h) { touched = true; touchPad(h); if (locked()) return; }
     }
@@ -1589,7 +1611,7 @@ async function start() {
     terrain.update(near, cam, camera, pixAngle, probes.ground({ bodies: active?.bodies, ship, inside: indoors(), detail: quality.preset.terrain, time: sceneT,
       dust: low < 0.12 && !surface.landed ? smooth(ship.length * 4, ship.length * 0.6, low) * clamp(Math.max(ship.power, ship.brake || 0) * 1.6, 0, 1) : 0,
       lamp: low < 1.5 ? 0.85 * smooth(0.08, -0.02, sunUp) * smooth(1.5, 0.6, low) : 0 }, cam));
-    drawBase(); probes.update({ ship, fleet, bodyOf, camera, time: sceneT, jd: workJd(), pace: WORK, system: active, on: (mode === 'ship' || mode === 'free') && !tutorial && !tour, sunDir: ship.sunDir, inside: indoors() }); rescueView.update(dest, done.nandu, done.bot || 0, !!done.robot, !tour && mode !== 'cine' && terrain.body === dest && dest.dist < dest.radius * 1.02, sceneT); flagView.update(dest, done.flag, sceneT - flagAt, !tour && mode !== 'cine' && terrain.body === dest && dest.dist < dest.radius * 1.02, sceneT);
+    drawBase(); probes.update({ ship, fleet, bodyOf, camera, time: sceneT, jd: workJd(), pace: WORK, system: active, on: (mode === 'ship' || mode === 'free') && !tutorial && !tour, sunDir: ship.sunDir, inside: indoors() }); rescueView.update(dest, done.nandu, done.bot || 0, !!done.robot, !tour && mode !== 'cine' && terrain.body === dest && dest.dist < dest.radius * 1.02, sceneT, ship.sun); flagView.update(dest, done.flag, sceneT - flagAt, !tour && mode !== 'cine' && terrain.body === dest && dest.dist < dest.radius * 1.02, sceneT);
 
     const solDist = sol.star.upos.sub(cam, tmp).length() / AU;
     small.visible = show.small && active === sol && solDist < 3000;
@@ -1637,7 +1659,8 @@ async function start() {
   /** Esquinas en la pantalla de esa parte del monitor, o null si queda fuera de la vista */
   function screenAt(id, eye, quat, area) {
     const q = interior.frameOf(id, eye, quat, area); if (!q?.every((v) => v.z < -0.05)) return null; const f = innerHeight / 2 / Math.tan(camera.fov * Math.PI / 360), at = q.map((v) => [innerWidth / 2 - v.x / v.z * f, innerHeight / 2 + v.y / v.z * f]), x = (at[0][0] + at[2][0]) / 2, y = (at[0][1] + at[2][1]) / 2, m = tube.box.dataset.at === 'nova' ? 0.02 : -0.03;
-    return x > innerWidth * m && x < innerWidth * (1 - m) && y > 0 && y < innerHeight * (1 - m) ? at : null;
+    const front = (at[1][0] - at[0][0]) * (at[3][1] - at[0][1]) > (at[1][1] - at[0][1]) * (at[3][0] - at[0][0]); // de atrás no se ve
+    return front && x > innerWidth * m && x < innerWidth * (1 - m) && y > 0 && y < innerHeight * (1 - m) ? at : null;
   }
   /** Ubica el video: en la computadora si está abierta en Video, en el monitor que se mira o, si no se ve ninguno, junto a Nova. Con los botones a la vista se achica para dejarles lugar */
   let sizing = 0; const onAir = new Settled(false); // sizing: segundos que queda a la vista el tamaño recién elegido
@@ -1645,16 +1668,19 @@ async function start() {
     const air = onAir.set(tube.playing || tube.changing, dt, tube.playing ? 0 : 0.7); sizing = Math.max(0, sizing - dt);
     const flag = (k, v) => { if (document.body.dataset[k] !== v) document.body.dataset[k] = v; }; if (mode === 'menu' || mode === 'cine' || tour) { tube.pause(); talkView.reel(false); return tube.place(null); }
     const inPc = pc.open && pc.tab === 'video', b = boards(), id = ['der', 'izq'].find((k) => b[k] === 'video'), cabin = mode === 'ship' && !menus() && !watch && !pc.outside, foot = cabin && walk.on, seat = cabin && !walk.on && ship.view === 'cockpit'; let at = null, wide = 640, tall = 360, how = '';
-    if (tube.has && !tube.ready && (inPc || (id && seat))) tube.open(); 
+    const inCab = foot && ship.craft.deck.roomAt(Math.round(walk.x), Math.round(walk.z))?.type === 'cabina';
+    if (tube.has && !tube.ready && (inPc || (id && (seat || inCab)))) tube.open();
     if ($('opts').open) reelT = 0; // con las opciones abiertas solo queda el de Nova, y así se ve el tamaño
     else if (inPc) {
       reelMoved(cursor.on ? cursor.x : mouseAt[0], cursor.on ? cursor.y : mouseAt[1], dt, 3); const full = air && reelT <= 0, r = tube.has && (tube.ready && !tube.error) ? (full ? $('pc') : $('pc').querySelector('.cinema'))?.getBoundingClientRect() : null; flag('reel', full ? 'full' : '');
       if (r?.width) { how = 'pc'; wide = Math.round(r.width); tall = Math.round(r.height); at = [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]]; }
     } else if (seat && id) {
       if (over?.id === id) reelMoved(over.u, over.v, dt, 0.004); else reelT = 0; if (!tube.error) at = screenAt(id, interior.seat, ship.head(_look), air && reelT <= 0 ? undefined : VIDEO); tall = 400;
-    } else if (foot) { // a pie: el monitor al que apuntás, o la computadora si quedó en Video
-      const eye = _eye.fromArray(walk.eye(ship.calm)), look = _look.setFromEuler(_turn.set(walk.pitch, walk.yaw, 0, 'YXZ'));
-      if (id && over?.id === id) { reelMoved(over.u, over.v, dt, 0.004); if (!tube.error) at = screenAt(id, eye, look, air && reelT <= 0 ? undefined : VIDEO); tall = 400; } else { reelT = 0; if (pc.tab === 'video' && air && astro.t?.item?.kind === 'computadora') at = screenAt('pc', eye, look); }
+    } else if (foot) { // a pie: en la cabina el monitor se ve sin apuntarle; si no, la computadora si quedó en Video
+      const eye = _eye.fromArray(walk.eye(ship.calm)), look = _look.setFromEuler(_turn.set(walk.pitch, walk.yaw, 0, 'YXZ')), aimed = !!id && over?.id === id;
+      if (aimed) reelMoved(over.u, over.v, dt, 0.004); else reelT = 0;
+      if (id && (inCab || aimed) && !tube.error && (at = screenAt(id, eye, look, air && reelT <= 0 ? undefined : VIDEO))) tall = 400;
+      else if (!aimed && pc.tab === 'video' && air && astro.t?.item?.kind === 'computadora') at = screenAt('pc', eye, look);
     } else reelT = 0;
     if (!inPc) flag('reel', ''); const small = !at && air && !inPc, rw = pc.open ? Math.min(266, reelWidth(prefs.reel)) : reelWidth(prefs.reel), rh = Math.round(rw * 0.5625); let spot = talkView.reel(small || sizing > 0, rw), cut = spot && talkView.cut; if (small && !spot && !talkView.on) { const x = innerWidth - rw - 14, y = innerHeight - rh - 14; spot = [[x, y], [x + rw, y], [x + rw, y + rh], [x, y + rh]]; } flag('tube', small ? 'mini' : '');
     if (at) tube.place(at, how, tall, wide); else tube.place(tube.active ? spot : null, 'nova', 360, 640, cut);
@@ -1709,7 +1735,7 @@ async function start() {
     if (el.lastElementChild.textContent !== text) el.lastElementChild.textContent = text;
   }
 
-  let guideT = 0, callKey = '';
+  let guideT = 0;
   /** Dibujo de la órbita que seguirías: el mundo, tu recorrido y dónde estás */
   function orbitArt() {
     const r = ship.rel, V = ship.vel, gm = gmOf(hold), d = r.length(), u = r.clone().divideScalar(d), t = new THREE.Vector3().crossVectors(manual.n, u).normalize(), vr = V.dot(u), vt = V.dot(t), h = d * vt, p = h * h / gm, ex = p / d - 1, ey = -vr * h / gm, R = hold.radius, K = 26 / R; // excentricidad en ejes (u, t)
@@ -1726,12 +1752,6 @@ async function start() {
     const x = d.t / d.plan.entrada, T = telemetry(bodyOf(d.body), x), left = (d.plan.entrada - d.t) * 3600 / work(), v = T.speed * work();
     el.innerHTML = `<div class="line"><strong>${d.name}: ${T.text}</strong></div><div class="gauge"><i style="width:${x * 100}%"></i></div><dl><dt>Altura</dt><dd>${dist(T.alt)}</dd><dt>Velocidad</dt><dd>${v < 1 ? `${fmt(v * 3600, 0)} km/h` : speed(v)}</dd><dt>Falta</dt><dd>${Math.floor(left / 60)} min ${String(Math.floor(left % 60)).padStart(2, '0')} s</dd></dl>`;
   }
-  /** Pregunta de una sonda */
-  function drawCall() {
-    const d = (mode === 'ship' || mode === 'free') && !tutorial && !tour && !auto.far ? fleet.call : null, hand = walk.on && walk.tool, key = d ? `${d.id}-${d.n}-${!!hand}` : ''; if (key === callKey) return; callKey = key;
-    $('call').hidden = !d; if (d) { const c = CALLS[d.call]; $('call').innerHTML = `<strong>${d.name}: ${c.title}</strong><p>${c.text(d)}</p><div><button class="on" data-yes="1">${c.yes}${hand ? '' : ' (1)'}</button><button data-yes="">${c.no}${hand ? '' : ' (2)'}</button></div>`; asking = true; letGo(); }
-  }
-  $('call').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; fleet.answer(!!b.dataset.yes); b.blur(); drawCall(); save(); grab(); };
   function drawAlert() {
     const risk = mode === 'ship' && !menus() ? guard.warn : null, rock = !risk && mode === 'ship' && !menus() ? rocks.threat : null, mark = $('rock'); mark.hidden = !rock || walk.on || !!watch || pc.outside; if (!mark.hidden) { const v = _way.copy(rock.p).multiplyScalar(0.001).add(ship.pos.sub(cam, tmp)).applyQuaternion(_look.copy(camera.quaternion).invert()), f = H / 2 / Math.tan(camera.fov * Math.PI / 360), k = f / Math.max(0.01, -v.z), s = clamp(rock.r * 0.0022 * k, 26, H * 0.7); mark.hidden = v.z > 0; mark.style.transform = `translate(${(W / 2 + v.x * k).toFixed(1)}px,${(H / 2 - v.y * k).toFixed(1)}px)`; mark.firstElementChild.style.width = mark.firstElementChild.style.height = `${s.toFixed(0)}px`; }
     const n = risk ? `astro${risk.t.id}${!!guard.flee}` : rock ? `roca${Math.ceil(rocks.time(rock))}${!!rocks.esc}${dodgeTip()}` : danger(), el = $('alert'); if (el.dataset.of === n) return; el.classList.toggle('slim', !!rock || !!risk); if (risk) { el.classList.remove('calm'); el.dataset.of = n; el.hidden = false; const s = document.createElement('strong'), p = document.createElement('span'); s.textContent = `Peligro: ${risk.h.name}`; p.textContent = guard.flee ? `${risk.h.why}. La nave se aparta sola` : `${risk.h.why}. Alejate o la nave se va a desviar`; el.replaceChildren(s, p); return; } el.classList.toggle('calm', !!rock && !!auto.target && ship.craft.fuel > 0);
@@ -1771,7 +1791,7 @@ async function start() {
     const hide = active ? active.bodies.filter((b) => b.px > 4) : [];
     if (mode === 'ship' && ship.view === 'chase') hide.push({ view: ship.mesh.position, dist: ship.mesh.position.length(), radius: ship.radius * 0.7 });
     labels.update(collectLabels(), camera, W, H, hide, selected);
-    drawTarget(); drawAlert(); drawGuide(); drawCall(); drawWay(); astro.draw(mode === 'ship' && walk.on && !menus() && !watch);
+    drawTarget(); drawAlert(); drawGuide(); drawWay(); astro.draw(mode === 'ship' && walk.on && !menus() && !watch);
     if (now - hudT < 100) return;
     hudT = now;
     if (!$('settings').hidden) $('perf').textContent = `${quality.fps ? `${Math.round(quality.fps)} cuadros por segundo` : 'Midiendo…'} · nivel ${quality.level}`;

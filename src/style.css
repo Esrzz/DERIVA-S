@@ -12,7 +12,9 @@ button:is(:hover, .hov) { border-color: var(--accent); }
 #top > * { pointer-events: auto; }
 .left { display: flex; gap: 8px; flex-wrap: wrap; }
 #settings { position: fixed; right: 14px; bottom: 88px; width: 240px; background: #0c0d11; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; display: grid; gap: 7px; z-index: 4; }
-#settings label:first-child { display: flex; justify-content: space-between; align-items: center; }
+#settings summary { cursor: pointer; font-weight: 600; color: var(--accent); padding: 3px 0; border-bottom: 1px solid var(--line); } #settings details > div { display: grid; gap: 9px; padding: 9px 0 4px; }
+#favs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 180px; overflow: auto; } #favs:empty { display: none; } #favs li { display: flex; gap: 4px; } #favs button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings label:has(> select) { display: flex; justify-content: space-between; align-items: center; }
 #settings select { font: inherit; color: inherit; background: #15161b; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
 #settings input { accent-color: var(--accent); }
 #perf { color: var(--dim); font-size: 12px; }
@@ -83,8 +85,8 @@ dialog dd { text-align: left; } dialog p { margin: 6px 0; } dialog a { color: #8
 kbd { font: 12px Consolas, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 5px; }
 
 /* Pantallas: menu, cine, ship, free */
-body[data-screen="menu"] :is(#pc, #box, #vital, #aim, #hot, #way, #bar, #watch, #mission, #guide, #call, #alert, #top, #scales, #info, #nav, #time, #hint, #helpBtn, #cross, #labels, #target),
-body[data-screen="cine"] :is(#pc, #box, #vital, #aim, #hot, #way, #bar, #watch, #mission, #guide, #call, #top, #scales, #info, #nav, #time, #hint, #helpBtn, #cross, #labels) { display: none; }
+body[data-screen="menu"] :is(#pc, #box, #vital, #aim, #hot, #way, #bar, #watch, #mission, #guide, #alert, #top, #scales, #info, #nav, #time, #hint, #helpBtn, #cross, #labels, #target),
+body[data-screen="cine"] :is(#pc, #box, #vital, #aim, #hot, #way, #bar, #watch, #mission, #guide, #top, #scales, #info, #nav, #time, #hint, #helpBtn, #cross, #labels) { display: none; }
 #settings .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; } #settings input[type="range"] { width: 90px; }
 
 #menu { position: fixed; inset: 0; z-index: 6; display: flex; justify-content: space-between; align-items: flex-end; padding: clamp(20px, 6vh, 64px) clamp(20px, 5vw, 84px); pointer-events: none; background: linear-gradient(90deg, rgb(4 5 8 / .86), rgb(4 5 8 / .55) 32%, transparent 58%); }
@@ -145,12 +147,13 @@ body[data-screen="ship"][data-view="cockpit"] #hint { bottom: 48vh; }
 #guide { position: fixed; right: 14px; bottom: 100px; width: min(370px, 92vw); background: rgb(10 11 14 / .86); border: 1px solid var(--line); border-radius: 4px; padding: 10px 14px; pointer-events: none; font-variant-numeric: tabular-nums; }  body[data-screen="ship"][data-view="cockpit"] #guide { inset: 62px auto auto 50%; transform: translateX(-50%); }
 #guide.art { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; width: min(400px, 92vw); }
 #guide .line { display: flex; justify-content: space-between; gap: 10px; } #guide dl { grid-template-columns: 1fr auto; } :is(#guide, #pc, #box, #aim) .good { color: #7fbf8a; } :is(#guide, #pc, #box, #aim) .warn { color: #ff9a6a; }
-#call { position: fixed; left: 50%; top: 20vh; transform: translateX(-50%); width: min(440px, 92vw); background: rgb(10 11 14 / .95); border: 1px solid var(--accent); border-radius: 6px; padding: 14px 18px; z-index: 4; } #call strong { font-size: 17px; color: var(--accent); } #call p { margin: 6px 0 12px; font-size: 14px; } #call div { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 1100px) { #hint { bottom: 230px; z-index: 3; } }
 /* Teléfono: cada caja en su renglón */
-@media (max-width: 640px) { #guide, #guide.art { left: 14px; right: 14px; width: auto; transform: none; bottom: 300px; } #call { top: auto; bottom: 300px; } body:has(:is(#guide, #call):not([hidden])) #info, body:has(#call:not([hidden])) :is(#mission, #hint) { display: none; } body:has(#guide:not([hidden])) #hint { bottom: 432px; } body #mission { width: 178px; } #nav { max-width: calc(100vw - 80px); } #date { display: none; } #time { left: 14px; right: auto; bottom: 222px; }  #info { top: auto; bottom: 304px; max-height: 40vh; } #hint { bottom: 300px; background: rgb(10 11 14 / .95); } }
+@media (max-width: 640px) { #guide, #guide.art { left: 14px; right: 14px; width: auto; transform: none; bottom: 300px; } body:has(#guide:not([hidden])) #info { display: none; } body:has(#guide:not([hidden])) #hint { bottom: 432px; } body #mission { width: 178px; } #nav { max-width: calc(100vw - 80px); } #date { display: none; } #time { left: 14px; right: auto; bottom: 222px; }  #info { top: auto; bottom: 304px; max-height: 40vh; } #hint { bottom: 300px; background: rgb(10 11 14 / .95); } }
 
 /* A pie */
+#update { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: 94vw; display: flex; align-items: center; gap: 10px; background: #0b0d11; border: 1px solid var(--accent); border-radius: 6px; padding: 8px 12px; z-index: 8; } #update[hidden] { display: none; }
+#aim, #cross, #hint { z-index: 3; } /* por encima del video del monitor (#tube) */
 #aim { position: fixed; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); background: rgb(10 11 14 / .82); border-radius: 4px; padding: 6px 12px; font-size: 15px; pointer-events: none; text-align: center; max-width: 80vw; } #aim .gauge { width: 200px; margin: 6px auto 2px; } #aim kbd { font-size: 14px; border-color: var(--accent); color: var(--accent); }
 #way { position: fixed; left: 0; top: 0; pointer-events: none; color: var(--accent); text-shadow: 0 0 5px #000; font-variant-numeric: tabular-nums; } #way i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); background: rgb(10 11 14 / .6); }
 #way span { position: absolute; top: 12px; transform: translateX(-50%); white-space: nowrap; background: rgb(10 11 14 / .8); border-radius: 4px; padding: 1px 7px; } #way[data-off="l"] span { transform: none; left: -50px; } #way[data-off="r"] span { transform: none; right: -50px; }

@@ -10,6 +10,13 @@ export function readLink(text) {
   let u; try { u = new URL(/^https?:/.test(t) ? t : `https://${t}`); } catch { return null; } if (!/(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$/.test(u.hostname)) return null;
   const p = u.pathname.split('/').filter(Boolean), list = ok(u.searchParams.get('list') || (p[0] === 'browse' && /^VL/.test(p[1] || '') ? p[1].slice(2) : '')), video = vid(u.searchParams.get('v') || (u.hostname.endsWith('youtu.be') ? p[0] : ['shorts', 'embed', 'live'].includes(p[0]) ? p[1] : '')); return list || video ? { list, video } : null;
 }
+/** Enlace de una favorita {id, tipo: 'lista' o 'tema'} */
+export const favLink = (f) => (f.tipo === 'lista' ? `https://music.youtube.com/playlist?list=${f.id}` : `https://youtu.be/${f.id}`);
+/** Favoritas con lo de {list, video} sumado al final. Sin repetir lista ni nombre; quedan las últimas 20 */
+export function addFav(saved, { list, video }, name) {
+  const id = list || video, titulo = String(name || '').trim().slice(0, 60) || `Mi lista ${(saved?.length || 0) + 1}`; if (!id) return saved || [];
+  return [...(saved || []).filter((f) => f.id !== id && f.titulo.toLowerCase() !== titulo.toLowerCase()), { id, tipo: list ? 'lista' : 'tema', titulo }].slice(-20);
+}
 /** Transformación CSS que lleva un rectángulo de w × h a cuatro puntos de la pantalla: arriba izquierda, arriba derecha, abajo derecha, abajo izquierda */
 export function quadCss(w, h, [a, b, c, d]) {
   const dx1 = b[0] - c[0], dx2 = d[0] - c[0], dy1 = b[1] - c[1], dy2 = d[1] - c[1], sx = a[0] - b[0] + c[0] - d[0], sy = a[1] - b[1] + c[1] - d[1], den = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / den, k = (dx1 * sy - sx * dy1) / den;

@@ -375,8 +375,8 @@ test('Sondas: tiempos reales, mismo resultado de a pasos que de un salto, y la c
   const go = (dt) => { const f = scanned(), c = new Craft('colibri'); assert.ok(f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); for (let h = 0; h < 12; h += dt) f.run(dt, 'mars', c); return [f, c]; };
   const [f, c] = go(12), [g, d] = go(0.01); assert.equal(f.list[0].phase, 'nave'); assert.equal(g.list[0].phase, 'nave');
   assert.ok(Math.abs(c.bay.hielo - 0.25) < 1e-6 && Math.abs(d.bay.hielo - 0.25) < 1e-6, `${c.bay.hielo} ${d.bay.hielo}`);
-  assert.ok(Math.abs(f.log[0].h - g.log[0].h) < 1e-6 && f.log[0].h > total(s)); assert.ok(f.list[0].charge < 1 && f.events.some(([e]) => e === 'consulta'));
-  { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); while (!f.call) f.run(0.05, 'mars', c); f.answer(true); f.run(12, '', c); assert.equal(f.list[0].phase, 'espera'); assert.ok(!c.bay.hielo); f.run(0.01, 'mars', c); assert.ok(c.bay.hielo > 0.35, 'quedarse rinde'); }
+  assert.ok(Math.abs(f.log[0].h - g.log[0].h) < 1e-6 && Math.abs(f.log[0].h - total(s)) < 1e-6); assert.ok(f.list[0].charge < 1);
+  { const f = scanned(), c = new Craft('colibri'); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); f.run(12, '', c); assert.equal(f.list[0].phase, 'espera'); assert.ok(!c.bay.hielo); f.run(0.01, 'mars', c); assert.ok(Math.abs(c.bay.hielo - 0.25) < 1e-6, 'descarga cuando la nave vuelve'); }
   { const f = scanned(), c = new Craft('colibri'); c.drop('metal', 5.9); f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 }); f.run(12, 'mars', c); assert.ok(Math.abs(c.wait - 6) < 1e-9 && Math.abs(sum(f.list[0].cargo) - 0.15) < 1e-6, 'lo que no entra queda en la sonda'); assert.ok(!f.launch(f.list[0], MARS, { site: 0, res: 'hielo', part: 0.5 })); }
   const h = new Fleet(JSON.parse(JSON.stringify(f.save()))); assert.deepEqual(h.save(), f.save());
   const venus = planet('venus', 6051.8, 0.815, { temp: 737 }), jup = planet('jupiter', 69911, 317.8, { look: { type: 'gas' } }); assert.ok(blocked('chingolo', venus) && !blocked('benteveo', venus) && blocked('benteveo', jup) && !blocked('carancho', jup) && !blocked('chingolo', MARS));
@@ -593,12 +593,12 @@ test('auditoría: un cable cortado o una llave cerrada se dicen por su nombre', 
   const n = D.links(e)[0].net, tile = [...D.nets('cable')].filter(([, k]) => k === n).map(([k]) => k.split(',').map(Number)); let seen = 0;
   for (const [x, z, h] of tile) { D.valve('cable', x, z, h); D.valve('cable', x, z, h); if (why()) { assert.equal(why(), 'Llave cerrada en el cable'); seen++; } D.valves.clear(); D.touch(); } assert.ok(seen);
 });
-test('Cola de viajes: dos de hematita y después sílice, sin preguntar y contando las vueltas', () => {
+test('Cola de viajes: dos de hematita y después sílice, contando las vueltas', () => {
   const f = scanned(), c = new Craft('hornero'), all = sitesOf(MARS), h = all.findIndex((s) => s.main === 'hematita'), q = all.findIndex((s) => s.main === 'silice'), d = f.list[0], of = () => MARS;
   f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); f.enqueue(d, MARS, { site: q, res: 'silice', part: 0.5 }); assert.deepEqual(d.queue.map((x) => [x.res, x.n]), [['hematita', 2], ['silice', 1]]);
-  f.run(1, 'moon', c, {}, of); assert.equal(d.phase, 'nave', 'en otro mundo espera'); let asked = 0;
-  for (let i = 0; i < 4000 && (d.queue.length || d.phase !== 'nave'); i++) { f.run(0.05, 'mars', c, {}, of); f.charge(5); if (f.call) asked++; }
-  assert.equal(asked, 0); assert.ok(Math.abs(c.bay.hematita - 0.5) < 1e-6 && Math.abs(c.bay.silice - 0.25) < 1e-6, JSON.stringify(c.bay));
+  f.run(1, 'moon', c, {}, of); assert.equal(d.phase, 'nave', 'en otro mundo espera');
+  for (let i = 0; i < 4000 && (d.queue.length || d.phase !== 'nave'); i++) { f.run(0.05, 'mars', c, {}, of); f.charge(5); }
+  assert.ok(Math.abs(c.bay.hematita - 0.5) < 1e-6 && Math.abs(c.bay.silice - 0.25) < 1e-6, JSON.stringify(c.bay));
   f.enqueue(d, MARS, { site: h, res: 'hematita', part: 0.5 }); d.repeat = true; d.charge = 1; f.run(0.01, 'mars', c, {}, of); assert.deepEqual(d.queue.map((x) => x.n), [1], 'al repetir vuelve al final'); f.recall(d); assert.ok(d.paused && d.queue.length);
   f.requeue(d, 0, -1); assert.equal(d.queue.length, 0);
 });
@@ -726,4 +726,17 @@ test('Estrellas dobles: la órbita de llegada de cada una nunca cae en la zona v
 });
 test('Música: un tema en dos formatos cuenta una vez', async () => {
   const { sortTracks } = await import('./music.js'), r = sortTracks({ './musica/fondo/A.m4a': 'a', './musica/fondo/A.wav': 'b', './musica/fondo/B.wav': 'c', './musica/radio/X/A.mp3': 'd' }); assert.deepEqual(r.back.map((t) => t.url), ['a', 'c']); assert.deepEqual(r.radio, [['X', [{ name: 'A', url: 'd' }]]]);
+});
+test('YouTube: favoritas sin repetir y con su enlace', async () => {
+  const { addFav, favLink, readLink } = await import('./tube.js'), a = addFav([], { list: 'PL1234567890123', video: '' }, 'Rock');
+  const b = addFav(addFav(a, { list: '', video: 'abcdefghijk' }, ''), { list: 'PL1234567890123', video: '' }, 'Rock viejo');
+  assert.deepEqual(b.map((f) => f.titulo), ['Mi lista 2', 'Rock viejo']); assert.equal(addFav(b, { list: '', video: '' }, 'x'), b);
+  for (const f of b) assert.equal(readLink(favLink(f))[f.tipo === 'lista' ? 'list' : 'video'], f.id);
+});
+test('aviso de versión nueva: solo si el sitio sirve otro programa dos veces seguidas', async () => {
+  const { bundleOf, watchVersion } = await import('./update.js'), page = (n) => `<script src="/assets/index-${n}.js"></script>`;
+  assert.equal(bundleOf(page('a_-1')), '/assets/index-a_-1.js'); assert.equal(bundleOf('<p>'), '');
+  let html = page('v1'), calls = 0; const check = watchVersion('/assets/index-v1.js', () => calls++, { get: async () => ({ ok: true, text: async () => html }) });
+  await check(); await check(); html = page('v2'); await check(); html = page('v1'); await check(); html = page('v2'); await check(); assert.equal(calls, 0);
+  await check(); await check(); await check(); assert.equal(calls, 1);
 });

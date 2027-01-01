@@ -11,4 +11,6 @@ async function serve(req, res, next) {
     if (!r) return next(); res.statusCode = r.status; res.setHeader('Content-Type', 'application/json'); res.end(await r.text());
   } catch { res.statusCode = 500; res.end('{"error":"falla"}'); }
 }
-export default { plugins: [{ name: 'nova', configureServer: (s) => { s.middlewares.use(serve); }, configurePreviewServer: (s) => { s.middlewares.use(serve); } }] };
+// Los .wav de src/musica que tienen copia .m4a no se publican: pesan más de lo que acepta Cloudflare y el juego usa la copia.
+const noWav = { name: 'sin-wav', apply: 'build', generateBundle(_, out) { const base = (f) => f.replace(/-[\w-]{8}\.\w+$/, ''), files = Object.keys(out); for (const f of files) if (f.endsWith('.wav') && files.some((m) => m.endsWith('.m4a') && base(m) === base(f))) delete out[f]; } };
+export default { plugins: [noWav, { name: 'nova', configureServer: (s) => { s.middlewares.use(serve); }, configurePreviewServer: (s) => { s.middlewares.use(serve); } }] };

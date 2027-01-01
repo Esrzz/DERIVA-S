@@ -66,10 +66,11 @@ velocidad de órbita. Se logra cuando el punto más bajo queda a más de 250 km.
 - Cada mundo tiene recursos según su suelo y su atmósfera, pero hay que descubrirlos: el **escáner** lo barre desde la órbita en unos dos
   minutos y marca las vetas en el mapa y sobre el planeta. Sin escanear se ve solo el planeta. La sonda baja en la veta elegida, y las vetas se agotan.
 - Hay tres modelos de sonda: Chingolo, Benteveo y Carancho. Los tiempos de bajar, entrar, subir y encontrarse con la nave salen de la
-  gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 minutos. A veces la sonda consulta qué hacer.
+  gravedad y el radio del mundo. En los mejores lugares de Marte un viaje lleva de 4 a 8 minutos.
 - **Cola de viajes**: varios viajes anotados salen solos, uno atrás del otro, y pueden empezar de nuevo al terminar.
 - Se las puede seguir con la cámara desde que se sueltan hasta que se acoplan, y mandarles órdenes: volver ya, cancelar, juntar otra cosa
   o soltar parte de la carga para hacer lugar.
+- En tierra la sonda lanza una **perforadora**: una caja que se clava al lado, taladra adentro y le manda el material por un tubo transparente (**).
 - **Módulos** intercambiables con la sonda a bordo: taladro pesado, bodega extra, escudo térmico y brazo mecánico. Las brocas se gastan.
 - Los recursos pagan salas, máquinas, mejoras y sondas nuevas. Vender todavía no existe.
 
@@ -111,7 +112,7 @@ En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana ma
 
 ### Sonido y pantalla
 
-- **YouTube a bordo** (`src/tube.js`): el reproductor oficial. En la pestaña Video de la computadora ocupa toda la pantalla, en un monitor de la cabina se maneja tocándolo, sentado o a pie, y si no mirás ninguno Nova lo muestra en chico, con el tamaño que elijas en Opciones. Abre listas públicas o no listadas de YouTube y YouTube Music. Recién se conecta con YouTube cuando la persona pone una lista. La tecla de reproducir y pausar del teclado lo pausa y lo retoma.
+- **YouTube a bordo** (`src/tube.js`): el reproductor oficial. En la pestaña Video de la computadora ocupa toda la pantalla, en un monitor de la cabina se maneja tocándolo, sentado o a pie, y si no mirás ninguno Nova lo muestra en chico, con el tamaño que elijas en Opciones. Abre listas públicas o no listadas de YouTube y YouTube Music. Recién se conecta con YouTube cuando la persona pone una lista. La tecla de reproducir y pausar del teclado lo pausa y lo retoma. En la sección YouTube de Opciones se pueden guardar hasta 20 listas o videos en favoritas, las mismas que Nova guarda si se lo pedís.
 - **Sonido** (`src/audio.js`): propulsor, pasos y construcción, generados por el juego. La música de fondo y las emisoras de radio son archivos que se agregan en `src/musica` (ver `src/musica/LEEME.md`).
 - **Pantalla y mouse**: sentado, el mouse mueve la cabeza; sosteniendo el clic gira la nave (en tierra no, y un clic corto solo toca pantallas y botones). [Y] hace lo que pide el botón de la misión. El juego entra en pantalla completa con el primer clic (F11 la cambia) y el mouse queda anclado. Esc cierra lo abierto o abre las opciones encima del juego.
 
@@ -151,7 +152,7 @@ En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana ma
 | `src/monitor.js` | Lector de mano, monitores de la cabina y radio táctil |
 | `src/audio.js`, `src/music.js` | Efectos de sonido, y música y radio con archivos propios |
 | `src/resources.js` | Recursos de cada mundo, vetas y escáner |
-| `src/fleet.js`, `src/droneView.js` | Sondas: tiempos, viajes, consultas y modelo |
+| `src/fleet.js`, `src/droneView.js`, `src/mineView.js` | Sondas: tiempos, viajes y modelo; la perforadora con su tubo |
 | `src/works.js` | Producción de las máquinas de la nave, mejoras y etapas del motor estelar |
 | `src/sources.js` | De dónde sale cada material, para qué sirve y cuánto cuesta cada cosa |
 | `src/faults.js` | Averías, golpes y arreglos |
@@ -166,6 +167,7 @@ En el buscador del mapa se los encuentra por tipo: «agujero negro», «enana ma
 | `src/talk.js`, `src/talkView.js`, `src/novaFace.js` | Nova: textos, orden de los mensajes, boca y antena de la sonda perdida; su recuadro; su cara |
 | `src/chat.js`, `src/novaTools.js` | Chat con Nova: conversación, instrucciones, propuestas y consultas al juego |
 | `server/nova.js`, `vite.config.js` | Servicio del chat: guarda las claves y habla con la IA y YouTube; Vite lo atiende en desarrollo |
+| `src/update.js` | Aviso de versión nueva en el sitio publicado |
 | `server/worker.js`, `wrangler.jsonc` | Publicación en Cloudflare: el juego y el servicio del chat |
 | `src/crash.js` | Aterrizaje forzoso en la Luna, con el que empieza la historia |
 | `src/rescueView.js` | El robot Ñandú y su cohete roto en Marte |

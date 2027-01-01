@@ -19,8 +19,10 @@ export const STAGES = {
   capsulas: { name: 'Cápsulas de viaje', text: 'Aguantan el salto entre estrellas sin gastar oxígeno (**)', cost: { placas: 0.3, circuitos: 0.1, nitrogeno: 0.3 } },
   trampa: { name: 'Trampa de antimateria', text: 'Helio-3 y deuterio para encenderla y mantenerla fría', cost: { titanio: 0.5, circuitos: 0.1, helio3: 0.1, deuterio: 0.5 } },
 };
-export const canPay = (craft, cost) => Object.entries(cost).every(([k, t]) => (craft.cargo[k] || 0) + EPS >= t);
-export function pay(craft, cost) { if (!canPay(craft, cost)) return false; for (const k in cost) { craft.cargo[k] -= cost[k]; if (craft.cargo[k] < 1e-6) delete craft.cargo[k]; } return true; }
+/** Modo de prueba (?dev + F12): todo lo que se construye sale gratis */
+export const creative = { on: false };
+export const canPay = (craft, cost) => creative.on || Object.entries(cost).every(([k, t]) => (craft.cargo[k] || 0) + EPS >= t);
+export function pay(craft, cost) { if (creative.on) return true; if (!canPay(craft, cost)) return false; for (const k in cost) { craft.cargo[k] -= cost[k]; if (craft.cargo[k] < 1e-6) delete craft.cargo[k]; } return true; }
 
 export const machines = (deck) => deck.items.filter((m) => MACH[m.kind].use);
 const kgIn = (craft, r) => (craft.cargo[r] || 0) * 1000, low = (s) => s.toLowerCase();
