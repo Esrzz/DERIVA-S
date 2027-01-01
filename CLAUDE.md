@@ -16,4 +16,5 @@ Juego espacial, JS + three + Vite. Mapa de archivos: tabla de README.md (buscar 
 - No editar `src/` con una prueba de navegador corriendo (recarga). En dev, `window.deriva` expone el estado.
 - `main.js` e `interior.js` pesan 150 KB: grep y leer por partes. Algunos archivos usan CRLF.
 - Al terminar: `npm test`, `npm run build`, verlo en el juego; si cambió lo jugable, ayuda (`hud.js`) y README.
-- Publicar en Cloudflare (solo cuando lo pida): `npm run publicar` (compila y hace `wrangler deploy`). Sube lo que haya en la carpeta, esté commiteado o no.
+- Siempre antes de cambiar algo: commit y push de lo que haya.
+- Al terminar: commit, push y `npm run publicar` (compila y hace `wrangler deploy` en Cloudflare). Sube lo que haya en la carpeta, esté commiteado o no.
