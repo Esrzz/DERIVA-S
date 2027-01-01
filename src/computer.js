@@ -198,7 +198,7 @@ export class Computer {
   }
   /** Cómo cambia el empuje útil si se agrega esa sala */
   tilt(type, i, j) {
-    const c = this.w.craft, rooms = [...c.deck.rooms, { type, i, j }], b = balance({ rooms, count: (t) => rooms.filter((r) => r.type === t).length }, c), was = c.balance; if (Math.abs(b.f - was.f) < 0.015 && Math.abs(b.skew - was.skew) < 0.004) return '';
+    const c = this.w.craft, rooms = [...c.deck.rooms, { type, i, j }], b = balance({ rooms, items: c.deck.items, roomAt: (x, z) => c.deck.roomAt(x, z), count: (t) => rooms.filter((r) => r.type === t).length }, c), was = c.balance; if (Math.abs(b.f - was.f) < 0.015 && Math.abs(b.skew - was.skew) < 0.004) return '';
     return `. Empuje aprovechado: ${fmt(was.f * 100, 0)} → ${fmt(b.f * 100, 0)} %${Math.abs(b.skew) > 0.004 ? ', y la nave queda torcida' : ''}`;
   }
   grow(i, j) {

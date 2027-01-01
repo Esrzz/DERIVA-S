@@ -740,3 +740,7 @@ test('aviso de versión nueva: solo si el sitio sirve otro programa dos veces se
   await check(); await check(); html = page('v2'); await check(); html = page('v1'); await check(); html = page('v2'); await check(); assert.equal(calls, 0);
   await check(); await check(); await check(); assert.equal(calls, 1);
 });
+test('Ampliar: el panel de cada lugar libre se arma, con costo y sin costo', async () => {
+  const { Computer } = await import('./computer.js');
+  for (const hull of ['colibri', 'hornero', 'condor']) for (const free of [false, true]) { const craft = new Craft(hull), pc = { w: { craft, free }, tilt: Computer.prototype.tilt, pinBtn: () => '' }; for (const s of craft.deck.spots()) assert.match(Computer.prototype.grow.call(pc, s.i, s.j), /Ampliar por acá/); }
+});
